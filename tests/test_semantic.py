@@ -261,6 +261,29 @@ def test_missing_local_model_does_not_block_recall(tmp_path):
         assert agent.brain.last_retrieval == "lexical-fallback"
 
 
+@pytest.mark.parametrize("retry", [False, True])
+def test_relative_model_location_survives_directory_change(tmp_path, monkeypatch, retry):
+    package = Mock()
+    monkeypatch.setitem(sys.modules, "sentence_transformers", package)
+    original = tmp_path / "first" / "model"
+    other = tmp_path / "second" / "model"
+    for directory in (original, other):
+        directory.mkdir(parents=True)
+    monkeypatch.chdir(original.parent)
+    encoder = LocalEncoder("model")
+    if retry:
+        with pytest.raises(FileNotFoundError):
+            encoder(["query"])
+    for directory in (original, other):
+        (directory / "modules.json").write_text(
+            json.dumps([{"type": "sentence_transformers.models.Transformer", "path": ""}])
+        )
+    monkeypatch.chdir(other.parent)
+    encoder(["query"])
+    package.SentenceTransformer.assert_called_once()
+    assert package.SentenceTransformer.call_args.args == (str(original.resolve()),)
+
+
 def test_local_encoder_uses_only_offline_cpu_options(tmp_path, monkeypatch):
     package = Mock()
     monkeypatch.setitem(sys.modules, "sentence_transformers", package)

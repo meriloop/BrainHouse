@@ -16,7 +16,8 @@ class LocalEncoder:
     """Lazy CPU inference from a trusted, locally provisioned SentenceTransformer."""
 
     def __init__(self, directory: str | Path):
-        self._directory = Path(directory)
+        # Anchor relative paths now, but keep model access lazy and retryable.
+        self._directory = Path(directory).absolute()
         self._model = None
 
     def _load(self):

@@ -133,8 +133,10 @@ with TemporaryDirectory() as root, Agent(
     print(agent.brain.last_retrieval, hits)
 ```
 
-The encoder loads lazily on CPU with local files only, remote code disabled and
-no Hub token. Use trusted files even in offline mode. The base package never
+Relative model paths use the working directory at the time you create
+`LocalEncoder`, including on retries. The encoder loads lazily on CPU with
+local files only, remote code disabled and no Hub token. Use trusted files
+even in offline mode. The base package never
 imports the optional library for lexical searches. This option applies to Python
 agents and the retrieval probe. Studio keeps lexical recall for reproducible
 pilot exports.
