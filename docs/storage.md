@@ -349,6 +349,31 @@ recorded decision. All six produced `abstained` and none produced an
 `unsupported` pair. These questions test a missing pilot name. They do
 not test whether the reader can detect an update it never received.
 
+#### Looking up an exact round after a correction
+
+The `receipts` section of `--history-answers` checks a separate coordinator
+workflow. The coordinator records a random key and the exact task before
+each council. It reopens both participants' stores in query-only mode and
+calls [read_round_decision](council.md#read-a-decision-for-a-known-round).
+This check asks for one saved decision. It has access to both stores and
+a job record, so its scores cannot be compared directly with a search of
+Support's memory alone. No keys appear in the report.
+
+| Requested round | Checks | Correct decisions returned | Declined |
+| --- | ---: | ---: | ---: |
+| Updated round | 48 | 48 | 0 |
+| Previous round with its original task | 48 | 0 | 48 |
+| Pending round with no saved copies | 48 | 0 | 48 |
+
+The 24 updated councils are checked twice, before and after Support retires
+its old copies. The partner had already corrected the measurement cited by
+its original proposal. This made the previous round ineligible even while
+Support could still retrieve its own old copy.
+
+A later vote alone does not invalidate a previous vote. If two decisions
+use the same unchanged facts, either key can still return a decision.
+Track the intended round externally and explicitly retire withdrawn copies.
+
 ### Opposite directions
 
 Run `python -m brainhouse.retrieval_probe --routes` to test whether the first

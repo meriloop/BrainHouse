@@ -554,8 +554,37 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
 
     monkeypatch.setenv("BRAINHOUSE_ENCODER_DIR", "unused")
     monkeypatch.setattr(retrieval_probe, "LocalEncoder", Mock(side_effect=AssertionError))
+    read = retrieval_probe.read_round_decision
+    keys = set()
+
+    def observe(key, agents, *, expected_task):
+        keys.add(key)
+        assert len(agents) == 2
+        for agent in agents:
+            assert agent.respond is None
+            assert agent.brain.db.execute("PRAGMA query_only").fetchone()[0]
+        return read(key, agents, expected_task=expected_task)
+
+    monkeypatch.setattr(retrieval_probe, "read_round_decision", observe)
     retrieval_probe.main(["--history-answers"])
-    report = json.loads(capsys.readouterr().out)
+    raw = capsys.readouterr().out
+    assert len(keys) == 96
+    assert all(str(key) not in raw and key.hex not in raw for key in keys)
+    report = json.loads(raw)
+    receipts = report["receipts"]
+    assert receipts["summary"] == {
+        "latest": {"correct": 48},
+        "previous": {"declined": 48},
+        "pending": {"declined": 48},
+    }
+    assert len(receipts["cases"]) == 144
+    conditions = set()
+    for row in receipts["cases"]:
+        conditions.add(
+            (row["wording"], row["reverse"], row["pilot"], row["retired"], row["lookup"])
+        )
+        assert row["outcome"] == ("correct" if row["lookup"] == "latest" else "declined")
+    assert len(conditions) == 144
     assert report["model_requests"] == 0
     assert len(report["cases"]) == 432
     summary = {

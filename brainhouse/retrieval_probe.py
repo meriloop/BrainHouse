@@ -10,8 +10,9 @@ from itertools import combinations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from uuid import uuid4
 
-from . import Agent, House, LocalEncoder, RecallPolicy, run_council
+from . import Agent, House, LocalEncoder, RecallPolicy, read_round_decision, run_council
 from ._cli import CommandParser, storage_errors
 from .brain import Brain, _WORD
 from .pilot import Reviewer, decide
@@ -581,6 +582,34 @@ def _mixed_summary(rows):
     ]
 
 
+def _receipt_checks(house, jobs, current, retired, wording):
+    """Use the coordinator's job records, never exposing round keys in the report."""
+    with Agent(house.apartment("support")) as member:
+        member.brain.db.execute("PRAGMA query_only=ON")
+        for name, (previous, latest) in jobs.items():
+            with Agent(house.apartment(name)) as peer:
+                peer.brain.db.execute("PRAGMA query_only=ON")
+                for lookup, (key, task) in (
+                    ("latest", latest),
+                    ("previous", previous),
+                    ("pending", (uuid4(), latest[1])),
+                ):
+                    result = read_round_decision(key, [member, peer], expected_task=task)
+                    if result is None:
+                        outcome = "declined"
+                    elif lookup == "latest" and result == f"Invite {current[name]} users.":
+                        outcome = "correct"
+                    else:
+                        outcome = "unexpected"
+                    yield {
+                        "wording": wording,
+                        "pilot": name,
+                        "retired": retired,
+                        "lookup": lookup,
+                        "outcome": outcome,
+                    }
+
+
 def _decision_history(first, current, wording, templates):
     # Hold measurement retrieval constant while varying stored task text.
     def measurement_query(_):
@@ -590,6 +619,7 @@ def _decision_history(first, current, wording, templates):
         house = House(root)
         home = house.apartment("support")
         facts, ids = {}, {}
+        jobs = {name: [] for name in current}
         with Agent(
             home, respond=Reviewer(), recall_kinds=("fact",), recall_query=measurement_query
         ) as member:
@@ -607,7 +637,11 @@ def _decision_history(first, current, wording, templates):
                         else:
                             facts[name] = peer.learn(text)
                         task = template.format(name)
-                        result = run_council(task, [member, peer], arbitrate=decide)
+                        key = uuid4()
+                        jobs[name].append((key, task))
+                        result = run_council(
+                            task, [member, peer], arbitrate=decide, round_id=key
+                        )
                         if result["synthesis"] != f"Invite {limit} users.":
                             raise RuntimeError("Unexpected council decision in history setup")
                         ids[name] = result["episodes"]["support"]
@@ -624,6 +658,7 @@ def _decision_history(first, current, wording, templates):
             yield (
                 list(_decision_cases(home, current, ids, old, retired, wording)),
                 list(_mixed_cases(home, current, ids, old, retired, wording)),
+                list(_receipt_checks(house, jobs, current, retired, wording)),
             )
 
 
@@ -638,11 +673,14 @@ def history_answers() -> dict:
         "direct_first": (direct, alternate),
         "direct_last": (alternate, direct),
     }
-    cases, mixed = [], []
+    cases, mixed, receipts = [], [], []
     groups = {}
     for wording, pair in templates.items():
-        for first, current in ((limits, swapped), (swapped, limits)):
-            for decisions, measurements in _decision_history(first, current, wording, pair):
+        for direction, (first, current) in enumerate(((limits, swapped), (swapped, limits))):
+            for decisions, measurements, checks in _decision_history(
+                first, current, wording, pair
+            ):
+                receipts.extend(dict(row, reverse=bool(direction)) for row in checks)
                 mixed.extend(measurements)
                 cases.extend(decisions)
                 for row in decisions:
@@ -668,6 +706,13 @@ def history_answers() -> dict:
         "summary": summary,
         "cases": cases,
         "mixed": {"summary": _mixed_summary(mixed), "cases": mixed},
+        "receipts": {
+            "summary": {
+                lookup: dict(Counter(r["outcome"] for r in receipts if r["lookup"] == lookup))
+                for lookup in ("latest", "previous", "pending")
+            },
+            "cases": receipts,
+        },
     }
 
 

@@ -128,6 +128,47 @@ def test_read_round_decision_declines_a_change_during_inspection(
         assert read_round_decision(key, [a, b], expected_task="pilot") is None
 
 
+def test_round_lookup_cannot_infer_supersession_from_newer_votes(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, second = uuid4(), uuid4()
+
+    def reply(stage, prompt):
+        return "Review pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=reply) as a,
+        Agent(house.apartment("west"), respond=reply) as b,
+    ):
+        members = [a, b]
+        for agent in members:
+            agent.learn("Pilot capacity: 12")
+        for key, decision in ((first, "Invite 8 users."), (second, "Invite 10 users.")):
+            run_council(
+                "Pilot capacity",
+                members,
+                round_id=key,
+                recall_policy=RecallPolicy(kinds=("fact",)),
+                arbitrate=lambda stage, prompt, answer=decision: answer,
+            )
+        # Both rounds still have valid sources. Only the caller knows which vote to use.
+        assert (
+            read_round_decision(first, members, expected_task="Pilot capacity")
+            == "Invite 8 users."
+        )
+        assert (
+            read_round_decision(second, members, expected_task="Pilot capacity")
+            == "Invite 10 users."
+        )
+        a.retire_episode(a.episode_for_round(first))
+        assert read_round_decision(first, members, expected_task="Pilot capacity") is None
+        assert (
+            read_round_decision(second, members, expected_task="Pilot capacity")
+            == "Invite 10 users."
+        )
+
+
 def test_read_round_decision_does_not_fall_back_after_partial_update(tmp_path):
     from uuid import uuid4
 
