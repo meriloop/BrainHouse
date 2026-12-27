@@ -28,6 +28,14 @@
 <div id="details">Run a council or open a saved pilot.</div>
 </article>
 <article><div class="row"><h2>Council</h2><output id="status" role="status">Ready</output></div>
+<div id="positions" hidden>
+<div class="votes">
+<div><span>Support</span><b id="support-vote"></b></div>
+<div><span>Servers</span><b id="servers-vote"></b></div>
+<div><span>Decision</span><b id="decision"></b></div>
+</div>
+<div id="difference"></div>
+</div>
 <div id="feed" aria-live="polite"><div class="steps">
 <p><small>01 &nbsp; PROPOSE</small><br>Each agent reads its own capacity limit.</p>
 <p><small>02 &nbsp; REVIEW</small><br>Support and Servers compare their proposals.</p>

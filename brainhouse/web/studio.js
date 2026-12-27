@@ -24,7 +24,7 @@ function svg(tag, attrs, parent = $("graph")) {
   return el;
 }
 
-function draw() {
+function draw(animate = false) {
   const focused = document.activeElement.closest("#graph g")?.dataset.id;
   $("graph").replaceChildren();
   const name = $("agent").value;
@@ -36,11 +36,21 @@ function draw() {
   }
   const hits = history.findLast(e => e.stage === "recall" && e.agent === name)?.hits || [];
   const {nodes,edges} = snapshot;
+  const recalledNow = animate && history.at(-1).stage==="recall" && history.at(-1).agent===name;
+  $("graph").classList.toggle("recalled",recalledNow);
   if (!nodes.some(n => n.id === selected)) selected = 1;
   for (const edge of edges) {
     const [x1,y1] = positions[edge.src-1], [x2,y2] = positions[edge.dst-1];
-    svg("line",{x1,y1,x2,y2,"stroke-width":edge.confidence*3,
+    const adjacent = edge.src===selected || edge.dst===selected;
+    svg("line",{x1,y1,x2,y2,class:adjacent?"adjacent":"", "stroke-width":edge.confidence*3,
                 "stroke-dasharray":edge.shadow ? "5 5" : "none"});
+  }
+  if (nodes.find(node => node.id===selected)?.kind==="episode") {
+    const [x1,y1] = positions[selected-1];
+    for (const hit of hits) {
+      const [x2,y2] = positions[hit.id-1];
+      svg("line",{x1,y1,x2,y2,class:"trace","stroke-dasharray":"2 5"});
+    }
   }
   const captions = ["Capacity", "Budget", "Verified", name==="support" ? "Roster" : "Test",
                     "Reserve", "Excluded", "Decision"];
@@ -71,7 +81,7 @@ function draw() {
       $("details").replaceChildren(title,document.createElement("br"),text);
       if (node.kind === "episode") {
         const trace = document.createElement("div");
-        trace.append("Recalled before proposal: ");
+        trace.append("Dotted · recalled before proposal: ");
         for (const source of hits) {
           const button = document.createElement("button");
           button.textContent = "#"+source.id;
@@ -92,8 +102,46 @@ function draw() {
   if (focused) $("graph").querySelector(`[data-id="${focused}"]`)?.focus({preventScroll:true});
 }
 
+function comparePositions(history) {
+  $("positions").hidden = !history.length;
+  if (!history.length) return;
+  const count = (stage, agent) => {
+    const event = history.find(e => e.stage===stage && e.agent===agent);
+    const value = event?.text.match(/cap=(\d+)$/)?.[1] ?? event?.text.match(/\d+/)?.[0];
+    return value === undefined ? null : Number(value);
+  };
+  const teams = ["support","servers"];
+  const proposals = teams.map(team => count("propose",team));
+  const revisions = teams.map(team => count("revise",team));
+  teams.forEach((team,i) => {
+    const first = proposals[i] ?? "—";
+    $(team+"-vote").textContent = revisions[i] === null ? first : first+" → "+revisions[i];
+  });
+  const decision = count("synthesize");
+  $("decision").textContent = decision ?? "—";
+  const diff = $("difference");
+  const [a,b] = proposals;
+  const [x,y] = revisions;
+  const limit = Math.min(history[0].limits.support,history[0].limits.servers);
+  diff.classList.toggle("warning",decision !== null && decision > limit);
+  if (decision !== null && decision > limit) {
+    diff.textContent = "Exceeds measured capacity by "+(decision-limit)+".";
+  } else if (x !== null && y !== null) {
+    const delta = Math.abs(a-b);
+    diff.textContent = x === y ?
+      (delta ? "Initial gap of "+delta+" resolved in review." : "Both agents agree.") :
+      "Revised positions still differ by "+Math.abs(x-y)+".";
+    if (decision !== null && decision < limit) diff.textContent += " "+(limit-decision)+" unused.";
+  } else if (a !== null && b !== null) {
+    diff.textContent = a===b ? "Initial proposals agree." : "Initial gap of "+Math.abs(a-b)+" invitations.";
+  } else {
+    diff.textContent = "Waiting for independent proposals…";
+  }
+}
+
 function render(n) {
   cursor=n;
+  comparePositions(frames.slice(0,n));
   $("count").textContent=n+" / "+frames.length;
   $("seek").max=Math.max(1,frames.length);
   $("seek").value=n;
@@ -109,8 +157,8 @@ function render(n) {
     row.append(title,document.createElement("br"),text);
     feed.append(row);
   }
-  feed.scrollTop=feed.scrollHeight;
-  draw();
+  if(follow || n<=1 || !controller) feed.scrollTop=feed.scrollHeight;
+  draw(true);
 }
 
 // Keep the newest stage in view across layout changes unless reading earlier entries.
@@ -134,7 +182,7 @@ $("controls").onsubmit=async e=>{
   e.preventDefault();
   if (mode==="cloud" && !confirm("Send this pilot to the configured cloud provider? Up to seven requests may incur charges.")) return;
   $("notice").textContent="";
-  frames=[]; selected=1;
+  frames=[]; selected=1; follow=true;
   $("feed").replaceChildren(); $("details").textContent="";
   render(0); state("Running",true);
   controller=new AbortController();

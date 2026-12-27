@@ -46,10 +46,15 @@ def test_pilot_round_trip(studio_page):
     page.click("#run")
     expect(status).to_have_text("Complete")
     expect(page.locator("#feed")).to_contain_text("Invite 25 users.")
+    expect(page.locator("#support-vote")).to_have_text("38 \u2192 25")
+    expect(page.locator("#decision")).to_have_text("25")
+    expect(page.locator("#difference")).to_contain_text("gap of 13")
     page.select_option("#agent", "servers")
     page.locator("#graph g").last.press("Enter")
     expect(page.locator("#details")).to_contain_text("Council episode")
+    expect(page.locator("#graph .trace")).to_have_count(5)
     page.locator("#details button").first.click()
+    expect(page.locator("#graph .trace")).to_have_count(0)
     expect(page.locator("#details")).to_contain_text("Load test")
 
     with page.expect_download() as event:
@@ -80,6 +85,7 @@ def test_pilot_round_trip(studio_page):
     load(frames[:4])
     expect(status).to_have_text("Verified · partial")
     expect(page.locator("#feed .entry")).to_have_count(4)
+    expect(page.locator("#decision")).to_have_text("\u2014")
     frames[1]["hits"][0]["id"] = 999
     frames[2]["text"] = "Unexpected content"
     load(frames)
@@ -125,6 +131,7 @@ def test_recorded_model_import_without_provider(studio_page):
             "Reconstructed" if length == 11 else "Reconstructed · partial"
         )
     expect(page.locator("#feed")).to_contain_text("Invite 9 users.")
+    expect(page.locator("#difference")).to_contain_text("3 unused")
     assert len(posted) == 3
     for (endpoint, data), n in zip(posted, (0, 3, 7), strict=True):
         assert endpoint == "reference"
