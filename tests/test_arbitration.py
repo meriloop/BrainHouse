@@ -158,7 +158,7 @@ def test_mismatched_or_incomplete_recordings_make_no_requests(tmp_path):
 def test_order_check_changes_only_revision_order(endpoint, monkeypatch, capsys, measured_first):
     monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
     monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
-    endpoint.replies = ['{"count":14}', '{"count":12}', '{"count":12}', '{"count":17}']
+    endpoint.replies = ['{"count":14}', '{"count":12}', '{"count":17}', '{"count":12}']
     flags = ["--measurements-first"] if measured_first else []
     main(["--local", "--compare-arbiters", str(SAMPLE), "--check-order", *flags])
     report = json.loads(capsys.readouterr().out)
@@ -167,10 +167,15 @@ def test_order_check_changes_only_revision_order(endpoint, monkeypatch, capsys, 
     if measured_first:
         first, second = second, first
     attempts = report["attempts"]
-    assert [a["variant"] for a in attempts] == [first, second, second, first]
+    assert [a["variant"] for a in attempts] == [first, second, first, second]
     assert report["answers_differ"] == {first: True, second: False}
-    assert [a["capacity_delta"] for a in attempts] == [2, 0, 0, 5]
-    assert [a["first_revision"] for a in attempts] == ["support", "servers"] * 2
+    assert [a["capacity_delta"] for a in attempts] == [2, 0, 5, 0]
+    assert [a["first_revision"] for a in attempts] == [
+        "support",
+        "servers",
+        "servers",
+        "support",
+    ]
     normalized = []
     for entry, (_, _, body) in zip(attempts, endpoint.calls, strict=True):
         system, user = body["messages"]
@@ -188,9 +193,29 @@ def test_order_check_changes_only_revision_order(endpoint, monkeypatch, capsys, 
     assert endpoint.origin not in str(report) and "invitations" not in str(report)
 
 
+@pytest.mark.parametrize("alternating", [True, False])
+def test_order_check_separates_alternating_counts_from_first_choice(alternating):
+    def answer(stage, prompt):
+        first = next(iter(json.loads(prompt.splitlines()[2])))
+        choose_support = model.count.call_count % 2 if alternating else first == "support"
+        return 14 if choose_support else 17
+
+    model = Mock(mode="local")
+    model.count.side_effect = answer
+    blocks = []
+    for measured_first in (False, True):
+        report = compare_arbiters(
+            SAMPLE, model, measurements_first=measured_first, check_order=True
+        )
+        assert list(report["answers_differ"].values()) == [not alternating] * 2
+        blocks.append([(a["variant"], a["first_revision"]) for a in report["attempts"]])
+    assert blocks[0] == blocks[1][::-1]
+    assert model.count.call_count == 8
+
+
 def test_order_check_never_scores_a_failed_pair_as_equal(endpoint):
     model = PilotModel("local", endpoint.origin, "fixture")
-    endpoint.replies = ["discard-me", '{"count":0}', '{"count":0}', '{"count":14}']
+    endpoint.replies = ["discard-me", '{"count":0}', '{"count":14}', '{"count":0}']
     report = compare_arbiters(SAMPLE, model, check_order=True)
     assert report["answers_differ"] == {"revisions_only": None, "with_measurements": False}
     assert len(endpoint.calls) == 4

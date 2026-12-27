@@ -855,7 +855,7 @@ def _arbitration_plan(replay, measurements_first, check_order):
             raise ValueError("Expected the Studio revision order")
         swapped = header + "\n" + json.dumps(dict(reversed(revisions.items())))
         first, second = variants
-        plan = [(first, False), (second, True), (second, False), (first, True)]
+        plan = [(first, False), (second, True), (first, True), (second, False)]
     for variant, reverse in plan:
         text = swapped if reverse else prompt
         if variant == "with_measurements":

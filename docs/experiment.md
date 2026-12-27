@@ -775,13 +775,20 @@ python -m brainhouse.experiment --local --compare-arbiters docs/pilot-over-capac
 | --- | --- | --- |
 | 1 | Revisions only | Support |
 | 2 | Revisions and measurements | Servers |
-| 3 | Revisions and measurements | Support |
-| 4 | Revisions only | Servers |
+| 3 | Revisions only | Servers |
+| 4 | Revisions and measurements | Support |
 
 Team labels stay attached to their own counts. The measurement lines
 always list Support first. `--measurements-first` exchanges the information
 conditions in the table while preserving the order of the first speakers.
 The original recording is unchanged.
+
+Requests 1 and 3 form one pair, and 2 and 4 form the other. A server
+that simply alternates two answers will give the same answer within
+each pair. It can still appear to favor one information condition.
+Repeat with `--measurements-first` (four more requests) to reverse the
+full sequence. Each prompt then appears once early and once late,
+once on an odd request and once on an even request.
 
 Inspect `first_revision` in each attempt and `answers_differ` for each
 information condition. A null comparison means at least one request failed.
