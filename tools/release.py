@@ -246,7 +246,8 @@ def check_readme_commands(python, folder):
             )
         )
 
-    if len(report("experiment")["summary"]) != 4:
+    experiment = report("experiment")
+    if len(experiment["summary"]) != 4 or len(experiment["paired_accuracy"]) != 4:
         raise ValueError("Missing experiment conditions")
     if report("experiment", "--studio-depth")["total_pairs"] != 1_000_000:
         raise ValueError("Incomplete Studio coverage")
@@ -254,7 +255,8 @@ def check_readme_commands(python, folder):
     policies = changes["policies"]
     if (
         changes["model_requests"] != 0
-        or set(policies) != {"fresh", "distinct", "four_facts", "retire_peer", "facts"}
+        or set(policies)
+        != {"fresh", "distinct", "four_facts", "retire_peer", "facts", "short_query"}
         or any(
             arm["scheduled"] != 64
             or len(arm["runs"]) != 8
@@ -263,6 +265,22 @@ def check_readme_commands(python, folder):
         )
     ):
         raise ValueError("Incomplete changing-limit comparison")
+    for arm in policies.values():
+        rows = [row for run in arm["runs"] for row in run["rounds"]]
+        correct = seen = wrong_matches = 0
+        for row in rows:
+            prior = {n for hit in row["recalls"].values() for n in hit["prior_answers"]}
+            answer = row["answer"]
+            target = min(row["limits"])
+            correct += answer == target
+            seen += bool(prior)
+            wrong_matches += answer != target and answer in prior
+        if (correct, seen, wrong_matches) != (
+            arm["correct"],
+            arm["history_seen"],
+            arm["wrong_matches_history"],
+        ):
+            raise ValueError("Inconsistent changing-limit scores")
     if report("retrieval_probe")["baseline"]["scores"]["lexical"]["answerable"] != 6:
         raise ValueError("Unexpected retrieval baseline")
     for flags, backend in (([], "lexical"), (["--words"], "words")):

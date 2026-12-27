@@ -23,11 +23,25 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
     assert environment["BRAINHOUSE_BROWSER"] == "chromium"
     assert not any(k.upper() in {"BRAINHOUSE_MODEL", "BRAINHOUSE_ORIGIN"} for k in environment)
     calls = []
+    row = {"limits": [0, 1], "answer": 1, "recalls": {"support": {"prior_answers": [1]}}}
     changes = {
         "model_requests": 0,
         "policies": {
-            name: {"scheduled": 64, "runs": [{"rounds": [None] * 8}] * 8}
-            for name in ("fresh", "distinct", "four_facts", "retire_peer", "facts")
+            name: {
+                "scheduled": 64,
+                "correct": 0,
+                "history_seen": 64,
+                "wrong_matches_history": 64,
+                "runs": [{"rounds": [row] * 8}] * 8,
+            }
+            for name in (
+                "fresh",
+                "distinct",
+                "four_facts",
+                "retire_peer",
+                "facts",
+                "short_query",
+            )
         },
     }
 
@@ -41,6 +55,7 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
         return json.dumps(
             {
                 "summary": [None] * 4,
+                "paired_accuracy": [None] * 4,
                 "total_pairs": 1_000_000,
                 "baseline": {"scores": {"lexical": {"answerable": 6}}},
                 "backend": "words" if "--words" in command else "lexical",
@@ -57,6 +72,15 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
             re.MULTILINE,
         )
         assert sorted(calls) == sorted(commands)
+    short = changes["policies"].pop("short_query")
+    with pytest.raises(ValueError, match="changing-limit"):
+        release["check_readme_commands"]("python", tmp_path)
+    changes["policies"]["short_query"] = short
+    for field in ("correct", "history_seen", "wrong_matches_history"):
+        short[field] += 1
+        with pytest.raises(ValueError, match="Inconsistent changing-limit scores"):
+            release["check_readme_commands"]("python", tmp_path)
+        short[field] -= 1
     changes["policies"]["distinct"]["runs"].pop()
     with pytest.raises(ValueError, match="changing-limit"):
         release["check_readme_commands"]("python", tmp_path)
