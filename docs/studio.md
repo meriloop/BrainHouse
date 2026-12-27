@@ -58,8 +58,12 @@ the local or cloud label comes from the file and its origin is unverified.
 Opening a recording never changes the server mode.
 
 The limits beside that label belong to the displayed run. Editing inputs,
-pausing playback or failing to open a file leaves them intact. **Partial**
-means the captured sequence ends before the save event. Moving the slider
+pausing playback or failing to open a file leaves them intact. When the inputs
+differ, a note under the form shows which limits the graph and JSON export use.
+**Restore limits** copies those values back into the form without starting a
+run or contacting a provider. Opening a valid file loads its limits.
+
+**Partial** means the captured sequence ends before the save event. Moving the slider
 back on a complete recording does not make it partial.
 
 Before confirming a save, Studio reads both episodes back from SQLite and

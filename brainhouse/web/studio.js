@@ -240,10 +240,34 @@ function startTimeline(events, imported) {
     "This session · "+label;
   $("limits").textContent = "Support "+limits.support+" · Servers "+limits.servers;
   frames = events;
+  if (imported) restoreLimits();
+  else updateDraft();
   selected = 1;
   follow = true;
   $("feed").replaceChildren();
 }
+
+function updateDraft() {
+  const limits = frames[0]?.limits;
+  const changed = limits && ["support","servers"].some(id => $(id).valueAsNumber !== limits[id]);
+  $("draft").hidden = !changed;
+  const note = changed ? "Inputs changed. Graph and export still use Support\u00a0"+
+    limits.support+" · Servers\u00a0"+limits.servers+"." : "";
+  if ($("draft-note").textContent !== note) $("draft-note").textContent = note;
+}
+
+function restoreLimits() {
+  const {support, servers} = frames[0].limits;
+  $("support").value = support;
+  $("servers").value = servers;
+  updateDraft();
+}
+
+$("controls").oninput = updateDraft;
+$("restore").onclick = () => {
+  restoreLimits();
+  $("support").focus();
+};
 
 function state(message,busy=false) {
   $("status").textContent=message;
@@ -251,7 +275,7 @@ function state(message,busy=false) {
   $("partial").hidden = !last || last === "saved" || message === "Running";
   $("partial").textContent = last === "synthesize" ?
     " · Partial · Save unconfirmed" : " · Partial";
-  for(const id of ["run","support","servers","open","file"]) $(id).disabled=busy;
+  for(const id of ["run","support","servers","open","file","restore"]) $(id).disabled=busy;
   $("stop").disabled=!busy;
   $("stop").textContent=message==="Replay" ? "Pause" : "Stop";
   $("replay").textContent=!busy && cursor<frames.length ? "Resume" : "Replay";
@@ -429,8 +453,6 @@ $("file").onchange = async () => {
     failure = "Events differ from the reconstructed pilot. Previous view preserved.";
     if (!matches(log,prefix)) throw Error();
     startTimeline(prefix,true);
-    $("support").value = support;
-    $("servers").value = servers;
     render(frames.length);
     const label = recorded ? "Reconstructed" : "Verified";
     state(frames.at(-1).stage==="saved" ? label : label+" · partial");

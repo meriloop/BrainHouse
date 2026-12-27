@@ -58,11 +58,13 @@ def test_failed_storage_setup_keeps_previous_export(studio_page, monkeypatch):
     page.set_input_files("#file", recording)
     expect(page.locator("#status")).to_have_text("Reconstructed")
     page.fill("#support", "40")
+    expect(page.locator("#draft")).to_be_visible()
     with monkeypatch.context() as patch:
         patch.setattr("brainhouse.session.TemporaryDirectory", unavailable)
         page.click("#run")
         expect(page.locator("#status")).to_have_text("Storage error")
         expect(page.locator("#notice")).to_contain_text("No new timeline")
+        expect(page.locator("#draft-note")).to_contain_text("Support 12 · Servers 25")
         expect(page.locator("#limits")).to_have_text("Support 12 · Servers 25")
         expect(page.locator("#decision")).to_have_text("14")
         expect(page.locator("body")).not_to_contain_text("discard-me")
@@ -71,6 +73,7 @@ def test_failed_storage_setup_keeps_previous_export(studio_page, monkeypatch):
         assert json.loads(event.value.path().read_bytes()) == json.loads(recording.read_bytes())
     page.click("#run")
     expect(page.locator("#status")).to_have_text("Complete")
+    expect(page.locator("#draft")).to_be_hidden()
     expect(page.locator("#decision")).to_have_text("25")
 
 
@@ -167,8 +170,13 @@ def test_cloud_confirmation_is_per_run_and_never_used_for_replay(monkeypatch):
         recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
         page.set_input_files("#file", recording)
         expect(status).to_have_text("Reconstructed")
+        page.fill("#support", "0")
         page.click("#replay")
+        expect(page.locator("#restore")).to_be_disabled()
         page.click("#stop")
+        expect(status).to_have_text("Paused")
+        page.click("#restore")
+        expect(page.locator("#support")).to_have_value("12")
         expect(status).to_have_text("Paused")
         assert not dialogs
         assert posts == [(page.url + "reference", None)]
@@ -366,6 +374,7 @@ def test_pilot_round_trip(studio_page):
     expect(page.locator("#decision")).to_have_text("25")
     expect(page.locator("#difference")).to_contain_text("gap of 13")
     page.fill("#servers", "999")
+    expect(page.locator("#draft-note")).to_contain_text("Support 38 · Servers 25")
     expect(page.locator("#limits")).to_have_text("Support 38 · Servers 25")
     expect(page.locator("#origin")).to_have_text("This session · Offline rules")
     page.locator("#feed button", has_text="Servers 25").click()
@@ -394,6 +403,7 @@ def test_pilot_round_trip(studio_page):
         page.click("#save")
     frames = json.loads(event.value.path().read_bytes())
     assert len(frames) == 11
+    assert frames[0]["limits"] == {"support": 38, "servers": 25}
     page.reload()
     requests = []
     page.on("request", lambda r: requests.append((r.url.split("/")[-1], r.post_data)))
@@ -411,14 +421,26 @@ def test_pilot_round_trip(studio_page):
     load(frames)
     expect(status).to_have_text("Verified")
     expect(page.locator("#support")).to_have_value("38")
+    expect(page.locator("#draft")).to_be_hidden()
+    page.fill("#support", "")
+    page.fill("#servers", "0")
+    expect(page.locator("#draft")).to_be_visible()
+    page.click("#restore")
+    expect(page.locator("#support")).to_be_focused()
+    expect(page.locator("#support")).to_have_value("38")
+    expect(page.locator("#servers")).to_have_value("25")
+    expect(page.locator("#draft")).to_be_hidden()
     page.locator("#feed button", has_text="Support 38").click()
     expect(page.locator("#details")).to_contain_text("Pilot capacity: 38")
     page.click("#replay")
     expect(page.locator("#feed .entry")).to_have_count(1)
     page.click("#stop")
     expect(status).to_have_text("Paused")
+    page.fill("#servers", "0")
     load(frames[:4])
     expect(status).to_have_text("Verified · partial")
+    expect(page.locator("#draft")).to_be_hidden()
+    expect(page.locator("#servers")).to_have_value("25")
     expect(page.locator("#origin")).to_have_text("JSON · Offline rules")
     expect(page.locator("#partial")).to_be_visible()
     expect(page.locator("#feed .entry")).to_have_count(4)
