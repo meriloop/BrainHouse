@@ -10,6 +10,7 @@ import re
 import sqlite3
 import time
 from collections import Counter
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
@@ -38,6 +39,18 @@ def embed(text: str) -> list[float]:
 
 def cos(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
+
+
+def _compare_hashes(vector: list[float]) -> Callable[[list[float]], float]:
+    """Reuse nonzero coordinates for a scan, preserving summation order."""
+    active = [(i, value) for i, value in enumerate(vector) if value]
+
+    def compare(other: list[float]) -> float:
+        if len(other) != len(vector):
+            return cos(vector, other)
+        return sum((value * other[i] for i, value in active), 0.0)
+
+    return compare
 
 
 def _word_vector(text: str) -> dict[str, float]:
@@ -480,6 +493,7 @@ class Brain:
         outdated = self._outdated_episodes()
         if nid in outdated:
             return
+        compare = _compare_hashes(vec)
         for oid, ovec in self.db.execute(
             """SELECT id, vec FROM nodes WHERE id != ?
                AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
@@ -487,7 +501,7 @@ class Brain:
         ):
             if oid in outdated:
                 continue
-            c = cos(vec, json.loads(ovec))
+            c = compare(json.loads(ovec))
             if c >= SHADOW_EDGE:
                 self.db.execute(
                     "INSERT OR IGNORE INTO edges(src,dst,confidence,shadow) VALUES(?,?,?,?)",
@@ -551,8 +565,8 @@ class Brain:
                 words = _word_vector(query)
                 similarities = [_word_similarity(words, r[2]) for r in rows]
             else:
-                qv = embed(query)
-                similarities = [cos(qv, json.loads(r[3])) for r in rows]
+                compare = _compare_hashes(embed(query))
+                similarities = [compare(json.loads(r[3])) for r in rows]
         else:
             self.last_retrieval = "semantic"
 

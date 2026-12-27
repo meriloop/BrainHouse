@@ -11,6 +11,48 @@ def house(tmp_path):
     return House(tmp_path)
 
 
+def test_sparse_scan_preserves_signed_cosine_and_legacy_dimensions():
+    from brainhouse.brain import DIM, _compare_hashes, cos, embed
+
+    vectors = [
+        embed("..."),
+        embed("pilot pilot 12"),
+        embed("Launch plan 试点"),
+        embed(" ".join(f"term{i}" for i in range(300))),
+        [(-1.0 if i % 2 else 1.0) / 16 for i in range(DIM)],
+    ]
+    for vector in vectors:
+        compare = _compare_hashes(vector)
+        for other in vectors:
+            for candidate in (other, other[:31], other + [0.125]):
+                assert compare(candidate) == cos(vector, candidate)
+
+
+def test_graph_and_retrieval_match_full_dot_products(house, monkeypatch):
+    import brainhouse.brain as storage
+
+    def run(name):
+        with Agent(house.apartment(name)) as agent:
+            for i in range(16):
+                agent.learn(f"Pilot group {i % 4} invites {i} users")
+            agent.correct_fact(3, "Pilot group 2 invites 99 users")
+            agent.learn("Pilot group 2 invites 99 users")
+            agent.learn("No related measurements")
+            edges = agent.brain.db.execute(
+                "SELECT src,dst,confidence,shadow FROM edges ORDER BY src,dst"
+            ).fetchall()
+            rankings = [
+                agent.recall(query, k=8)
+                for query in ("Pilot", "group 2", "99 users", "Pilot", "...", "No measurements")
+            ]
+            return edges, rankings
+
+    actual = run("sparse")
+    monkeypatch.setattr(storage, "_compare_hashes", lambda a: lambda b: storage.cos(a, b))
+    assert actual == run("reference")
+    assert {edge[3] for edge in actual[0]} == {0, 1}
+
+
 @pytest.mark.parametrize(
     "name", ["", "a", "../bob", "a/b", "..", "two words", "aux", "com1", "a" * 42]
 )
