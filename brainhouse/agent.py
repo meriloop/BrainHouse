@@ -46,6 +46,9 @@ class Agent:
     def episode_sources(self, episode_id: int) -> list[dict] | None:
         return self.brain.episode_sources(episode_id)
 
+    def read_episode(self, episode_id: int) -> dict:
+        return self.brain.read_episode(episode_id)
+
     def correct_fact(self, previous_id: int, text: str) -> int:
         return self.brain.correct_fact(previous_id, text)
 

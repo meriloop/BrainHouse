@@ -205,8 +205,18 @@ during lexical fallback. If a writer corrects a fact during a search, the old
 record is skipped at reinforcement time. A new search will see the replacement.
 Calling `fact_history` on any version reads the complete chain in insertion order
 without updating weights. Node counts and historical similarity links still
-include the old versions. Corrections are **not deletion**. Previous episodes
-and other records may still mention outdated information.
+include the old versions. Corrections are **not deletion**.
+
+An episode whose recorded proposal sources include a retired fact also leaves
+normal recall. The same applies to episodes that cite that episode, recursively.
+New similarity links skip these records. The check follows local IDs in
+insertion order and leaves the original episode and its references intact.
+Use [read_episode](council.md#inspect-the-original-recall) for historical review.
+
+This is conservative. Retrieving a fact does not prove it affected the decision.
+Conversely, a date copied from a peer, a skill or an untracked older episode may
+still appear after a correction. The filter cannot infer dependencies from text
+or traverse another apartment. Correct each team's own records explicitly.
 
 Version 0.2.0 adds the `fact_revisions` table on open. Existing records remain
 available and require no conversion. Older clients ignore revision links and

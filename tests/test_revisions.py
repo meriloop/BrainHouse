@@ -7,7 +7,7 @@ from contextlib import closing
 
 import pytest
 
-from brainhouse import Agent, House
+from brainhouse import Agent, House, run_council
 from brainhouse.retrieval_probe import FACTS
 
 
@@ -121,6 +121,121 @@ def test_corrections_do_not_cross_apartments_or_reach_prompts(tmp_path):
         assert "Thursday" in prompts[0] and "Monday" not in prompts[0]
         assert len(west.fact_history(old)) == 1
         assert west.recall("release date")[0]["text"] == FACTS["launch"]
+
+
+def test_replaced_evidence_does_not_return_via_an_old_council(tmp_path):
+    house = House(tmp_path)
+    prompts = []
+
+    def respond(stage, text):
+        if stage == "propose":
+            prompts.append(text)
+        return "Pilot opens Monday."
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        for agent in (east, west):
+            agent.learn("Pilot opens Monday.")
+        result = run_council("Pilot opens", [east, west], arbitrate=respond)
+        episode = result["episodes"]["east"]
+        assert east.read_episode(episode)["has_replaced_source"] is False
+        east.correct_fact(1, "Pilot opens Thursday.")
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        prompts.clear()
+        run_council("Pilot opens", [east, west], arbitrate=respond)
+        assert "Thursday" in prompts[0] and "Monday" not in prompts[0]
+        assert "Monday" in prompts[1] and "Thursday" not in prompts[1]
+        assert west.read_episode(episode)["has_replaced_source"] is False
+        db = east.brain.db
+        db.execute("PRAGMA query_only=ON")
+        old = east.read_episode(episode)
+        assert old["has_replaced_source"] is True
+        assert old["proposal_sources"][0]["id"] == 1
+        assert json.loads(old["text"])["synthesis"] == "Pilot opens Monday."
+        assert db.execute("SELECT energy FROM nodes WHERE id=?", (episode,)).fetchone() == (1,)
+
+
+def test_revision_excludes_dependent_chains_but_keeps_independent_episodes(tmp_path):
+    with Agent(House(tmp_path).apartment("planner")) as agent:
+
+        def episode(source):
+            meta = {"proposal_sources": [{"id": source, "score": 0.8}]}
+            return agent.learn("pilot schedule", "episode", meta=meta)
+
+        fact = agent.learn("pilot schedule")
+        note = agent.learn("pilot schedule", "note")
+        direct = episode(fact)
+        indirect = episode(direct)
+        independent = episode(note)
+        legacy = agent.learn("pilot schedule", "episode")
+        new = agent.correct_fact(fact, "pilot schedule")
+        late = episode(indirect)
+        assert agent.read_episode(late)["has_replaced_source"] is True
+        assert agent.read_episode(legacy)["has_replaced_source"] is None
+        assert agent.read_episode(independent)["has_replaced_source"] is False
+        hits = agent.brain.recall("pilot schedule", kinds=("episode",))
+        assert {h["id"] for h in hits} == {independent, legacy}
+        assert not agent.brain.db.execute(
+            "SELECT 1 FROM edges WHERE (src=? AND dst IN (?,?)) OR src=?",
+            (new, direct, indirect, late),
+        ).fetchall()
+
+
+def test_reopen_filters_episodes_before_embedding_and_lexical_fallback(tmp_path):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home) as writer:
+        old = writer.learn("pilot schedule Monday")
+        writer.learn(
+            "pilot schedule Monday",
+            "episode",
+            meta={"proposal_sources": [{"id": old, "score": 1}]},
+        )
+        current = writer.correct_fact(old, "pilot schedule Thursday")
+    batches = []
+
+    def unavailable(batch):
+        batches.append(batch)
+        raise ValueError
+
+    with Agent(home, encoder=unavailable) as reader:
+        hits = reader.recall("pilot schedule", reinforce=False)
+        assert [hit["id"] for hit in hits] == [current]
+        assert reader.brain.last_retrieval == "lexical-fallback"
+        assert batches == [["pilot schedule", "pilot schedule Thursday"]]
+
+
+@pytest.mark.parametrize("reinforce", [True, False])
+def test_episode_correction_during_encoding_refills_the_result(tmp_path, reinforce):
+    home = House(tmp_path).apartment("team")
+    with Agent(home) as writer:
+        old = writer.learn("retired measurement")
+        episode = writer.learn(
+            "early decision", "episode", meta={"proposal_sources": [{"id": old, "score": 1}]}
+        )
+        other = writer.learn("independent measurement")
+        batches = []
+
+        def encode(batch):
+            if not batches:
+                writer.correct_fact(old, "updated measurement")
+            batches.append(batch)
+            return [[1.0]] * len(batch)
+
+        with Agent(home, encoder=encode) as reader:
+            assert reader.recall("measurement", 1, reinforce=reinforce)[0]["id"] == other
+            assert set(reader.brain._index._vectors) == {other}
+            assert reader.brain.recall("measurement", kinds=("episode",)) == []
+            reader.recall("measurement")
+            assert batches[-1] == ["measurement", "updated measurement"]
+            assert reader.brain.db.execute(
+                "SELECT energy FROM nodes WHERE id=?", (episode,)
+            ).fetchone() == (1,)
 
 
 def test_only_live_facts_accept_a_correction(tmp_path):

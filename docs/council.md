@@ -32,8 +32,15 @@ with TemporaryDirectory() as root:
         assert result["critiques"]["alice"] == ["bob: We need a rollback plan."]
         print(result["synthesis"])
     with Agent(house.apartment("alice")) as reopened:
-        sources = reopened.episode_sources(result["episodes"]["alice"])
+        episode = result["episodes"]["alice"]
+        sources = reopened.episode_sources(episode)
         assert sources[0]["id"] == fact
+        reopened.correct_fact(fact, "Launch pilot capacity is five.")
+        history = reopened.read_episode(episode)
+        assert history["has_replaced_source"] is True
+        assert history["proposal_sources"] == sources
+        assert "Try a ten-user pilot." in history["text"]
+        assert episode not in {hit["id"] for hit in reopened.recall("Launch pilot")}
 ```
 
 ## Data flow
@@ -83,6 +90,14 @@ the text used for future searches.
 memory weights. An empty list means the search returned no hits. `None` means
 the episode has no recorded references, as with older databases. A missing
 ID or a non-episode raises `ValueError`.
+
+Use `agent.read_episode(episode_id)` to inspect the original text, ranked
+references and `has_replaced_source` without reinforcing anything. A true
+flag means a recorded local source was replaced, directly or through another
+episode. A false flag means no such path was found. An episode without
+recorded references returns `None` for the flag. An explicitly empty list
+of sources returns false. These checks describe recorded dependencies only.
+The historical text can contain sensitive material. Keep it local.
 
 If a fact has since been corrected, the original ID stays in the list.
 Use `agent.fact_history(hit["id"])` to follow its revisions. Hits can also

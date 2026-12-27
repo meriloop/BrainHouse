@@ -101,12 +101,41 @@ class Brain:
             return
         # Replacement IDs are increasing and indexed. Include other connections'
         # corrections, even when the current query was filtered to another kind.
+        cursor = self._revision_cursor
         for old, new in self.db.execute(
             "SELECT previous_id, next_id FROM fact_revisions WHERE next_id > ? ORDER BY next_id",
             (self._revision_cursor,),
         ):
             self._index.discard(old)
             self._revision_cursor = new
+        if cursor != self._revision_cursor:
+            for nid in self._outdated_episodes():
+                self._index.discard(nid)
+
+    def _outdated_episodes(self) -> set[int]:
+        """Follow recorded local references, never infer dependencies from prose."""
+        outdated = {nid for (nid,) in self.db.execute("SELECT previous_id FROM fact_revisions")}
+        episodes = set()
+        if not outdated:
+            return episodes
+        # Valid references point backwards. One ascending pass covers chains
+        # of episodes, including decisions saved after a concurrent correction.
+        for nid, raw in self.db.execute(
+            "SELECT id, meta FROM nodes WHERE kind='episode' AND id>? ORDER BY id",
+            (min(outdated),),
+        ):
+            try:
+                meta = json.loads(raw or "{}")
+                if not isinstance(meta, dict) or meta.get("proposal_sources") is None:
+                    continue
+                refs = proposal_references(meta["proposal_sources"], before=nid)
+            except (TypeError, ValueError, RecursionError):
+                # Legacy and custom episodes can lack verifiable references.
+                continue
+            if any(ref["id"] in outdated for ref in refs):
+                episodes.add(nid)
+                outdated.add(nid)
+        return episodes
 
     def log_event(
         self, etype: str, situation: str, action: str, outcome: str | None = None
@@ -216,6 +245,19 @@ class Brain:
             return None
         return proposal_references(sources, before=episode_id)
 
+    def read_episode(self, episode_id: int) -> dict:
+        """Read a historical decision without ranking it or changing its weight."""
+        sources = self.episode_sources(episode_id)
+        (text,) = self.db.execute("SELECT text FROM nodes WHERE id=?", (episode_id,)).fetchone()
+        return {
+            "id": episode_id,
+            "text": text,
+            "proposal_sources": sources,
+            "has_replaced_source": None
+            if sources is None
+            else episode_id in self._outdated_episodes(),
+        }
+
     def correct_fact(self, previous_id: int, text: str) -> int:
         """Append a replacement only if the supplied fact is still current."""
         if (
@@ -235,8 +277,7 @@ class Brain:
             if not current:
                 raise ValueError("Expected a current fact in this apartment")
             next_id = self._insert(text, "fact", None, replaces=previous_id)
-        if self._index is not None:
-            self._index.discard(previous_id)
+        self._discard_replaced_vectors()
         return next_id
 
     def fact_history(self, node_id: int) -> list[dict]:
@@ -292,11 +333,16 @@ class Brain:
 
     def _auto_link(self, nid: int, vec: list[float]) -> None:
         """Create similarity links only to records current at insertion time."""
+        outdated = self._outdated_episodes()
+        if nid in outdated:
+            return
         for oid, ovec in self.db.execute(
             """SELECT id, vec FROM nodes WHERE id != ?
                AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
             (nid,),
         ):
+            if oid in outdated:
+                continue
             c = cos(vec, json.loads(ovec))
             if c >= SHADOW_EDGE:
                 self.db.execute(
@@ -321,6 +367,12 @@ class Brain:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
         rows = self.db.execute(sql, args).fetchall()
+        check_episodes = any(row[1] == "episode" for row in rows)
+        if check_episodes:
+            revision_sql = "SELECT MAX(next_id) FROM fact_revisions"
+            revision = self.db.execute(revision_sql).fetchone()
+            outdated = self._outdated_episodes()
+            rows = [row for row in rows if row[0] not in outdated]
         if not rows:
             self._discard_replaced_vectors()
             return []
@@ -355,6 +407,12 @@ class Brain:
         hits = []
         # An inspection must not commit an existing transaction on this connection.
         with self.db if reinforce else nullcontext():
+            if check_episodes:
+                if reinforce and scored and not self.db.in_transaction:
+                    self.db.execute("BEGIN IMMEDIATE")
+                if self.db.execute(revision_sql).fetchone() != revision:
+                    outdated = self._outdated_episodes()
+                    scored = [item for item in scored if item[1][0] not in outdated]
             for score, (nid, kind, text, _, _) in scored:
                 # Another connection can replace a fact while the encoder runs.
                 if reinforce:
