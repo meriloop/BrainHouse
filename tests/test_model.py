@@ -263,6 +263,44 @@ def test_reject_ambiguous_model_response_length(endpoint, extra):
     assert exc.value.reason == "invalid"
 
 
+@pytest.mark.parametrize("stage", ["propose", "assess"])
+@pytest.mark.parametrize("counts", [[5, 14], [14, 5], [5, 5], [None, 5]])
+def test_single_model_call_requires_exactly_one_choice(endpoint, counts, stage):
+    endpoint.raw_reply = json.dumps(
+        {
+            "choices": [
+                {"message": {"role": "assistant", "content": json.dumps({"count": n})}}
+                for n in counts
+            ],
+        }
+    ).encode()
+    model = PilotModel("local", endpoint.origin, "fixture")
+    with pytest.raises(ProviderError) as exc:
+        if stage == "assess":
+            model.assess("pilot")
+        else:
+            model.count(stage, "pilot")
+    assert exc.value.stage == stage and exc.value.reason == "invalid"
+    assert exc.value.__context__ is None
+    assert len(endpoint.calls) == 1
+
+
+@pytest.mark.parametrize("role", ["user", "system", "tool", None])
+def test_model_reply_cannot_attribute_a_vote_to_another_role(endpoint, role):
+    message = {"role": role, "content": '{"count":5}'}
+    endpoint.raw_reply = json.dumps({"choices": [{"message": message}]}).encode()
+    with pytest.raises(ProviderError) as exc:
+        PilotModel("local", endpoint.origin, "fixture").count("revise", "pilot")
+    assert exc.value.reason == "invalid"
+
+
+def test_single_assistant_choice_preserves_public_vote(endpoint):
+    message = {"role": "assistant", "content": '{"count":0}', "reasoning_content": "discard-me"}
+    choice = {"message": message, "finish_reason": "stop", "index": 0}
+    endpoint.raw_reply = json.dumps({"choices": [choice]}).encode()
+    assert PilotModel("local", endpoint.origin, "fixture").count("propose", "pilot") == 0
+
+
 def test_duplicate_provider_content_is_ambiguous(endpoint):
     endpoint.raw_reply = (
         rb'{"choices":[{"message":{"content":"discard-me","cont\u0065nt":"{\"count\":5}"}}]}'

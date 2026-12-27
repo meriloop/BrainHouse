@@ -1099,3 +1099,41 @@ def test_missing_measurement_stops_before_request_and_keeps_prefix(endpoint, mon
         page.click("#run")
         expect(page.locator("#status")).to_have_text("Complete")
         assert len(endpoint.calls) == 7
+
+
+def test_ambiguous_provider_choices_never_become_a_vote(endpoint):
+    from playwright.sync_api import expect
+
+    model = PilotModel("local", endpoint.origin, "synthetic-provider")
+    endpoint.raw_reply = json.dumps(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps({"count": count}),
+                        "reasoning_content": "fixture-only",
+                    }
+                }
+                for count in (731, 946)
+            ]
+        }
+    ).encode()
+    with open_studio(model) as page:
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Model error")
+        expect(page.locator("#notice")).to_contain_text(
+            "Proposal · Model returned an invalid count."
+        )
+        expect(page.locator("#support-vote")).to_have_text("—")
+        expect(page.locator("#decision")).to_have_text("—")
+        with page.expect_download() as event:
+            page.click("#save")
+        recording = event.value.path()
+        frames = json.loads(recording.read_bytes())
+        assert [frame["stage"] for frame in frames] == ["task", "recall"]
+        assert b"fixture-only" not in recording.read_bytes()
+        page.set_input_files("#file", recording)
+        expect(page.locator("#status")).to_have_text("Reconstructed · partial")
+        expect(page.locator("#support-vote")).to_have_text("—")
+        assert len(endpoint.calls) == 1

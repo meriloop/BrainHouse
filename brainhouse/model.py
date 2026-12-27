@@ -211,10 +211,17 @@ class PilotModel:
                 reason = "invalid"
                 if len(data) > _MAX_BYTES:
                     raise ValueError
-                choice = parse_wire_json(data)["choices"][0]
+                # A request represents one public reply, including an abstention.
+                choices = parse_wire_json(data)["choices"]
+                if not isinstance(choices, list) or len(choices) != 1:
+                    raise ValueError
+                choice = choices[0]
                 if choice.get("finish_reason", "stop") != "stop":
                     raise ValueError
-                content = choice["message"]["content"]
+                message = choice["message"]
+                if message.get("role", "assistant") != "assistant":
+                    raise ValueError
+                content = message["content"]
                 if isinstance(content, str):
                     if stage == "assess" and re.fullmatch(
                         r'\s*\{\s*"count"\s*:\s*null\s*\}\s*', content

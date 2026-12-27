@@ -271,6 +271,11 @@ The same provider
 serves all roles and may retain requests. Separate stores do not provide
 provider-side isolation.
 
+Each request must return exactly one entry in `choices`. Multiple entries
+are rejected even when their counts agree. If the message includes a
+`role`, it must be `assistant`. A missing role is accepted for compatibility
+with local providers.
+
 Each reply must contain a single JSON object such as `{"count":17}` in the assistant's
 content field. Only integers from 0 through 999 are accepted. The studio renders the
 numbers using fixed phrases. It preserves suboptimal answers and stops on malformed
