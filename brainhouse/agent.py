@@ -4,18 +4,25 @@ from __future__ import annotations
 from collections.abc import Callable
 from .brain import Brain
 from .house import Apartment
+from .semantic import Encoder
 
 Respond = Callable[[str, str], str]
 
 
 class Agent:
     def __init__(
-        self, apartment: Apartment, persona: str = "", *, respond: Respond | None = None
+        self,
+        apartment: Apartment,
+        persona: str = "",
+        *,
+        respond: Respond | None = None,
+        encoder: Encoder | None = None,
+        semantic_floor: float = 0.3,
     ):
         self.home = apartment
         self.name = apartment.tenant_id
         self.persona = persona
-        self.brain = Brain(apartment.brain_db)
+        self.brain = Brain(apartment.brain_db, encoder=encoder, semantic_floor=semantic_floor)
         self.respond = respond
         self.skills: dict[str, Callable[[str], str]] = {}
 

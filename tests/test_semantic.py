@@ -1,0 +1,156 @@
+"""Synthetic vectors test retrieval mechanics without downloading or loading a model."""
+
+import json
+import sys
+from unittest.mock import Mock
+
+import pytest
+
+from brainhouse import Agent, House, LocalEncoder
+
+
+def test_existing_store_and_cache(tmp_path):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home) as agent:
+        flight = agent.learn("flight departure")
+        agent.learn("apples")
+        agent.learn("ignored", kind="note")
+        original = agent.brain.db.execute("SELECT id, vec FROM nodes ORDER BY id").fetchall()
+
+    calls = []
+
+    def encode(batch):
+        calls.append(batch)
+        return [[2, 0] if text in {"takeoff", "flight departure"} else [0, 3] for text in batch]
+
+    with Agent(home, encoder=encode) as agent:
+        hits = agent.brain.recall("takeoff", kinds=("fact",))
+        assert agent.brain.last_retrieval == "semantic"
+        assert [(hit["id"], hit["score"]) for hit in hits] == [(flight, 1.0)]
+        assert calls == [["takeoff", "flight departure", "apples"]]
+        assert agent.brain.recall("takeoff", kinds=("fact",))[0]["score"] == 1.05
+        assert calls[-1] == ["takeoff"]
+        agent.recall("takeoff")
+        assert calls[-1] == ["takeoff", "ignored"]
+        assert (
+            original
+            == agent.brain.db.execute("SELECT id, vec FROM nodes ORDER BY id").fetchall()
+        )
+    with Agent(home) as reopened:
+        assert reopened.recall("apples")[0]["text"] == "apples"
+        assert reopened.brain.last_retrieval == "lexical"
+
+
+def test_shared_encoder_with_separate_indices(tmp_path):
+    house = House(tmp_path)
+    encode = Mock(side_effect=lambda batch: [[1, 0] for _ in batch])
+    with (
+        Agent(house.apartment("east"), encoder=encode) as east,
+        Agent(house.apartment("west"), encoder=encode) as west,
+    ):
+        assert east.recall("query") == []
+        assert east.learn("east fact") == west.learn("west fact") == 1
+        assert not east.recall(" ")
+        assert not east.recall("query", 0)
+        encode.assert_not_called()
+        assert east.recall("query")[0]["text"] == "east fact"
+        assert west.recall("query")[0]["text"] == "west fact"
+        assert [call.args[0] for call in encode.call_args_list] == [
+            ["query", "east fact"],
+            ["query", "west fact"],
+        ]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [],
+        [[1]],
+        [[1], [1, 0]],
+        [[1], [float("nan")]],
+        [[1], [float("inf")]],
+        [[1], [0]],
+    ],
+)
+def test_invalid_batches_fall_back_atomically(tmp_path, bad):
+    encoder = Mock(side_effect=[bad, [[1], [1]]])
+    with Agent(House(tmp_path).apartment("team"), encoder=encoder) as agent:
+        agent.learn("launch")
+        assert agent.recall("launch")[0]["score"] == 1
+        assert agent.brain.last_retrieval == "lexical-fallback"
+        assert agent.recall("launch")[0]["score"] == 1.05
+        assert agent.brain.last_retrieval == "semantic"
+        assert encoder.call_args.args[0] == ["launch", "launch"]
+
+
+def test_floor_applies_before_reinforcement(tmp_path):
+    home = House(tmp_path).apartment("team")
+    with Agent(home) as agent:
+        agent.learn("launch")
+        for _ in range(10):
+            agent.recall("launch")
+
+    def encode(batch):
+        return [[1, 0] if text == "query" else [3, 4] for text in batch]
+
+    with Agent(home, encoder=encode, semantic_floor=0.65) as agent:
+        assert agent.recall("query") == []
+        assert agent.brain.last_retrieval == "semantic"
+    with pytest.raises(ValueError):
+        Agent(home, encoder=encode, semantic_floor=-1)
+
+
+def test_missing_local_model_does_not_block_recall(tmp_path):
+    with Agent(
+        House(tmp_path).apartment("team"), encoder=LocalEncoder(tmp_path / "absent")
+    ) as agent:
+        agent.learn("launch")
+        assert agent.recall("launch")[0]["text"] == "launch"
+        assert agent.brain.last_retrieval == "lexical-fallback"
+
+
+def test_local_encoder_uses_only_offline_cpu_options(tmp_path, monkeypatch):
+    package = Mock()
+    monkeypatch.setitem(sys.modules, "sentence_transformers", package)
+    modules = [
+        {"type": "sentence_transformers.models.Transformer", "path": ""},
+        {"type": "sentence_transformers.models.Normalize", "path": "empty"},
+    ]
+    manifest = tmp_path / "modules.json"
+    manifest.write_text(json.dumps(modules))
+    encoder = LocalEncoder(tmp_path)
+    package.SentenceTransformer.assert_not_called()
+    encoder(["a"])
+    encoder(["b"])
+    package.SentenceTransformer.assert_called_once_with(
+        str(tmp_path.resolve()),
+        device="cpu",
+        trust_remote_code=False,
+        local_files_only=True,
+        token=False,
+        model_kwargs={"use_safetensors": True},
+    )
+    modules[0]["path"] = ".."
+    manifest.write_text(json.dumps(modules))
+    with pytest.raises(ValueError):
+        LocalEncoder(tmp_path)(["a"])
+    modules[0] = {"type": "custom.Module", "path": ""}
+    manifest.write_text(json.dumps(modules))
+    with pytest.raises(ValueError):
+        LocalEncoder(tmp_path)(["a"])
+    assert package.SentenceTransformer.call_count == 1
+
+
+def test_probe_reports_fallback_separately():
+    from brainhouse.retrieval_probe import probe
+
+    baseline = probe()
+    failed = probe(lambda batch: [])
+    assert baseline["scores"]["lexical"] == failed["scores"]["lexical-fallback"]
+    assert failed["fallbacks"] == len(failed["cases"])
+    assert "semantic" not in failed["scores"]
+    tied = probe(lambda batch: [[1] for _ in batch])
+    scores = tied["scores"]["semantic"]
+    assert scores["hit_at_1"] == 2 / 6
+    assert scores["hit_at_3"] == 4 / 6
+    assert scores["empty_at_3"] == 0

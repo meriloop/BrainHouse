@@ -10,6 +10,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+from .semantic import Encoder, SemanticIndex
+
 DIM = 256
 REAL_EDGE = 0.60
 SHADOW_EDGE = 0.35
@@ -33,7 +35,14 @@ def cos(a: list[float], b: list[float]) -> float:
 
 
 class Brain:
-    def __init__(self, db_path: Path):
+    def __init__(
+        self, db_path: Path, *, encoder: Encoder | None = None, semantic_floor: float = 0.3
+    ):
+        if not 0 <= semantic_floor <= 1:
+            raise ValueError("semantic_floor must be between 0 and 1")
+        self._index = SemanticIndex(encoder) if encoder is not None else None
+        self._semantic_floor = semantic_floor
+        self.last_retrieval = "none"
         self.db = sqlite3.connect(str(db_path))
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
@@ -137,22 +146,44 @@ class Brain:
 
     def recall(self, query: str, k: int = 5, kinds: tuple | None = None) -> list[dict]:
         """Rank by cosine similarity and energy, then reinforce the hits."""
-        if k < 1 or kinds == ():
+        self.last_retrieval = "none"
+        if k < 1 or kinds == () or not query.strip():
             return []
-        qv = embed(query)
-        scored = []
         sql, args = "SELECT id, kind, text, vec, energy FROM nodes", ()
         if kinds:
             sql += f" WHERE kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
-        for row in self.db.execute(sql, args):
-            score = cos(qv, json.loads(row[3])) * (0.5 + 0.5 * min(row[4], 2.0))
+        rows = self.db.execute(sql, args).fetchall()
+        if not rows:
+            return []
+        similarities = None
+        if self._index is not None:
+            try:
+                similarities = self._index.similarities(query, [(r[0], r[2]) for r in rows])
+            except Exception:
+                # A failed batch must never mix scores from different spaces.
+                self._index.clear()
+                self.last_retrieval = "lexical-fallback"
+        else:
+            self.last_retrieval = "lexical"
+        if similarities is None:
+            qv = embed(query)
+            similarities = [cos(qv, json.loads(r[3])) for r in rows]
+        else:
+            self.last_retrieval = "semantic"
+
+        scored = []
+        for similarity, row in zip(similarities, rows, strict=True):
+            score = similarity * (0.5 + 0.5 * min(row[4], 2.0))
+            if self.last_retrieval == "semantic":
+                if similarity <= self._semantic_floor:
+                    continue
+            elif score <= 0.05:
+                continue
             scored.append((score, row))
         scored.sort(key=lambda x: (-x[0], x[1][0]))
         hits = []
-        for score, (nid, kind, text, _, energy) in scored[:k]:
-            if score <= 0.05:
-                continue
+        for score, (nid, kind, text, _, _) in scored[:k]:
             self.db.execute("UPDATE nodes SET energy = energy + 0.1 WHERE id = ?", (nid,))
             hits.append({"id": nid, "kind": kind, "text": text, "score": round(score, 3)})
         self.db.commit()
@@ -170,6 +201,8 @@ class Brain:
         self.db.commit()
 
     def close(self) -> None:
+        if self._index is not None:
+            self._index.clear()
         self.db.close()
 
     def stats(self) -> dict:
