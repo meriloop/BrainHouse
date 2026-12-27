@@ -221,6 +221,14 @@ class PilotModel:
                 message = choice["message"]
                 if message.get("role", "assistant") != "assistant":
                     raise ValueError
+                # A refusal or tool request can coexist with numeric text.
+                # Neither is a vote or a deliberate planner abstention.
+                if (
+                    message.get("refusal") not in (None, "")
+                    or message.get("tool_calls") not in (None, [])
+                    or message.get("function_call") is not None
+                ):
+                    raise ValueError
                 content = message["content"]
                 if isinstance(content, str):
                     if stage == "assess" and re.fullmatch(

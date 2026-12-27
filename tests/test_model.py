@@ -294,8 +294,37 @@ def test_model_reply_cannot_attribute_a_vote_to_another_role(endpoint, role):
     assert exc.value.reason == "invalid"
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"refusal": "fixture-only"},
+        {"tool_calls": [{"type": "function", "function": {"name": "fixture-only"}}]},
+        {"function_call": {"name": "fixture-only", "arguments": "{}"}},
+    ],
+)
+@pytest.mark.parametrize("assess", [False, True])
+def test_non_answer_metadata_cannot_become_a_vote_or_abstention(endpoint, extra, assess):
+    model = PilotModel("local", endpoint.origin, "fixture")
+    message = {
+        "role": "assistant",
+        "content": json.dumps({"count": None if assess else 5}),
+        **extra,
+    }
+    choice = {"message": message, "finish_reason": "stop"}
+    endpoint.raw_reply = json.dumps({"choices": [choice]}).encode()
+    with pytest.raises(ProviderError) as exc:
+        if assess:
+            model.assess("pilot")
+        else:
+            model.count("synthesize", "pilot")
+    assert exc.value.reason == "invalid" and exc.value.__context__ is None
+    assert "fixture-only" not in str(exc.value)
+    assert len(endpoint.calls) == 1
+
+
 def test_single_assistant_choice_preserves_public_vote(endpoint):
     message = {"role": "assistant", "content": '{"count":0}', "reasoning_content": "discard-me"}
+    message.update(refusal=None, tool_calls=[], function_call=None)
     choice = {"message": message, "finish_reason": "stop", "index": 0}
     endpoint.raw_reply = json.dumps({"choices": [choice]}).encode()
     assert PilotModel("local", endpoint.origin, "fixture").count("propose", "pilot") == 0

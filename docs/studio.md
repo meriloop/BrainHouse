@@ -274,7 +274,11 @@ provider-side isolation.
 Each request must return exactly one entry in `choices`. Multiple entries
 are rejected even when their counts agree. If the message includes a
 `role`, it must be `assistant`. A missing role is accepted for compatibility
-with local providers.
+with local providers. A nonempty refusal or tool request invalidates the
+reply even if its content includes a number. BrainHouse never runs tools
+requested by the provider. The omission experiment also treats a refusal
+accompanying a null count as a provider error, so it cannot earn credit
+for abstaining.
 
 Each reply must contain a single JSON object such as `{"count":17}` in the assistant's
 content field. Only integers from 0 through 999 are accepted. The studio renders the

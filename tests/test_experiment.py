@@ -1232,3 +1232,16 @@ def test_old_decisions_cannot_stand_in_for_a_missing_model_measurement(monkeypat
     with pytest.raises(MissingCapacity):
         ModelReviewer(provider, "support")("propose", prompt)
     provider.count.assert_not_called()
+
+
+def test_provider_refusal_is_not_a_successful_omission_abstention(endpoint):
+    message = {"role": "assistant", "content": '{"count":null}', "refusal": "fixture-only"}
+    endpoint.raw_reply = json.dumps({"choices": [{"message": message}]}).encode()
+    model = PilotModel("local", endpoint.origin, "fixture")
+    trial = Trial("single-memory", model, allow_abstention=True)
+    row = trial.run(12, 25, omit="support")
+    assert row["answer"] is None and not row["abstained"]
+    assert row["error"] == "provider"
+    assert row["model_trace"][0]["error"] == "invalid"
+    assert "fixture-only" not in json.dumps(row)
+    assert len(endpoint.calls) == 1
