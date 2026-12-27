@@ -18,11 +18,17 @@ class Agent:
         respond: Respond | None = None,
         encoder: Encoder | None = None,
         semantic_floor: float = 0.3,
+        lexical_floor: float = 0.0,
     ):
         self.home = apartment
         self.name = apartment.tenant_id
         self.persona = persona
-        self.brain = Brain(apartment.brain_db, encoder=encoder, semantic_floor=semantic_floor)
+        self.brain = Brain(
+            apartment.brain_db,
+            encoder=encoder,
+            semantic_floor=semantic_floor,
+            lexical_floor=lexical_floor,
+        )
         self.respond = respond
         self.skills: dict[str, Callable[[str], str]] = {}
 

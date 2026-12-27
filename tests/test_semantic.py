@@ -166,3 +166,48 @@ def test_probe_reports_fallback_separately():
     assert scores["hit_at_1"] == 2 / 6
     assert scores["hit_at_3"] == 4 / 6
     assert scores["empty_at_3"] == 0
+
+
+@pytest.mark.parametrize("encoder", [None, lambda batch: []], ids=["lexical", "fallback"])
+def test_lexical_floor_rejects_reinforced_weak_match(tmp_path, encoder):
+    home = House(tmp_path).apartment("team")
+    with Agent(home) as agent:
+        agent.learn("The aircraft departs at noon.")
+        for _ in range(11):
+            agent.recall("aircraft departs")
+        assert agent.recall("What is the price of coffee?")[0]["score"] > 0.15
+    with Agent(home, encoder=encoder, lexical_floor=0.15) as agent:
+        before = agent.brain.db.execute("SELECT energy FROM nodes").fetchone()
+        assert agent.recall("What is the price of coffee?") == []
+        assert before == agent.brain.db.execute("SELECT energy FROM nodes").fetchone()
+        assert agent.recall("aircraft departs")
+
+
+def test_lexical_floor_boundaries_and_independent_semantic_floor(tmp_path):
+    home = House(tmp_path).apartment("team")
+    for bad in (-1, 1.1, float("nan")):
+        with pytest.raises(ValueError, match="lexical_floor"):
+            Agent(home, lexical_floor=bad)
+    with Agent(home, lexical_floor=1) as agent:
+        agent.learn("0 1")
+        assert not agent.recall("0 1")
+    with Agent(home, lexical_floor=1, encoder=lambda batch: [[1]] * len(batch)) as agent:
+        assert agent.recall("0 1")
+        assert agent.brain.last_retrieval == "semantic"
+
+
+def test_sweep_keeps_missing_answer_groups_separate():
+    from brainhouse.retrieval_probe import lexical_sweep
+
+    rows = lexical_sweep()
+    assert [r["floor"] for r in rows] == [0, 0.1, 0.15, 0.3]
+    for row in rows:
+        original = row["original"]["scores"]["lexical"]
+        related = row["related_missing"]["scores"]["lexical"]
+        assert (original["answerable"], original["unanswerable"]) == (6, 2)
+        assert related["answerable"] == 0 and related["unanswerable"] == 6
+        assert related["hit_at_1"] is None
+    assert rows[0]["original"]["scores"]["lexical"]["hit_at_3"] == 4 / 6
+    assert rows[2]["original"]["scores"]["lexical"]["hit_at_3"] == 2 / 6
+    assert rows[2]["original"]["scores"]["lexical"]["empty_at_3"] == 1
+    assert rows[2]["related_missing"]["scores"]["lexical"]["empty_at_3"] == 1 / 6

@@ -152,6 +152,33 @@ Both methods ranked the earlier launch date above its replacement. Similarity
 alone does not resolve which fact is current. Check the dates and source records
 before treating the highest-ranked result as authoritative.
 
+## Lexical thresholds
+
+Run `python -m brainhouse.retrieval_probe --lexical-sweep`. This command
+ignores encoder settings and uses fresh stores for each query and threshold.
+Add `--corrections` to run the sweep with the explicit date correction.
+The table below uses the original six facts without corrections.
+
+Alongside the two unrelated questions, six new questions ask for absent
+details about familiar topics. For example, the flight record states a time
+but gives no gate number. [SQuAD 2.0](https://arxiv.org/abs/1806.03822)
+inspired this distinction. The questions here are synthetic.
+
+| Minimum cosine (exclusive) | Correct first | Correct in top three | Empty on unrelated | Empty on related but missing |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.00 | 2/6 | 4/6 | 0/2 | 0/6 |
+| 0.10 | 2/6 | 3/6 | 0/2 | 1/6 |
+| 0.15 | 1/6 | 2/6 | 2/2 | 1/6 |
+| 0.30 | 1/6 | 2/6 | 2/2 | 2/6 |
+
+The flight paraphrase and the question about coffee both ranked the flight
+record first with a score of 0.101. Their only shared word with that record
+was “the”. A cutoff alone cannot separate them. The JSON lists scores in
+the same order as `ranked`. Filtering uses unrounded similarities.
+An empty search measures retrieval behavior. It does not establish whether
+an answering model would abstain. Test on independent questions before
+changing a deployment's default.
+
 ## Control for explicit corrections
 
 Run `python -m brainhouse.retrieval_probe --corrections` to compare the original

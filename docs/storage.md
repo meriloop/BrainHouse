@@ -19,6 +19,14 @@ Each Agent owns a SQLite connection. Use a context manager or call `close()`. Op
 2. Scan the selected agent’s nodes. Rank by cosine similarity multiplied by a factor derived from each node’s energy. Discard scores at or below 0.05.
 3. Return up to five matches by default, with ID, kind, text and score. Each returned node gains 0.1 energy. Reading changes future rankings.
 
+Set `Agent(home, lexical_floor=0.15)` to require a raw lexical cosine above
+0.15 in addition to the weighted score cutoff. A frequently recalled record
+cannot pass this filter through reinforcement alone. This also applies during
+lexical fallback. Semantic searches use their own `semantic_floor`. Both
+floors accept values from 0 to 1. The default lexical floor of 0 preserves
+the original ranking. Compare the [threshold experiment](experiment.md#lexical-thresholds)
+before choosing a stricter value.
+
 New nodes link to earlier records that are current at insertion time and have
 cosine similarity of at least 0.60. Scores from 0.35 to below 0.60 create
 tentative links. Decay promotes tentative links with stored confidence of at

@@ -57,10 +57,18 @@ def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
 
 class Brain:
     def __init__(
-        self, db_path: Path, *, encoder: Encoder | None = None, semantic_floor: float = 0.3
+        self,
+        db_path: Path,
+        *,
+        encoder: Encoder | None = None,
+        semantic_floor: float = 0.3,
+        lexical_floor: float = 0.0,
     ):
         if not 0 <= semantic_floor <= 1:
             raise ValueError("semantic_floor must be between 0 and 1")
+        if not 0 <= lexical_floor <= 1:
+            raise ValueError("lexical_floor must be between 0 and 1")
+        self._lexical_floor = lexical_floor
         self._index = SemanticIndex(encoder) if encoder is not None else None
         self._semantic_floor = semantic_floor
         self.last_retrieval = "none"
@@ -298,11 +306,13 @@ class Brain:
 
         scored = []
         for similarity, row in zip(similarities, rows, strict=True):
+            # Roundoff in a normalized dot product can put an exact match above one.
+            similarity = min(similarity, 1.0)
             score = similarity * (0.5 + 0.5 * min(row[4], 2.0))
             if self.last_retrieval == "semantic":
                 if similarity <= self._semantic_floor:
                     continue
-            elif score <= 0.05:
+            elif score <= 0.05 or similarity <= self._lexical_floor:
                 continue
             scored.append((score, row))
         scored.sort(key=lambda x: (-x[0], x[1][0]))

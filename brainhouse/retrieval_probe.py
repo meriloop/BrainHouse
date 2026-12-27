@@ -30,15 +30,33 @@ QUERIES = (
 )
 
 
-def probe(encoder: Encoder | None = None, *, corrections: bool = False) -> dict:
+RELATED_MISSING = (
+    ("Which gate does the aircraft depart from?", None),
+    ("What is the fine for books returned late?", None),
+    ("How much water do the seedlings need?", None),
+    ("Who chose the old release date?", None),
+    ("Why was the release date changed?", None),
+    ("How much do bicycle repairs cost at the workshop?", None),
+)
+
+
+def probe(
+    encoder: Encoder | None = None,
+    *,
+    corrections: bool = False,
+    lexical_floor: float = 0.0,
+    queries=QUERIES,
+) -> dict:
     """Report each actual backend separately so fallback cannot inflate semantic scores."""
     counts = Counter()
     cases = []
     elapsed = 0.0
     with TemporaryDirectory() as root:
         house = House(root)
-        for index, (query, expected) in enumerate(QUERIES):
-            with Agent(house.apartment(f"case-{index}"), encoder=encoder) as agent:
+        for index, (query, expected) in enumerate(queries):
+            with Agent(
+                house.apartment(f"case-{index}"), encoder=encoder, lexical_floor=lexical_floor
+            ) as agent:
                 ids = {}
                 for label, text in FACTS.items():
                     if corrections and label == "update":
@@ -53,7 +71,13 @@ def probe(encoder: Encoder | None = None, *, corrections: bool = False) -> dict:
                 counts[backend] += 1
                 ranked = [labels[hit["id"]] for hit in hits]
                 cases.append(
-                    dict(query=query, expected=expected, ranked=ranked, backend=backend)
+                    dict(
+                        query=query,
+                        expected=expected,
+                        ranked=ranked,
+                        backend=backend,
+                        scores=[hit["score"] for hit in hits],
+                    )
                 )
     scores = {}
     for backend in counts:
@@ -77,6 +101,7 @@ def probe(encoder: Encoder | None = None, *, corrections: bool = False) -> dict:
         }
     return {
         "corrections": corrections,
+        "lexical_floor": lexical_floor,
         "scores": scores,
         "fallbacks": counts["lexical-fallback"],
         "recall_ms_total": round(elapsed * 1000, 2),
@@ -84,12 +109,34 @@ def probe(encoder: Encoder | None = None, *, corrections: bool = False) -> dict:
     }
 
 
+def lexical_sweep(*, corrections: bool = False) -> list[dict]:
+    """Compare fresh searches, separating unrelated and same-topic missing answers."""
+    return [
+        {
+            "floor": floor,
+            "original": probe(lexical_floor=floor, corrections=corrections),
+            "related_missing": probe(
+                queries=RELATED_MISSING, lexical_floor=floor, corrections=corrections
+            ),
+        }
+        for floor in (0.0, 0.10, 0.15, 0.30)
+    ]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--corrections", action="store_true", help="Also test explicit fact revisions"
     )
+    parser.add_argument(
+        "--lexical-sweep",
+        action="store_true",
+        help="Compare lexical floors only, ignoring encoder settings",
+    )
     args = parser.parse_args()
+    if args.lexical_sweep:
+        print(json.dumps(lexical_sweep(corrections=args.corrections), indent=2))
+        raise SystemExit
     report = {"baseline": probe()}
     if args.corrections:
         report["baseline_corrected"] = probe(corrections=True)
