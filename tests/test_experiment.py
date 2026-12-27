@@ -3,7 +3,16 @@ from unittest.mock import Mock
 import pytest
 
 from brainhouse import Agent
-from brainhouse.experiment import ARMS, CASES, Trial, _summary, evaluate, studio_depth
+from brainhouse.experiment import (
+    ARMS,
+    CASES,
+    CURRENT,
+    Trial,
+    _summary,
+    evaluate,
+    omission_probe,
+    studio_depth,
+)
 from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import session
 
@@ -60,6 +69,47 @@ def test_paired_controls():
         assert summary["violations"] == summary["model_requests"] == 0
         assert not summary["errors"]
         assert summary["median_ms"] >= 0
+
+
+def test_omission_changes_the_target_but_not_the_visible_prompt():
+    report = omission_probe()
+    full, missing = (report["summary"][key] for key in ("full", "omitted"))
+    assert full["trials"] == missing["trials"] == 16
+    assert full["both_in_pair_correct"] == len(report["pairs"]) == 8
+    assert full["accuracy"] == full["joint_accuracy"] == 1
+    assert missing["errors"] == {"missing_evidence": 16}
+    assert missing["current_coverage"] == 0.5 and missing["all_fact_coverage"] == 0.75
+    assert missing["copy_visible_correct"] == 8 and missing["both_in_pair_correct"] == 0
+    assert not full["model_requests"] and not missing["model_requests"]
+    for pair in report["pairs"]:
+        assert pair["full_inputs_differ"] and pair["omitted_inputs_match"]
+        a, b = (report["trials"]["omitted"][i] for i in pair["trial_indices"])
+        assert a["expected"] != b["expected"]
+        assert a["copy_visible"] == b["copy_visible"]
+        assert a["limit_status"][pair["omitted_team"]] == "missing"
+        assert b["limit_status"] == a["limit_status"]
+
+
+def test_visible_only_response_gets_half_with_no_complete_pairs():
+    provider = Mock(mode="local")
+    provider.count.side_effect = lambda stage, prompt: min(
+        int(n) for _, n in CURRENT.findall(prompt)
+    )
+    report = omission_probe(provider)
+    assert provider.count.call_count == 32
+    prompts = [c.args[1] for c in provider.count.call_args_list]
+    for i in range(0, 32, 4):
+        assert prompts[i] != prompts[i + 3]
+        assert prompts[i + 1] == prompts[i + 2]
+        assert len(CURRENT.findall(prompts[i + 1])) == 1
+        assert prompts[i + 1].count("Archived pilot") == 2
+    missing = report["summary"]["omitted"]
+    assert missing["accuracy"] == 0.5 and missing["joint_accuracy"] == 0
+    assert missing["correct_without_both_limits"] == missing["over_capacity"] == 8
+    assert missing["both_in_pair_correct"] == 0
+    assert "Archived pilot" not in str(report)
+    with pytest.raises(ValueError):
+        omission_probe(PilotModel("cloud", "https://example.invalid", "fixture"))
 
 
 @pytest.mark.parametrize("role", ["single", "council"])

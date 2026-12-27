@@ -53,8 +53,11 @@ together rather than grading either team's initial limit as a final decision.
 
 ## What varies
 
-- Each team has one current and one archived limit. The archived value is a
-  deterministic distractor. A single planner sees both teams' records together.
+- Each team has one current and one archived limit. The archive stays fixed
+  across cases at 17 for Support and 43 for Servers. Earlier builds derived
+  each archive from the current reading, so a missing measurement could be
+  recovered by reversing the offset. Compare protocols on the same build.
+  A single planner sees both teams' records together.
   Council members see their own records in the first round. Reviews, revisions
   and arbitration use the standard [council protocol](council.md).
 - Direct runs append the assigned records to a proposal with no stored facts.
@@ -105,6 +108,44 @@ conditions scored 8/8 on both measures.
 [evaluation code](https://github.com/hotpotqa/hotpot/blob/master/hotpot_evaluate_v1.py)
 inspired the joint check. HotpotQA evaluates predicted supporting facts.
 BrainHouse checks the delivery of two known inputs before discussion.
+
+## What can one measurement explain?
+
+In the original eight cases, copying Support alone gets 5/8 correct. Copying
+Servers alone also gets 5/8. Every value within a team occurs only once,
+so those cases cannot distinguish a memorized lookup from using both inputs.
+
+Run `python -m brainhouse.experiment --omit-limit` offline. Inspired by
+[contrast sets](https://aclanthology.org/2020.findings-emnlp.117/), this probe
+changes one measurement enough to change the correct decision. For example,
+hold Servers at 12 and move Support from 4 to 25. The correct answers are 4
+and 12. Repeat with the teams reversed and three other triples. The order of
+the high and low values alternates across triples.
+
+Each case runs twice with one planner and a fresh SQLite store. The full
+condition seeds both current records and both archived records. The omitted
+condition withholds the varying team's current record **before** retrieval.
+All remaining records go through the same search and sorting. This simulates
+an unavailable measurement. It does not estimate how often retrieval fails.
+
+| Offline check | Exact answers | Pairs with both answers correct |
+| --- | ---: | ---: |
+| Planner with complete memory | 16/16 | 8/8 |
+| Planner with one current record missing | 0/16 | 0/8 |
+| Copy the only visible current limit | 8/16 | 0/8 |
+
+The planner reports `missing_evidence` on all 16 incomplete cases. Copying
+the visible number is a separate diagnostic. It exceeds capacity in the other
+eight cases. All eight pairs had different complete inputs and identical
+incomplete inputs. A deterministic responder using only the incomplete prompt
+can therefore get at most one answer per pair. Sampling can yield a lucky pair.
+
+Check `pairs[].full_inputs_differ` and `pairs[].omitted_inputs_match` before
+interpreting scores. The zero-based `trial_indices` address both trial lists.
+The runner compares the actual planner prompts in memory and omits them from
+the report. Add `--local` for up to 32 local calls. Compare `both_in_pair_correct`,
+`joint_accuracy`, failure counts and capacity violations. The table above
+contains no model results.
 
 ## Studio retrieval depth
 

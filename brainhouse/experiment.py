@@ -18,6 +18,9 @@ from .pilot import Reviewer, decide
 from .session import TASK as STUDIO_TASK, RecordedModel, seed_memory, session
 
 CASES = ((12, 25), (25, 12), (20, 20), (0, 8), (61, 0), (999, 999), (4, 65), (88, 32))
+# Hold the middle value fixed and vary the other team's measurement.
+CONTRASTS = ((0, 8, 61), (4, 12, 25), (20, 32, 65), (25, 88, 999))
+ARCHIVE = {"support": 17, "servers": 43}
 ARMS = ("single-context", "single-memory", "council-context", "council-memory")
 TASK = "Pilot capacity: maximize invitations subject to current limits. Ignore archived limits."
 CURRENT = re.compile(r"^Pilot capacity for (support|servers): ([0-9]+)$", re.MULTILINE)
@@ -26,7 +29,7 @@ CURRENT = re.compile(r"^Pilot capacity for (support|servers): ([0-9]+)$", re.MUL
 def _facts(team, count):
     return [
         f"Pilot capacity for {team}: {count}",
-        f"Archived pilot capacity for {team}: {(count + 17) % 1000}",
+        f"Archived pilot capacity for {team}: {ARCHIVE[team]}",
     ]
 
 
@@ -91,6 +94,7 @@ class Trial:
                     + sorted(records)
                 )
                 if self.single:
+                    self._planner_input = prompt
                     if model:
                         return str(model.count("synthesize", prompt))
                     values = [int(n) for _, n in CURRENT.findall(prompt)]
@@ -125,7 +129,10 @@ class Trial:
             return str(_RecordedModel(self.model, "arbiter", self.trace).count(stage, prompt))
         return decide(stage, prompt).split()[1]
 
-    def run(self, support, servers):
+    def run(self, support, servers, *, omit=None):
+        if omit is not None and not (self.single and self.memory and omit in ARCHIVE):
+            raise ValueError("Omission requires a team and the single-memory arm")
+        self._planner_input = None
         self.calls = Counter()
         self.measurements = {}
         self.arbiter_measurements = None
@@ -151,6 +158,10 @@ class Trial:
                 )
                 if self.memory:
                     for line in assigned:
+                        # Withhold the record before retrieval. Keep it in the
+                        # expected set so coverage still counts its absence.
+                        if omit and line == facts[omit][0]:
+                            continue
                         agent.learn(line)
                 agents.append(agent)
             start = perf_counter()
@@ -279,6 +290,54 @@ def evaluate(model: PilotModel | None = None, *, revisions_only=False) -> dict:
         if model
         else None,
         "summary": {arm: _summary(rows) for arm, rows in trials.items()},
+        "trials": trials,
+    }
+
+
+def omission_probe(model: PilotModel | None = None) -> dict:
+    """Compare full and incomplete planner memory on matched pairs of tasks."""
+    trials = {"full": [], "omitted": []}
+    pairs = []
+    for index, (low, fixed, high) in enumerate(CONTRASTS):
+        for team in ("support", "servers"):
+            inputs = {key: [] for key in trials}
+            start = len(trials["full"])
+            values = (low, high) if index % 2 == 0 else (high, low)
+            for offset, varying in enumerate(values):
+                limits = (varying, fixed) if team == "support" else (fixed, varying)
+                # Alternate which condition runs first within each pair.
+                order = ("full", "omitted") if offset == 0 else ("omitted", "full")
+                for condition in order:
+                    trial = Trial("single-memory", model)
+                    omit = team if condition == "omitted" else None
+                    row = trial.run(*limits, omit=omit)
+                    if omit:
+                        visible = CURRENT.findall(trial._planner_input or "")
+                        row["copy_visible"] = int(visible[0][1]) if len(visible) == 1 else None
+                    inputs[condition].append(trial._planner_input)
+                    trials[condition].append(row)
+            pairs.append(
+                {
+                    "omitted_team": team,
+                    "trial_indices": [start, start + 1],
+                    "full_inputs_differ": inputs["full"][0] != inputs["full"][1],
+                    "omitted_inputs_match": inputs["omitted"][0] is not None
+                    and inputs["omitted"][0] == inputs["omitted"][1],
+                }
+            )
+    summary = {}
+    for condition, rows in trials.items():
+        summary[condition] = _summary(rows)
+        summary[condition]["both_in_pair_correct"] = sum(
+            all(rows[i]["correct"] for i in pair["trial_indices"]) for pair in pairs
+        )
+    summary["omitted"]["copy_visible_correct"] = sum(
+        row["copy_visible"] == row["expected"] for row in trials["omitted"]
+    )
+    return {
+        "mode": "local" if model else "rules",
+        "pairs": pairs,
+        "summary": summary,
         "trials": trials,
     }
 
@@ -414,6 +473,11 @@ if __name__ == "__main__":
     )
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
+        "--omit-limit",
+        action="store_true",
+        help="Withhold one measurement in matched planner tasks (32 requests with --local)",
+    )
+    options.add_argument(
         "--revisions-only",
         action="store_true",
         help="With --local, omit measurements from the arbiter prompt",
@@ -432,8 +496,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.error("--measurements-first requires --local and --compare-arbiters")
-    if args.compare_arbiters and args.studio_depth:
-        parser.error("Choose either --compare-arbiters or --studio-depth")
+    if (args.compare_arbiters or args.omit_limit) and args.studio_depth:
+        parser.error("The Studio depth sweep runs on its own")
     if args.revisions_only and not args.local:
         parser.error("--revisions-only requires --local")
     if args.studio_depth:
@@ -441,6 +505,9 @@ if __name__ == "__main__":
         raise SystemExit
     try:
         provider = PilotModel.configured("local" if args.local else "offline")
+        if args.omit_limit:
+            print(json.dumps(omission_probe(provider), indent=2))
+            raise SystemExit
         if args.compare_arbiters:
             report = compare_arbiters(
                 args.compare_arbiters, provider, measurements_first=args.measurements_first
