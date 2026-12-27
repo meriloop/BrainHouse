@@ -1,11 +1,76 @@
 """Corrections retain provenance without returning retired facts to the council."""
 
+import json
+import math
 import sqlite3
+from contextlib import closing
 
 import pytest
 
 from brainhouse import Agent, House
 from brainhouse.retrieval_probe import FACTS
+
+
+def test_open_version_010_store_without_rewriting_history(tmp_path):
+    home = House(tmp_path).apartment("planner")
+
+    def vector(buckets):
+        # Signed buckets from 0.1.0, independent of the current encoder.
+        values = [0.0] * 256
+        for bucket in buckets:
+            values[abs(bucket)] = math.copysign(1 / math.sqrt(len(buckets)), bucket)
+        return json.dumps(values)
+
+    def snapshot(db):
+        return [
+            db.execute("SELECT * FROM nodes ORDER BY id").fetchall(),
+            db.execute("SELECT * FROM edges ORDER BY src, dst").fetchall(),
+            db.execute("SELECT * FROM events ORDER BY id").fetchall(),
+        ]
+
+    with closing(sqlite3.connect(home.brain_db)) as legacy, legacy:
+        legacy.executescript("""
+            CREATE TABLE nodes(
+                id INTEGER PRIMARY KEY, kind TEXT, text TEXT, vec TEXT,
+                energy REAL DEFAULT 1.0, created REAL, meta TEXT DEFAULT '{}');
+            CREATE TABLE edges(
+                src INTEGER, dst INTEGER, type TEXT DEFAULT 'similar',
+                confidence REAL, relevance REAL DEFAULT 1.0, shadow INTEGER DEFAULT 0,
+                UNIQUE(src, dst, type));
+            CREATE TABLE events(
+                id INTEGER PRIMARY KEY, ts REAL, etype TEXT, situation TEXT,
+                action TEXT, outcome TEXT, consolidated INTEGER DEFAULT 0);
+            INSERT INTO edges VALUES(2,1,'similar',0.6,1,0);
+            INSERT INTO edges VALUES(3,1,'similar',0.447,1,1);
+            INSERT INTO edges VALUES(3,2,'similar',0.447,1,1);
+            INSERT INTO events VALUES(1,100,'skill','pilot','check','ok',0);
+        """)
+        legacy.executemany(
+            "INSERT INTO nodes(kind,text,vec,energy,created) VALUES(?,?,?,?,?)",
+            [
+                ("fact", "Pilot opens Monday", vector([-25, 76, -156, 161, 251]), 1.2, 100),
+                ("note", "Pilot opens soon", vector([-156, 161, -228, 237, 251]), 0.8, 101),
+                ("episode", "Pilot", vector([161]), 1.0, 102),
+            ],
+        )
+        original = snapshot(legacy)
+
+    with Agent(home) as agent:
+        assert snapshot(agent.brain.db) == original
+        assert agent.episode_sources(3) is None
+        hits = agent.recall("Pilot opens Monday")
+        assert [(h["id"], h["score"]) for h in hits] == [(1, 1.1), (2, 0.54), (3, 0.447)]
+        assert agent.brain.consolidate() == 1
+        replacement = agent.correct_fact(1, "Pilot opens Thursday")
+
+    with Agent(home) as agent:
+        assert agent.brain.consolidate() == 0
+        assert [item["id"] for item in agent.fact_history(1)] == [1, replacement]
+        assert agent.episode_sources(3) is None
+        facts = agent.brain.recall("Pilot opens Monday", kinds=("fact",))
+        assert [hit["id"] for hit in facts] == [replacement]
+        assert agent.brain.db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert not agent.brain.db.execute("PRAGMA foreign_key_check").fetchall()
 
 
 def test_invalid_limit_cannot_reinforce_every_match(tmp_path):
