@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from ._cli import CommandParser
 from ._json import parse_wire_json
 from .model import PilotModel, ProviderError
+from .pilot import MissingCapacity
 from .session import (
     EndOfRecording,
     RecordedModel,
@@ -194,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
                     model = replace(model, cancelled=self.disconnected)
                 session(**body, publish=self.publish, model=model)
         except (
+            MissingCapacity,
             StorageCleanupError,
             SourceMismatch,
             StorageSetupError,
@@ -213,6 +215,8 @@ class Handler(BaseHTTPRequestHandler):
                 error = {"stage": "error", "code": "storage"}
                 if isinstance(exc, StorageCleanupError):
                     error["code"] = "cleanup"
+                elif isinstance(exc, MissingCapacity):
+                    error["code"] = "measurement"
                 elif isinstance(exc, SourceMismatch):
                     error["code"] = "sources"
                 elif isinstance(exc, ProviderError):

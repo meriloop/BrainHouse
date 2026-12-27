@@ -13,6 +13,7 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from ._json import parse_wire_json
+from .pilot import MissingCapacity
 
 _LOCAL = re.compile(r"http://127[.]0[.]0[.]1(?::[0-9]{1,5})?/?")
 _CLOUD = re.compile(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/?")
@@ -259,7 +260,11 @@ class ModelReviewer:
         *,
         review_limits: bool = True,
         tagged: bool = False,
+        allow_unmeasured: bool = False,
     ):
+        if type(allow_unmeasured) is not bool:
+            raise TypeError("allow_unmeasured must be a boolean")
+        self.allow_unmeasured = allow_unmeasured
         self.model = model
         self.team = team
         self.review_limits = review_limits
@@ -279,6 +284,8 @@ class ModelReviewer:
             else:
                 readings = STUDIO_CAPACITY.findall(prompt)
             self.measurement = int(readings[0]) if len(readings) == 1 else None
+        if not self.allow_unmeasured and self.measurement is None:
+            raise MissingCapacity("Expected one current pilot measurement")
         if stage == "critique":
             prompt = f"Your earlier proposal: {self.proposal} users.\n{prompt}"
         if self.review_limits and stage in ("critique", "revise"):

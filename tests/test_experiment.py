@@ -1159,3 +1159,28 @@ def test_provider_errors_remain_in_denominator():
 def test_cloud_mode_disallowed():
     with pytest.raises(ValueError):
         evaluate(PilotModel("cloud", "https://example.invalid", "fixture"))
+
+
+def test_old_decisions_cannot_stand_in_for_a_missing_model_measurement(monkeypatch):
+    from brainhouse.model import ModelReviewer
+    from brainhouse.pilot import MissingCapacity, Reviewer
+
+    original = Reviewer.__call__
+    proposals = []
+
+    def capture(reviewer, stage, prompt):
+        if stage == "propose":
+            proposals.append(prompt)
+        return original(reviewer, stage, prompt)
+
+    monkeypatch.setattr(Reviewer, "__call__", capture)
+    rows = _repeat_case([(5, 0), (5, 1), (5, 2)], "distinct", changing=True)
+    assert rows[-1]["answer"] is None
+    prompt = proposals[-1]
+    assert [
+        json.loads(line)["synthesis"] for line in prompt.splitlines() if line.startswith("{")
+    ] == ["Invite 0 users.", "Invite 1 users."]
+    provider = Mock()
+    with pytest.raises(MissingCapacity):
+        ModelReviewer(provider, "support")("propose", prompt)
+    provider.count.assert_not_called()

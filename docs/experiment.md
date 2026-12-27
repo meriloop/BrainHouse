@@ -569,7 +569,13 @@ five and one old answer. The council returned 2.
 
 All 34 misses occurred on the unchanged side. No completed answer was wrong.
 The reviewer requires an explicit measurement line and ignores numbers in
-episode text. This probe measures competition for retrieval slots. It cannot
+episode text. In 750 proposal inputs across the six policies, 112 contained
+old decisions. Of those, 34 lacked a current reading. These are counts of
+proposal inputs, including the one that stopped each failed round. A stopped
+round can skip the second participant. The default model reviewer also
+declines such a prompt before contacting a provider. The paired model
+comparison below deliberately permits missing evidence to measure unsupported
+answers. This probe measures competition for retrieval slots. It cannot
 predict whether a model would follow an outdated recommendation. The rounds
 share history, and the four-slot setting was selected on related examples.
 See [the paired history questions](storage.md#answering-from-revised-decisions)

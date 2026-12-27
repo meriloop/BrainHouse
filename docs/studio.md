@@ -259,8 +259,15 @@ proposal and the reviewer's earlier count. Revisions receive reviews. During
 both stages the team also receives its own numeric limit from the original
 proposal input. A proposal can differ from that measurement. The final
 request receives both revised positions and the numeric capacity each agent
-actually saw at proposal time. A missing or ambiguous reading is marked
-unavailable. The arbiter receives no additional memory text. The same provider
+actually saw at proposal time. The arbiter receives no additional memory text.
+
+**Missing or ambiguous limit** means the agent did not see exactly one
+measurement line in the proposal input. Studio stops before requesting that
+proposal. Earlier requests may already have run. Export contains only the
+received events. A recording from a modified or faulty retrieval path can
+fail verification if the current Studio cannot reproduce its recall.
+
+The same provider
 serves all roles and may retain requests. Separate stores do not provide
 provider-side isolation.
 

@@ -377,6 +377,10 @@ $("controls").onsubmit=async e=>{
             (started ? " Export JSON keeps the events received so far." : " No new timeline was created.")+warning;
           return state("Storage error");
         }
+        if(frame.code==="measurement") {
+          $("notice").textContent="The proposal needs one measured limit. Export JSON keeps the events received so far."+warning;
+          return state("Missing or ambiguous limit");
+        }
         if(frame.code==="sources") {
           $("notice").textContent="Saved decision or sources could not be verified. Export JSON keeps the discussion and decision."+warning;
           return state("Source mismatch");

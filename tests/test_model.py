@@ -11,12 +11,12 @@ from brainhouse.model import ModelReviewer, PilotModel, ProviderError
 from brainhouse.studio import Studio
 
 
-def test_studio_only_carries_the_untagged_measurement():
+def test_unmeasured_control_only_carries_the_untagged_measurement():
     from unittest.mock import Mock
 
     model = Mock()
     model.count.return_value = 22
-    reviewer = ModelReviewer(model, "support")
+    reviewer = ModelReviewer(model, "support", allow_unmeasured=True)
     tagged = "Pilot capacity for support: 9"
     reviewer("propose", "Pilot capacity: 0\n" + tagged)
     assert reviewer.measurement == 0
@@ -372,3 +372,31 @@ def test_stop_interrupts_stalled_model_and_allows_next_session(endpoint, stall):
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("tagged", [False, True])
+def test_model_reviewer_blocks_missing_and_duplicate_measurements(endpoint, tagged):
+    from brainhouse.pilot import MissingCapacity
+
+    model = PilotModel("local", endpoint.origin, "synthetic-provider")
+    with pytest.raises(TypeError, match="allow_unmeasured"):
+        ModelReviewer(model, "support", allow_unmeasured=1)
+    reviewer = ModelReviewer(model, "support", tagged=tagged)
+    label = "Pilot capacity for support: " if tagged else "Pilot capacity: "
+    endpoint.replies = ['{"count":14}', '{"count":0}']
+    reviewer("propose", label + "14")
+    for invalid in (
+        "Pilot capacity for servers: 4",
+        label + "14\n" + label + "5",
+        label + "5\n" + label + "5",
+    ):
+        with pytest.raises(MissingCapacity):
+            reviewer("propose", invalid)
+        assert reviewer.measurement is reviewer.proposal is None
+        for stage in ("critique", "revise"):
+            with pytest.raises(MissingCapacity):
+                reviewer(stage, "Peer recommends 5.")
+        assert len(endpoint.calls) == 1
+    reviewer("propose", label + "0")
+    assert reviewer.measurement == reviewer.proposal == 0
+    assert len(endpoint.calls) == 2

@@ -1074,3 +1074,28 @@ def test_recording_origin_survives_status_changes(studio_page):
     expect(page.locator("#limits")).to_have_text("Support 999 · Servers 25")
     expect(page.locator("#status")).to_have_text("Complete")
     expect(page.locator("#decision")).to_have_text("25")
+
+
+def test_missing_measurement_stops_before_request_and_keeps_prefix(endpoint, monkeypatch):
+    from playwright.sync_api import expect
+    from brainhouse import Agent
+
+    model = PilotModel("local", endpoint.origin, "synthetic-provider")
+    with open_studio(model) as page:
+        with monkeypatch.context() as patch:
+            patch.setattr(Agent, "recall", lambda *_args, **_kwargs: [])
+            page.click("#run")
+            expect(page.locator("#status")).to_have_text("Missing or ambiguous limit")
+            expect(page.locator("#notice")).to_contain_text("one measured limit")
+            expect(page.locator("#partial")).to_be_visible()
+            expect(page.locator("#decision")).to_have_text("—")
+            assert not endpoint.calls
+            with page.expect_download() as event:
+                page.click("#save")
+            frames = json.loads(event.value.path().read_bytes())
+            assert [e["stage"] for e in frames] == ["task", "recall"]
+            assert frames[1]["hits"] == []
+        endpoint.replies = ['{"count":12}'] * 7
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Complete")
+        assert len(endpoint.calls) == 7

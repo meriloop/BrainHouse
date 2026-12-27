@@ -109,7 +109,14 @@ class Trial:
     def responder(self, team, assigned):
         model = _RecordedModel(self.model, team, self.trace) if self.model else None
         reviewer = (
-            ModelReviewer(model, team, review_limits=self.review_limits, tagged=True)
+            ModelReviewer(
+                model,
+                team,
+                review_limits=self.review_limits,
+                tagged=True,
+                # The controlled comparison measures unsupported answers separately.
+                allow_unmeasured=True,
+            )
             if model
             else Reviewer()
         )

@@ -69,8 +69,11 @@ If two entries say 14 and 5, check the source records. For example, if 14
 was actually a budget, use `agent.correct_fact(budget_id, "Pilot budget: 14")`
 and rerun with the verified capacity of 5. The reviewer sees only the
 retrieved lines. Reducing the retrieval budget to one can hide a conflict.
-This rule belongs to the offline pilot. A model reviewer marks ambiguous
-measurements as unavailable and can still return a proposal.
+By default the model reviewer also raises `MissingCapacity` before sending
+a proposal request if it cannot extract one current reading. The paired
+experiment explicitly sets `allow_unmeasured=True` to measure unsupported
+answers. This control marks missing or ambiguous readings unavailable
+in later requests.
 
 ## Changes during a discussion
 
