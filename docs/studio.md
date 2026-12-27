@@ -49,6 +49,12 @@ pausing playback or failing to open a file leaves them intact. **Partial**
 means the captured sequence ends before the save event. Moving the slider
 back on a complete recording does not make it partial.
 
+Before confirming a save, Studio reads both episodes back from SQLite and
+compares the record IDs, order and scores with each agent's original recall.
+If either list differs or contains invalid references, Studio reports
+**Source mismatch** and withholds the save event. Export keeps the public
+events through the decision. The warning itself stays out of the recording.
+
 If the decision arrived but the save event did not, Studio shows **Save
 unconfirmed**. The number remains visible and exportable. The timeline cannot
 establish which agents finished writing, so the graph shows no decision node.

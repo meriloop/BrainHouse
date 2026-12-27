@@ -47,6 +47,29 @@ def open_studio(model=None):
             thread.join()
 
 
+def test_unverified_sources_keep_only_the_discussion(studio_page, monkeypatch):
+    from playwright.sync_api import expect
+
+    from brainhouse import Agent
+
+    page = studio_page
+    with monkeypatch.context() as patch:
+        patch.setattr(Agent, "episode_sources", lambda *_: None)
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Source mismatch")
+        expect(page.locator("#notice")).to_contain_text("could not be verified")
+        expect(page.locator("#partial")).to_contain_text("Save unconfirmed")
+        expect(page.locator("#decision")).to_have_text("12")
+        expect(page.locator("#graph g")).to_have_count(6)
+        with page.expect_download() as event:
+            page.click("#save")
+        recording = event.value.path()
+        frames = json.loads(recording.read_bytes())
+        assert len(frames) == 10 and frames[-1]["stage"] == "synthesize"
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Verified · partial")
+
+
 def test_cloud_confirmation_is_per_run_and_never_used_for_replay(monkeypatch):
     transport = Mock()
     monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)

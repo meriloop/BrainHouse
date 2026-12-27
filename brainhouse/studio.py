@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
 from .model import PilotModel, ProviderError
-from .session import EndOfRecording, RecordedModel, session
+from .session import EndOfRecording, RecordedModel, SourceMismatch, session
 
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -121,6 +121,11 @@ class Handler(BaseHTTPRequestHandler):
                 if model is not None:
                     model = replace(model, cancelled=self.disconnected)
                 session(**body, publish=self.publish, model=model)
+        except SourceMismatch:
+            if self.path == "/reference":
+                self.send_error(500)
+            elif not self.disconnected():
+                self.publish({"stage": "error", "code": "sources"})
         except ProviderError as exc:
             if not self.disconnected():
                 self.publish(

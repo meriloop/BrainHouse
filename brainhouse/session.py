@@ -37,6 +37,10 @@ class EndOfRecording(Exception):
     """A stopped pilot may contain fewer than seven public decisions."""
 
 
+class SourceMismatch(ValueError):
+    """Stored proposal references could not be confirmed."""
+
+
 class RecordedModel:
     """Reconstruct only numeric handoffs. This class has no provider connection."""
 
@@ -130,8 +134,19 @@ def session(
             for name in limits
         ]
         sources = {a.name: seed_memory(a.brain, a.name, limits[a.name]) for a in agents}
+        recalled = {}
 
         def observe(event):
+            if event["stage"] == "recall":
+                recalled[event["agent"]] = [hit.copy() for hit in event["hits"]]
+            if event["stage"] == "saved":
+                for agent in agents:
+                    try:
+                        stored = agent.episode_sources(event["episodes"][agent.name])
+                    except ValueError:
+                        raise SourceMismatch("Invalid saved sources") from None
+                    if stored != recalled[agent.name]:
+                        raise SourceMismatch("Saved sources differ from proposal recall")
             if event["stage"] == "task":
                 event.update(
                     schema=1,

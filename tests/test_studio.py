@@ -4,7 +4,8 @@ from threading import Thread
 
 import pytest
 
-from brainhouse.session import session
+from brainhouse import Agent
+from brainhouse.session import SourceMismatch, session
 from brainhouse.studio import Studio
 
 
@@ -25,6 +26,33 @@ def test_session(support, servers):
         assert json.loads(episode["text"])["synthesis"] == result["synthesis"]
     assert recall["memory"]["servers"] == start["memory"]["servers"]
     assert "vec" not in json.dumps(frames)
+
+
+@pytest.mark.parametrize("team", ["support", "servers"])
+@pytest.mark.parametrize("change", ["omit", "reverse", "score", "invalid"])
+def test_unconfirmed_save_on_changed_sources(monkeypatch, team, change):
+    learn = Agent.learn
+
+    def altered(agent, text, kind="fact", *, meta=None):
+        if agent.name == team and kind == "episode":
+            hits = meta["proposal_sources"]
+            if change == "omit":
+                meta = None
+            elif change == "reverse":
+                hits.reverse()
+            elif change == "invalid":
+                hits[0]["id"] = -1
+            else:
+                hits[0]["score"] = 0
+        return learn(agent, text, kind, meta=meta)
+
+    monkeypatch.setattr(Agent, "learn", altered)
+    frames = []
+    with pytest.raises(SourceMismatch):
+        session(12, 25, frames.append)
+    assert frames[-1]["stage"] == "synthesize"
+    assert frames[-1]["text"] == "Invite 12 users."
+    assert all(event["stage"] != "saved" for event in frames)
 
 
 def test_studio_loopback():

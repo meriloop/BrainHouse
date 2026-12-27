@@ -256,6 +256,10 @@ $("controls").onsubmit=async e=>{
       rest=lines.pop();
       for(const line of lines) {
         const frame=JSON.parse(line);
+        if(frame.code==="sources") {
+          $("notice").textContent="Saved sources could not be verified. Export JSON keeps the discussion and decision.";
+          return state("Source mismatch");
+        }
         if(frame.code==="provider") {
           const reason = frame.reason==="invalid" ? "Model returned an invalid count." :
             frame.reason==="rejected" ? "Provider rejected the request." : "Model unavailable.";
