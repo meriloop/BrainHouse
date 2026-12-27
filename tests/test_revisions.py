@@ -7,8 +7,97 @@ from contextlib import closing
 
 import pytest
 
-from brainhouse import Agent, House, StaleProposal, run_council
+from brainhouse import Agent, House, RecallPolicy, StaleProposal, inspect_round, run_council
 from brainhouse.retrieval_probe import FACTS
+
+
+@pytest.mark.parametrize("facts_only", [False, True])
+def test_inspect_round_after_delayed_peer_retirement(tmp_path, facts_only):
+    from uuid import uuid4
+
+    from brainhouse.pilot import Reviewer, decide
+
+    house = House(tmp_path)
+    first, second = uuid4(), uuid4()
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as owner,
+        Agent(house.apartment("servers"), respond=Reviewer()) as peer,
+    ):
+        old = owner.learn("Pilot capacity: 12")
+        peer.learn("Pilot capacity: 25")
+        run_council("Pilot capacity", [owner, peer], arbitrate=decide, round_id=first)
+        owner.correct_fact(old, "Pilot capacity: 3")
+        previous = inspect_round(first, [owner, peer])
+        assert previous["same_task"] and previous["same_synthesis"]
+        assert previous["participants"]["support"]["status"] == "outdated"
+        assert previous["participants"]["servers"]["status"] == "current"
+        result = run_council(
+            "Pilot capacity",
+            [owner, peer],
+            arbitrate=decide,
+            round_id=second,
+            recall_policy=RecallPolicy(kinds=("fact",)) if facts_only else None,
+            require_current_sources=True,
+        )
+        assert result["synthesis"] == "Invite 3 users."
+
+    with Agent(owner.home) as east, Agent(peer.home) as west:
+        west.retire_episode(west.episode_for_round(first))
+        for agent in (east, west):
+            agent.brain.db.execute("PRAGMA query_only=ON")
+        assert (
+            inspect_round(first, [east, west])["participants"]["servers"]["status"] == "retired"
+        )
+        report = inspect_round(second, [east, west])
+        assert report["same_task"] and report["same_synthesis"]
+        assert report["participants"]["support"]["status"] == "current"
+        assert report["participants"]["servers"]["status"] == (
+            "current" if facts_only else "outdated"
+        )
+        assert (
+            bool(west.recall("Pilot capacity", kinds=("episode",), reinforce=False))
+            == facts_only
+        )
+        for text in (str(second), second.hex, "Invite", "Pilot capacity"):
+            assert text not in json.dumps(report)
+
+
+def test_inspect_round_distinguishes_missing_conflicting_and_untracked_copies(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+        key = uuid4()
+        a.learn('{"task":"x","synthesis":"one"}', "episode", round_id=key)
+        partial = inspect_round(key, [a, b])
+        assert partial["same_synthesis"] is partial["same_task"] is None
+        assert partial["participants"]["west"] == {"episode": None, "status": "missing"}
+        b.learn("unrelated")
+        b.learn(
+            '{"task":"x","synthesis":"two"}',
+            "episode",
+            round_id=key,
+            meta={"proposal_sources": []},
+        )
+        report = inspect_round(key, [a, b])
+        assert report["same_task"] is True and report["same_synthesis"] is False
+        assert report["participants"] == {
+            "east": {"episode": 1, "status": "untracked"},
+            "west": {"episode": 2, "status": "no_sources"},
+        }
+        invalid = uuid4()
+        for agent in (a, b):
+            agent.learn(
+                '{"task":"x","task":"y","synthesis":"one"}', "episode", round_id=invalid
+            )
+        report = inspect_round(invalid, [a, b])
+        assert report["same_task"] is report["same_synthesis"] is None
+        assert all(row["status"] == "invalid" for row in report["participants"].values())
+        with pytest.raises(ValueError):
+            inspect_round(key, [a, a])
+        a.brain.db.execute("BEGIN")
+        with pytest.raises(RuntimeError, match="open transaction"):
+            inspect_round(key, [a, b])
 
 
 @pytest.mark.parametrize(

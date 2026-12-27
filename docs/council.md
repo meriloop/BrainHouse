@@ -406,7 +406,7 @@ recover the receipts without replaying model calls or matching decision text.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
-from brainhouse import Agent, House, run_council
+from brainhouse import Agent, House, inspect_round, run_council
 
 def reply(stage, prompt):
     return "Review the pilot."
@@ -423,6 +423,10 @@ with TemporaryDirectory() as root:
         run_council("Pilot", [east, west], arbitrate=reply, round_id=key)
 
     recovered = UUID(job.read_text(encoding="ascii"))
+    with Agent(house.apartment("east")) as east, Agent(house.apartment("west")) as west:
+        report = inspect_round(recovered, [east, west])
+        assert report["same_task"] and report["same_synthesis"]
+        assert report["participants"]["east"]["status"] == "no_sources"
     for name in ("east", "west"):
         with Agent(house.apartment(name)) as reader:
             local_id = reader.episode_for_round(recovered)
@@ -441,6 +445,41 @@ inference. A unique constraint also prevents duplicate local writes in a
 race. Independent files still commit separately. Concurrent calls can run
 inference twice or leave different participants with different decisions.
 Use a single coordinator per round and inspect partial results before retrying.
+
+### Check the copies before reusing a decision
+
+Use `inspect_round(round_id, agents)` from a trusted coordinator with the
+original participant list and open local stores. The function reads the
+episodes locally without running responders or changing weights. It returns
+participant names, local episode IDs, statuses and two comparisons. It omits
+the round key, task, messages, source texts and decision.
+
+| Status | Meaning |
+| --- | --- |
+| `missing` | This store has no receipt for the round. |
+| `invalid` | The episode or its comparison fields could not be read. |
+| `retired` | This copy was explicitly withdrawn. |
+| `untracked` | No proposal source list was recorded. |
+| `no_sources` | The proposal reported an empty source list. |
+| `outdated` | A reported record is missing, replaced, retired or depends on withdrawn evidence. |
+| `current` | The reported local records are still eligible. |
+
+`same_task` and `same_synthesis` compare the exact saved strings, even for
+withdrawn copies. Both return `None` if any copy is missing or invalid.
+Agreement alone cannot establish whether a decision is still usable. The
+caller supplies the roster. The check cannot detect an omitted participant,
+prove the recorded facts true or freeze all stores during inspection.
+
+Consider a delayed update. Support and Servers agreed to invite 12 users.
+Support corrected its limit to 3. The next vote correctly chose 3, but
+Servers recalled the first vote while proposing. When Servers later retired
+its copy of the first vote, its second copy also left recall. Support's second
+copy stayed current. In this synthetic case, passing
+`RecallPolicy(kinds=("fact",))` to the second council kept both new copies
+current because neither cited the withdrawn vote. Choose this filter only
+when facts alone suffice. The [TRACE study](https://arxiv.org/abs/2609.33517)
+motivates checking both retention and withdrawal when an agent returns.
+This example uses explicit local references and a manual withdrawal.
 
 ## Observe a live session
 

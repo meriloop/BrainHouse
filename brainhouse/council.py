@@ -6,11 +6,66 @@ from collections.abc import Callable
 from uuid import UUID
 
 from .agent import Agent, RecallPolicy, Respond, _plain_text
-from .brain import proposal_references
+from .brain import _round_key, proposal_references
 
 
 class StaleProposal(RuntimeError):
     """A reported source was replaced, retired or could not be confirmed."""
+
+
+def _members(agents):
+    members = tuple((_plain_text(a.name, "council participant"), a) for a in agents)
+    if len(members) < 2 or len({name for name, _ in members}) != len(members):
+        raise ValueError("provide at least two agents with distinct names")
+    return members
+
+
+def inspect_round(round_id: UUID, agents: list[Agent]) -> dict:
+    """Compare local receipts without returning text, changing memory or invoking agents."""
+    from .model import parse_wire_json
+
+    _round_key(round_id)
+    members = _members(agents)
+    participants = {}
+    tasks, decisions = [], []
+    for name, agent in members:
+        if agent.brain.db.in_transaction:
+            raise RuntimeError("Cannot inspect a round inside an open transaction")
+        key = agent.episode_for_round(round_id)
+        row = {"episode": key, "status": "missing"}
+        participants[name] = row
+        if key is None:
+            continue
+        try:
+            episode = agent.read_episode(key)
+            if not isinstance(episode["text"], str):
+                raise ValueError
+            content = parse_wire_json(episode["text"].encode("utf-8"))
+            task, decision = content["task"], content["synthesis"]
+            if not isinstance(task, str) or not isinstance(decision, str):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, RecursionError):
+            row["status"] = "invalid"
+            continue
+        tasks.append(task)
+        decisions.append(decision)
+        sources = episode["proposal_sources"]
+        if episode["retired"]:
+            row["status"] = "retired"
+        elif sources is None:
+            row["status"] = "untracked"
+        elif not sources:
+            row["status"] = "no_sources"
+        elif not agent.brain.sources_current(tuple(ref["id"] for ref in sources)):
+            row["status"] = "outdated"
+        else:
+            row["status"] = "current"
+    complete = len(tasks) == len(members)
+    return {
+        "participants": participants,
+        "same_task": len(set(tasks)) == 1 if complete else None,
+        "same_synthesis": len(set(decisions)) == 1 if complete else None,
+    }
 
 
 def _accepts_keyword(method, name: str) -> bool:
@@ -41,9 +96,7 @@ def run_council(
     if on_episode is not None and not callable(on_episode):
         raise TypeError("on_episode must be callable")
     task = _plain_text(task, "council task")
-    members = tuple((_plain_text(a.name, "council participant"), a) for a in agents)
-    if len(members) < 2 or len({name for name, _ in members}) != len(members):
-        raise ValueError("provide at least two agents with distinct names")
+    members = _members(agents)
     if any(a.respond is None for _, a in members):
         raise ValueError("all council members need response functions")
     if type(require_current_sources) is not bool:
