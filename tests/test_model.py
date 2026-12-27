@@ -2,59 +2,12 @@
 
 import json
 from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Event, Thread
 
 import pytest
 
 from brainhouse.model import PilotModel, ProviderError
 from brainhouse.studio import Studio
-
-
-class FixtureHandler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.server.calls.append((self.path, "Authorization" in self.headers, data))
-        if getattr(self.server, "stall", False):
-            if self.server.stall == "body":
-                self.send_response(200)
-                self.send_header("Content-Length", "100")
-                self.end_headers()
-                self.wfile.write(b"{")
-                self.wfile.flush()
-            self.server.started.set()
-            self.connection.settimeout(4)
-            try:
-                if self.connection.recv(1) == b"":
-                    self.server.closed.set()
-            except ConnectionResetError:
-                self.server.closed.set()
-            except TimeoutError:
-                pass
-            return
-        self.send_response(self.server.status)
-        self.end_headers()
-        message = {"content": self.server.replies.pop(0), "reasoning_content": "discard-me"}
-        self.wfile.write(json.dumps({"choices": [{"message": message}]}).encode())
-
-
-@pytest.fixture
-def endpoint():
-    with HTTPServer(("127.0.0.1", 0), FixtureHandler) as server:
-        server.calls = []
-        server.status = 200
-        server.replies = []
-        server.origin = f"http://127.0.0.1:{server.server_port}"
-        thread = Thread(target=server.serve_forever, args=(0.01,))
-        thread.start()
-        try:
-            yield server
-        finally:
-            server.shutdown()
-            thread.join()
 
 
 def test_offline_ignores_environment(monkeypatch):
@@ -133,7 +86,12 @@ def test_model_run_and_offline_reference(endpoint):
             assert "earlier proposal: 12" in prompts[2]
             endpoint.replies = ["discard-me"]
             error = request("/run/local")[1]
-            assert json.loads(error.splitlines()[-1]) == {"stage": "error", "code": "provider"}
+            assert json.loads(error.splitlines()[-1]) == {
+                "stage": "error",
+                "code": "provider",
+                "operation": "propose",
+                "reason": "invalid",
+            }
             assert b"discard-me" not in error
         finally:
             server.shutdown()
@@ -159,6 +117,18 @@ def test_reject_unstructured_model_output(endpoint, content):
     with pytest.raises(ProviderError) as exc:
         PilotModel("local", endpoint.origin, "fixture").count("propose", "pilot")
     assert exc.value.__context__ is None
+    assert exc.value.reason == "invalid"
+    assert "discard-me" not in str(exc.value)
+
+
+@pytest.mark.parametrize("status,reason", [(400, "rejected"), (503, "unavailable")])
+def test_model_status_categories(endpoint, status, reason):
+    endpoint.status = status
+    endpoint.replies = ["discard-me"]
+    with pytest.raises(ProviderError) as exc:
+        PilotModel("local", endpoint.origin, "fixture").count("revise", "pilot")
+    assert exc.value.reason == reason
+    assert exc.value.stage == "revise"
     assert "discard-me" not in str(exc.value)
 
 
@@ -170,8 +140,9 @@ def test_cloud_transport_is_explicit_and_redirect_is_not_followed(monkeypatch):
     response.status = 302
     monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)
     model = PilotModel("cloud", "https://example.invalid", "fixture")
-    with pytest.raises(ProviderError, match="rejected"):
+    with pytest.raises(ProviderError, match="rejected") as exc:
         model.count("propose", "pilot")
+    assert exc.value.reason == "rejected"
     transport.assert_called_once_with("example.invalid", None, timeout=30)
     transport.return_value.request.assert_called_once()
     response.read.assert_not_called()

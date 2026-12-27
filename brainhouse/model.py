@@ -26,6 +26,11 @@ _INSTRUCTIONS = {
 class ProviderError(Exception):
     """A public, fixed diagnostic. Never include provider input or output."""
 
+    def __init__(self, message: str, stage: str = "", reason: str = "unavailable"):
+        super().__init__(message)
+        self.stage = stage if stage in _INSTRUCTIONS else "unknown"
+        self.reason = reason if reason in ("rejected", "invalid") else "unavailable"
+
 
 @contextmanager
 def _interruptible(sock, cancelled):
@@ -110,16 +115,22 @@ class PilotModel:
                 "stream": False,
             }
         ).encode()
+        reason = "unavailable"
         try:
             with closing(connection(origin.hostname, origin.port, timeout=30)) as client:
                 if self.cancelled is not None and self.cancelled():
-                    raise ProviderError("Session stopped")
+                    raise ProviderError("Session stopped", stage)
                 client.request("POST", "/v1/chat/completions", payload, headers)
                 with _interruptible(client.sock, self.cancelled):
                     with closing(client.getresponse()) as response:
+                        if response.status >= 500:
+                            raise ProviderError("Provider unavailable", stage)
                         if response.status != 200:
-                            raise ProviderError("Provider rejected the request")
+                            raise ProviderError(
+                                "Provider rejected the request", stage, "rejected"
+                            )
                         data = response.read(_MAX_BYTES + 1)
+                reason = "invalid"
                 if len(data) > _MAX_BYTES:
                     raise ValueError
                 choice = json.loads(data)["choices"][0]
@@ -137,7 +148,7 @@ class PilotModel:
         except Exception:
             # Raise outside the exception handler to detach sensitive exception context.
             pass
-        raise ProviderError("Provider unavailable or invalid count")
+        raise ProviderError("Provider unavailable or invalid count", stage, reason)
 
 
 class CountProvider(Protocol):

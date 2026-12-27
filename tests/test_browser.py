@@ -2,22 +2,30 @@
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Thread
 
 import pytest
 
+from brainhouse.model import PilotModel
 from brainhouse.studio import Studio
 
 
 @pytest.fixture
 def studio_page():
+    with open_studio() as page:
+        yield page
+
+
+@contextmanager
+def open_studio(model=None):
     channel = os.environ.get("BRAINHOUSE_BROWSER")
     if not channel:
         pytest.skip("set BRAINHOUSE_BROWSER to run browser tests")
     from playwright.sync_api import sync_playwright
 
-    with Studio(0, interval=0.12) as server, sync_playwright() as playwright:
+    with Studio(0, interval=0.12, model=model) as server, sync_playwright() as playwright:
         thread = Thread(target=server.serve_forever, args=(0.01,))
         thread.start()
         try:
@@ -36,6 +44,47 @@ def studio_page():
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_model_error_preserves_public_prefix(endpoint):
+    model = PilotModel("local", endpoint.origin, "synthetic-provider")
+    endpoint.replies = ['{"count":12}', '{"count":25}', "invalid-test-output"]
+    with open_studio(model) as page:
+        from playwright.sync_api import expect
+
+        status = page.locator("#status")
+        page.click("#run")
+        expect(status).to_have_text("Model error")
+        expect(page.locator("#origin")).to_have_text("This session · Local model")
+        expect(page.locator("#notice")).to_contain_text(
+            "Review · Model returned an invalid count."
+        )
+        expect(page.locator("#partial")).to_be_visible()
+        expect(page.locator("#feed .entry")).to_have_count(5)
+        expect(page.locator("#decision")).to_have_text("—")
+        with page.expect_download() as event:
+            page.click("#save")
+        recording = event.value.path().read_bytes()
+        for marker in ("invalid-test-output", "discard-me", model.model, endpoint.origin):
+            assert marker not in page.content() and marker.encode() not in recording
+        assert [e["stage"] for e in json.loads(recording)] == [
+            "task",
+            "recall",
+            "propose",
+            "recall",
+            "propose",
+        ]
+        page.set_input_files("#file", event.value.path())
+        expect(status).to_have_text("Reconstructed · partial")
+        expect(page.locator("#feed .entry")).to_have_count(5)
+        expect(page.locator("#notice")).to_contain_text("No model contacted")
+        assert len(endpoint.calls) == 3
+        endpoint.replies = ['{"count":12}'] * 7
+        page.click("#run")
+        expect(status).to_have_text("Complete")
+        expect(page.locator("#decision")).to_have_text("12")
+        expect(page.locator("#partial")).to_be_hidden()
+        assert len(endpoint.calls) == 10
 
 
 def test_pilot_round_trip(studio_page):

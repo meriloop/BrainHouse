@@ -90,6 +90,14 @@ Studio interrupts a pending response read and prevents subsequent requests once
 it observes the disconnect. A provider may continue work on a request already
 received. A busy server leaves the previous timeline available for export. Recorded counts can be replayed and reopened offline.
 
+If **Model error** appears, check the stage and message below the timeline.
+A rejected request can indicate a configuration problem. An unavailable model
+can indicate a connection failure or a server error. An invalid count means
+the response failed validation. Studio displays a fixed description and omits
+the raw reply. **Export JSON** keeps the events before the failure. On reopening
+the file, **Partial** indicates where the discussion ended. Replaying it makes
+no requests to the provider. Starting a new run repeats the entire pilot.
+
 Cloud mode requires a deliberately configured HTTPS origin and the separate
 `--mode cloud` option. It sends the synthetic inputs and public numeric handoffs to
 that provider and may incur charges. The browser asks before starting each cloud run.

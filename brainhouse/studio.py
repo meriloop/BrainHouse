@@ -117,9 +117,16 @@ class Handler(BaseHTTPRequestHandler):
                 if model is not None:
                     model = replace(model, cancelled=self.disconnected)
                 session(**body, publish=self.publish, model=model)
-        except ProviderError:
+        except ProviderError as exc:
             if not self.disconnected():
-                self.publish({"stage": "error", "code": "provider"})
+                self.publish(
+                    {
+                        "stage": "error",
+                        "code": "provider",
+                        "operation": exc.stage,
+                        "reason": exc.reason,
+                    }
+                )
         except OSError:
             return
         except Exception:

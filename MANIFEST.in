@@ -1,4 +1,4 @@
 include CONTRIBUTING.md README*.md
 include docs/*.md docs/house.png docs/studio.mp4 docs/pilot-over-capacity.json
-include tests/test_*.py tools/release.py
+include tests/conftest.py tests/test_*.py tools/release.py
 include brainhouse/web/*.css brainhouse/web/*.js brainhouse/web/*.html

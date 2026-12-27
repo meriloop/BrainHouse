@@ -231,7 +231,11 @@ $("controls").onsubmit=async e=>{
       for(const line of lines) {
         const frame=JSON.parse(line);
         if(frame.code==="provider") {
-          $("notice").textContent="Model unavailable or invalid response. Check the server configuration.";
+          const reason = frame.reason==="invalid" ? "Model returned an invalid count." :
+            frame.reason==="rejected" ? "Provider rejected the request." : "Model unavailable.";
+          const stage = labels[frame.operation] || "Model";
+          $("notice").textContent=stage+" · "+reason+
+            (started ? " Export JSON saves the events received before the error." : "");
           return state("Model error");
         }
         if(!started) {
