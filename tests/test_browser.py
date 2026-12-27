@@ -667,15 +667,25 @@ def test_import_boundaries_preserve_the_verified_timeline(studio_page):
             "#file", {"name": "pilot.json", "mimeType": "application/json", "buffer": buffer}
         )
 
-    load(data.ljust(limit))
+    equivalent = data.replace(b'"id": 1,', b'"id": 100e-2,', 1)
+    equivalent = equivalent.replace(b'"support": 40,', b'"support": 40.0,', 1)
+    assert equivalent != data
+    load(equivalent.ljust(limit))
     expect(page.locator("#status")).to_have_text("Verified")
     expect(page.locator("#decision")).to_have_text("25")
     assert len(posts) == 1
+    partial = json.dumps(frames[:2]).encode()
+    score = json.dumps(frames[1]["hits"][0]["score"]).encode()
+    marker = b'"score": ' + score
+    assert marker in partial
     for invalid, notice in (
         (data.ljust(limit + 1), "256 KiB"),
         (data.replace(b'"schema": 1', b'"schema": 2', 1), "schema 1"),
         (data.replace(b'"schema": 1', b'"schema": 2, "schema": 1', 1), "duplicate"),
         (data.replace(b'"id": 1', b'"i\\u0064": 9, "id": 1', 1), "duplicate"),
+        (data.replace(b'"id": 1,', b'"id": 1.0000000000000001,', 1), "precision"),
+        (data.replace(b'"energy": 0.95', b'"energy": 0.95000000000000001', 1), "precision"),
+        (partial.replace(marker, marker + b"0000000000000000001", 1), "precision"),
     ):
         assert invalid != data
         load(invalid)
@@ -684,6 +694,13 @@ def test_import_boundaries_preserve_the_verified_timeline(studio_page):
         expect(page.locator("#decision")).to_have_text("25")
         expect(page.locator("#feed .entry")).to_have_count(11)
         assert len(posts) == 1
+    # A different valid ID passes numeric checks but fails source reconstruction.
+    frames[1]["hits"][0]["id"] = frames[1]["hits"][1]["id"]
+    load(json.dumps(frames[:2]).encode())
+    expect(page.locator("#notice")).to_contain_text("Events differ")
+    expect(page.locator("#decision")).to_have_text("25")
+    assert len(posts) == 2
+    assert json.loads(posts[-1]) == {"support": 40, "servers": 25, "length": 2}
     with page.expect_download() as event:
         page.click("#save")
     assert json.loads(event.value.path().read_bytes()) == json.loads(data)

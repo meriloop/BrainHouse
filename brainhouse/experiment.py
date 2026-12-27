@@ -6,6 +6,7 @@ import sqlite3
 from collections import Counter
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -660,6 +661,17 @@ def _same_recording(actual, expected):
     return type(actual) is type(expected) and actual == expected
 
 
+def _recording_number(token: str) -> int | float:
+    # Reject lossy conversions before comparing source IDs, weights and scores.
+    try:
+        exact = Decimal(token)
+    except InvalidOperation:
+        raise ValueError("Invalid recording number") from None
+    if not 0 <= exact <= 999 or Decimal(str(round(float(exact), 4))) != exact:
+        raise ValueError("Invalid recording number")
+    return int(exact) if exact == exact.to_integral_value() else float(exact)
+
+
 def _reconstruct(path: Path):
     # Only bounded integers from the file enter reconstruction. No provider
     # calls are possible until every field matches the regenerated session.
@@ -668,7 +680,7 @@ def _reconstruct(path: Path):
             data = source.read(262145)
         if len(data) > 262144:
             raise ValueError
-        log = parse_wire_json(data)
+        log = parse_wire_json(data, parse_float=_recording_number)
         if not isinstance(log, list) or len(log) != 11:
             raise ValueError
         limits = log[0]["limits"]

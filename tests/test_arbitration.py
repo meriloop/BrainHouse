@@ -74,6 +74,18 @@ def test_recorded_cloud_origin_cannot_enable_cloud_calls(tmp_path, endpoint):
     assert "discard-me" not in str(report)
 
 
+def test_equivalent_decimal_notation_keeps_source_and_limit_values(tmp_path):
+    raw = SAMPLE.read_bytes()
+    edited = raw.replace(b'"id": 1,', b'"id": 100e-2,', 1)
+    edited = edited.replace(b'"support": 12,', b'"support": 12.0,', 1)
+    assert edited != raw
+    path = tmp_path / "pilot.json"
+    path.write_bytes(edited)
+    report = compare_arbiters(path)
+    assert report == compare_arbiters(SAMPLE)
+    assert type(report["limits"]["support"]) is int
+
+
 def test_mismatched_or_incomplete_recordings_make_no_requests(tmp_path):
     raw = SAMPLE.read_bytes()
     frames = json.loads(raw)
@@ -82,6 +94,9 @@ def test_mismatched_or_incomplete_recordings_make_no_requests(tmp_path):
     for invalid in (
         raw + b" " * 262144,
         raw.replace(b'"seq"', b'"seq":1,"seq"', 1),
+        raw.replace(b'"id": 1,', b'"id": 1.0000000000000001,', 1),
+        raw.replace(b'"energy": 0.95', b'"energy": 0.95000000000000001', 1),
+        raw.replace(b'"score": 0.338', b'"score": 0.33800000000000001', 1),
         json.dumps(frames[:-1]).encode(),
         json.dumps([dict(frames[0], schema=True), *frames[1:]]).encode(),
         json.dumps([dict(frames[0], extra="discard-me"), *frames[1:]]).encode(),
@@ -89,6 +104,7 @@ def test_mismatched_or_incomplete_recordings_make_no_requests(tmp_path):
         b"[" * 5000,
         b"null",
     ):
+        assert invalid != raw
         file.write_bytes(invalid)
         with pytest.raises(ValueError, match="complete, matching"):
             compare_arbiters(file, provider)

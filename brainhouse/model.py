@@ -65,7 +65,7 @@ def _reply_length(headers) -> int | None:
     return size
 
 
-def parse_wire_json(data: bytes):
+def parse_wire_json(data: bytes, *, parse_float=float):
     """Require unique object fields in Studio requests and provider replies."""
 
     def unique(pairs):
@@ -74,7 +74,7 @@ def parse_wire_json(data: bytes):
             raise ValueError("Duplicate JSON field")
         return fields
 
-    return json.loads(data, object_pairs_hook=unique)
+    return json.loads(data, object_pairs_hook=unique, parse_float=parse_float)
 
 
 class ProviderError(Exception):

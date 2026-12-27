@@ -157,6 +157,13 @@ The browser compares every parsed event with a local reconstruction, including
 the agent, order, graph, scores and public messages. A matching prefix is marked
 partial. On mismatch the current timeline stays intact.
 
+Studio and the command-line recording comparison check the decimal values
+in the file before accepting numeric matches. Schema 1 uses at most four
+decimal places. Equivalent spellings such as `1` and `100e-2` match.
+A changed source ID such as `1.0000000000000001` fails even if a floating-point
+parser would round it to `1`. The command-line comparison requires all 11
+events from a model run. Studio also accepts partial and offline recordings.
+
 - **Verified** means the offline rules reproduced the events from the limits.
 - **Reconstructed** means the events were consistent with the recorded numeric
   replies. The model was not rerun. Someone could create a different consistent

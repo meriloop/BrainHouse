@@ -443,6 +443,20 @@ function matches(candidate, expected) {
     keys.every(k => Object.hasOwn(candidate,k) && matches(candidate[k],expected[k]));
 }
 
+class RecordingNumberError extends Error {}
+// Schema 1 stores energy to four decimal places and scores to three.
+// Inspect the original token before accepting JSON.parse's rounded result.
+function checkRecordingNumber(token) {
+  const [mantissa, exponent = "0"] = token.split(/[eE]/);
+  const fraction = mantissa.split(".")[1] || "";
+  const digits = mantissa.replace("-", "").replace(".", "");
+  let end = digits.length;
+  while (end && digits[end - 1] === "0") end--;
+  if (!end) return;
+  const places = fraction.length - Number(exponent) - (digits.length - end);
+  if (places > 4 || Number(token) < 0 || Number(token) > 999) throw new RecordingNumberError();
+}
+
 // In valid JSON every colon outside a string introduces one object member.
 // JSON.parse merges duplicate names, including equivalent Unicode escapes.
 function parseRecording(text) {
@@ -458,6 +472,11 @@ function parseRecording(text) {
     if (quoted && text[i] === "\\") i++;
     else if (text[i] === '"') quoted = !quoted;
     else if (!quoted && text[i] === ":") members--;
+    else if (!quoted && /[-0-9]/.test(text[i])) {
+      const start = i;
+      while (i + 1 < text.length && /[0-9eE.+-]/.test(text[i + 1])) i++;
+      checkRecordingNumber(text.slice(start, i + 1));
+    }
   }
   if (members !== 0) throw Error();
   return log;
@@ -555,7 +574,8 @@ $("file").onchange = async () => {
       "Viewing verified offline rules with these limits. Replay to inspect each step.";
   } catch (err) {
     state(signal.aborted ? "Stopped" : "Import failed");
-    if (!signal.aborted) $("notice").textContent = err instanceof CleanupFailure ? cleanupNotice : failure;
+    if (!signal.aborted) $("notice").textContent = err instanceof CleanupFailure ? cleanupNotice :
+      err instanceof RecordingNumberError ? "Check the range and precision of the recorded numbers." : failure;
   } finally {
     controller = null;
   }
