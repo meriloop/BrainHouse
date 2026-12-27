@@ -173,6 +173,7 @@ class Trial:
         self.violations = 0
         answered = answer = error = None
         episode_save = "not_applicable" if self.single else "not_reached"
+        saved_agents = []
 
         def timed_arbiter(stage, prompt):
             nonlocal answered, answer, episode_save
@@ -200,7 +201,12 @@ class Trial:
                     answered = perf_counter()
                     answer = int(reply)
                 else:
-                    run_council(TASK, agents, arbitrate=timed_arbiter)
+                    run_council(
+                        TASK,
+                        agents,
+                        arbitrate=timed_arbiter,
+                        on_episode=lambda name, _: saved_agents.append(name),
+                    )
                     episode_save = "confirmed"
             except MissingEvidence:
                 error = "isolation" if self.violations else "missing_evidence"
@@ -230,6 +236,7 @@ class Trial:
             "capacity_delta": None if answer is None else answer - expected,
             "error": error,
             "episode_save": episode_save,
+            "saved_agents": saved_agents,
             "cleanup_failed": cleanup_failed,
             "calls": dict(self.calls),
             "model_requests": len(self.trace),
@@ -300,6 +307,9 @@ def _summary(rows):
         "completed_accuracy": sum(row["correct"] and row["error"] is None for row in rows)
         / len(rows),
         "episode_saves": dict(Counter(row["episode_save"] for row in rows)),
+        "partial_episode_saves": sum(
+            row["episode_save"] == "unconfirmed" and bool(row["saved_agents"]) for row in rows
+        ),
         "joint_accuracy": correct_with_both / len(rows),
         "correct_without_both_limits": sum(
             row["correct"] and not row["both_limits_seen"] for row in rows

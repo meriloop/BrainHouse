@@ -146,9 +146,12 @@ The paired experiment reports `episode_save` per trial and totals under
 `episode_saves`. A single planner has no episode write (`not_applicable`).
 A council that stops before arbitration returns a number shows `not_reached`.
 After a decision, both writes must return successfully for `confirmed`.
-An interrupted write leaves the save `unconfirmed`. One database might
-already contain the episode. These stores are temporary and the experiment
-does not retry calls or writes.
+An interrupted write leaves the save `unconfirmed`. The `saved_agents` list
+records teams whose writes returned valid IDs, in order. If the second
+write fails, the list contains only `support`. A failure on the first write
+leaves it empty. The summary counts unconfirmed trials with at least one
+receipt under `partial_episode_saves`. These stores are temporary and the
+experiment does not retry calls or writes.
 
 If a SQLite operation or integrity check fails during the timed trial,
 `error` is `storage`. The report retains any numeric decision, including

@@ -27,8 +27,11 @@ def run_council(
     *,
     arbitrate: Respond,
     observe: Callable[[dict], None] | None = None,
+    on_episode: Callable[[str, int], None] | None = None,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
+    if on_episode is not None and not callable(on_episode):
+        raise TypeError("on_episode must be callable")
     task = _plain_text(task, "council task")
     members = tuple((_plain_text(a.name, "council participant"), a) for a in agents)
     if len(members) < 2 or len({name for name, _ in members}) != len(members):
@@ -112,6 +115,8 @@ def run_council(
             saved[name] = agent.learn(text, kind="episode")
         if type(saved[name]) is not int or not 0 < saved[name] < 2**63:
             raise ValueError("Expected a local episode ID from storage")
+        if on_episode is not None:
+            on_episode(name, saved[name])
     emit("saved", episodes=saved.copy())
     return {
         "proposals": proposals,

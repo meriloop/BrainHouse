@@ -242,6 +242,46 @@ value stops the round before the `saved` event.
 
 For n agents the round makes n proposals, n × (n − 1) critiques, n revisions and one synthesis. Work grows quadratically. The library does not retry calls. A failed responder stops the round and propagates its exception. Side effects such as skill calls and recall updates can remain. Final episode writes commit independently across SQLite files.
 
+### Recover after a partial save
+
+Pass `on_episode(name, episode_id)` to record each successful write before
+the council moves to the next agent. Keep a fresh mapping for each round.
+The following example forces the second write to fail in a temporary house.
+The application chooses to exclude the first copy from future recall while
+keeping the original decision available for inspection.
+
+```python
+import sqlite3
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House, run_council
+
+def reply(stage, prompt):
+    return "Review the pilot."
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    receipts = {}
+    with (
+        Agent(house.apartment("east"), respond=reply) as east,
+        Agent(house.apartment("west"), respond=reply) as west,
+    ):
+        west.brain.db.execute("PRAGMA query_only=ON")
+        try:
+            run_council("Pilot", [east, west], arbitrate=reply,
+                        on_episode=receipts.__setitem__)
+        except sqlite3.OperationalError:
+            assert set(receipts) == {"east"}
+            east.retire_episode(receipts["east"])
+        assert east.read_episode(receipts["east"])["retired"]
+```
+
+The callback receives only the agent name and validated local ID. With the
+built-in store the commit has already succeeded. Custom stores must provide
+their own durability guarantees. A callback exception stops later writes
+and propagates to the caller. The observer event sequence stays unchanged.
+An in-memory mapping cannot recover from process termination or a crash
+between commit and callback. Check each store before retrying in those cases.
+
 ## Observe a live session
 
 Pass `observe=events.append` to `run_council` to collect event dictionaries.

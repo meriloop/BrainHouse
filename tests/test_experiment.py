@@ -483,6 +483,7 @@ def test_episode_failure_keeps_decision_without_retry(
         patch.setattr(Agent, "learn", fail_write)
         row = trial.run(12, 25)
     assert writes == committed
+    assert row["saved_agents"] == committed
     assert row["answer"] == decision and row["capacity_delta"] == decision - 12
     assert row["error"] == "storage" and row["episode_save"] == "unconfirmed"
     assert "fixture-only" not in str(row)
@@ -491,9 +492,11 @@ def test_episode_failure_keeps_decision_without_retry(
     assert row["time_to_answer_ms"] >= 0 and row["post_answer_ms"] >= 0
     second = trial.run(12, 25)
     assert second["episode_save"] == "confirmed" and second["error"] is None
+    assert second["saved_agents"] == ["support", "servers"]
     assert provider.count.call_count == 14
     summary = _summary([row, second])
     assert summary["episode_saves"] == {"confirmed": 1, "unconfirmed": 1}
+    assert summary["partial_episode_saves"] == len(committed)
     assert summary["errors"] == {"storage": 1}
     assert summary["accuracy"] == summary["joint_accuracy"] == (1 if decision == 12 else 0)
     assert summary["completed_accuracy"] == (0.5 if decision == 12 else 0)

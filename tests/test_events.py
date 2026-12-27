@@ -417,6 +417,8 @@ def test_annotated_replies_only_share_plain_text(tmp_path):
 
 
 def test_custom_storage_cannot_publish_raw_receipts(tmp_path):
+    receipts = {}
+
     class Custom(Agent):
         def learn(self, text, kind="fact"):
             return {"detail": "fixture-only"}
@@ -428,7 +430,14 @@ def test_custom_storage_cannot_publish_raw_receipts(tmp_path):
         Agent(house.apartment("west"), respond=lambda *_: "ok") as west,
     ):
         with pytest.raises(ValueError, match="^Expected a local episode ID from storage$"):
-            run_council("pilot", [east, west], arbitrate=lambda *_: "ok", observe=events.append)
+            run_council(
+                "pilot",
+                [east, west],
+                arbitrate=lambda *_: "ok",
+                observe=events.append,
+                on_episode=receipts.__setitem__,
+            )
+        assert not receipts
         assert events[-1]["stage"] == "synthesize"
         assert "fixture-only" not in json.dumps(events)
 
@@ -477,6 +486,7 @@ def test_unknown_episode_sources_are_distinct_from_empty_recall(tmp_path):
 def test_episode_commit_boundaries(tmp_path, boundary, expected):
     house = House(tmp_path)
     stages = []
+    receipts = {}
 
     def observe(event):
         stages.append(event["stage"])
@@ -495,10 +505,65 @@ def test_episode_commit_boundaries(tmp_path, boundary, expected):
                 WHEN NEW.kind='episode' BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
         error = sqlite3.IntegrityError if boundary == "second_write" else InterruptedError
         with pytest.raises(error):
-            run_council("pilot", [east, west], arbitrate=respond, observe=observe)
+            run_council(
+                "pilot",
+                [east, west],
+                arbitrate=respond,
+                observe=observe,
+                on_episode=receipts.__setitem__,
+            )
 
     assert stages[-1] == ("saved" if boundary == "saved" else "synthesize")
+    assert receipts == dict.fromkeys(["east", "west"][: sum(expected)], 1)
     for name, count in zip(("east", "west"), expected, strict=True):
         with Agent(house.apartment(name)) as reopened:
             rows = reopened.brain.db.execute("SELECT text FROM nodes WHERE kind='episode'")
             assert [json.loads(row[0])["synthesis"] for row in rows] == ["synthesize"] * count
+
+
+def test_episode_receipt_can_isolate_an_interrupted_round(tmp_path):
+    house = House(tmp_path)
+    receipts = {}
+    stages = []
+
+    def respond(stage, prompt):
+        return "pilot"
+
+    def interrupt(name, key):
+        receipts[name] = key
+        # A second connection must already see the commit.
+        with Agent(house.apartment(name)) as reader:
+            assert json.loads(reader.read_episode(key)["text"])["task"] == "pilot"
+        raise InterruptedError
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        previous = east.learn("pilot", "episode")
+        with pytest.raises(TypeError, match="on_episode"):
+            run_council(
+                "pilot",
+                [east, west],
+                arbitrate=respond,
+                on_episode=receipts,
+                observe=stages.append,
+            )
+        assert not stages
+        with pytest.raises(InterruptedError):
+            run_council(
+                "pilot",
+                [east, west],
+                arbitrate=respond,
+                on_episode=interrupt,
+                observe=stages.append,
+            )
+        assert stages[-1]["stage"] == "synthesize"
+        assert receipts == {"east": 2}
+        assert not west.recall("pilot")
+        later = east.learn("pilot", "episode")
+
+    with Agent(house.apartment("east"), distinct_episodes=False) as reopened:
+        assert reopened.retire_episode(receipts["east"])
+        assert reopened.read_episode(receipts["east"])["retired"]
+        assert {hit["id"] for hit in reopened.recall("pilot")} == {previous, later}
