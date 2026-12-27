@@ -29,6 +29,7 @@ def test_translated_entry_points():
         for module in ("studio", "experiment", "retrieval_probe", "pilot"):
             assert f"python -m brainhouse.{module}" in text
         assert "docs/studio.mp4" in text
+        assert "**Play example**" in text
         assert "python -m brainhouse.experiment --studio-depth" in text
         assert "python -m brainhouse.experiment --changing-limits" in text
         assert "`joint_accuracy`" in text

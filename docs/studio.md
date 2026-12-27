@@ -19,6 +19,21 @@ If the default port is busy, run `python -m brainhouse.studio --port 0` and
 open the address printed by that process. The operating system selects a
 free port. To choose a specific port, replace `0` with its number.
 
+## Play the recorded example
+
+Select **Play example** to watch a local model exceed a measured limit.
+Studio sends the two synthetic limits and seven recorded counts to its
+loopback replay handler. It rebuilds the same eleven events as the
+[sample export](pilot-over-capacity.json). This works from the wheel
+without a separate JSON file. No model runs, even on a cloud-configured
+server. The interface labels the timeline **Example · Recorded local model**.
+
+The example replaces the current timeline once loaded. Export any run
+you want to keep first. The form retains your next run's limits. Pause
+to inspect the replies or use **Restore limits** to copy the example's
+values into the form after playback. Exporting the example includes the
+entire recording even if playback is paused.
+
 ## Follow a decision
 
 1. Set Support to 12 and Servers to 25, then select **Run council**.

@@ -28,6 +28,8 @@ python -m brainhouse.studio
 
 默认使用本地规则和临时 SQLite 数据库。点击 **Export JSON** 保存记录，使用 **Open JSON** 重新打开。回放不会调用模型。通过[服务器端配置](docs/studio.md#optional-model-mode)可以连接 Basalt 等兼容的本地服务，也可以显式启用云端服务。
 
+点击 **Play example** 查看本地模型在上限为 12 人时建议邀请 14 人的记录。回放无需运行模型或另行下载文件。
+
 ## 衡量效果
 
 ```sh

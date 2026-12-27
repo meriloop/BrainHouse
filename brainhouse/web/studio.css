@@ -16,6 +16,7 @@ button:hover:enabled,select:hover{border-color:var(--accent)}
 :disabled{opacity:.46;cursor:default}
 input[type=number]{width:90px}
 .primary{background:var(--accent);color:var(--bg);font-weight:700;margin-left:auto}
+#example{color:var(--aqua)}
 form,footer{flex-wrap:wrap}
 #draft:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin-top:12px;padding-left:12px;border-left:3px solid var(--accent);font-size:14px}
 #restore{color:var(--aqua);padding:6px 11px}

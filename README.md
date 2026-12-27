@@ -29,6 +29,8 @@ Open [BrainHouse Studio](http://127.0.0.1:8765) and select **Run council**. Foll
 
 The default pilot uses local rules and disposable SQLite stores. Save a timeline with **Export JSON** and reopen it with **Open JSON**. Replay makes no model calls. [Server-side model settings](docs/studio.md#optional-model-mode) support compatible local endpoints such as Basalt and explicitly enabled cloud providers.
 
+Select **Play example** to see a recorded local model recommend 14 invitations when only 12 were possible. No model or separate file is required.
+
 ## Measure the effect
 
 ```sh

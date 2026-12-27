@@ -259,6 +259,68 @@ def test_cloud_confirmation_is_per_run_and_never_used_for_replay(monkeypatch):
         assert transport.call_count == transport.return_value.request.call_count == 7
 
 
+def test_example_replays_public_counts_without_inference(monkeypatch):
+    from playwright.sync_api import expect
+
+    provider = Mock(side_effect=AssertionError("unexpected inference"))
+    monkeypatch.setattr(PilotModel, "count", provider)
+    model = PilotModel("cloud", "https://example.invalid", "synthetic-provider")
+    with open_studio(model) as page:
+        example = page.locator("#example")
+        requests = []
+        page.on("request", lambda r: requests.append((r.method, r.url)))
+        page.fill("#support", "40")
+        example.press("Enter")
+        expect(page.locator("#status")).to_have_text("Replay")
+        expect(page.locator("#mode")).to_contain_text("Cloud model")
+        expect(page.locator("#origin")).to_have_text("Example · Recorded local model")
+        expect(page.locator("#notice")).to_contain_text("No model contacted")
+        expect(example).to_be_disabled()
+        expect(page.locator("#stop")).to_be_focused()
+        page.keyboard.press("Space")
+        expect(page.locator("#status")).to_have_text("Paused")
+        expect(page.locator("#support")).to_have_value("40")
+        expect(page.locator("#draft")).to_be_visible()
+        expect(page.locator("#decision")).to_have_text("—")
+        page.locator("#seek").press("End")
+        expect(page.locator("#decision")).to_have_text("14")
+        expect(page.locator("#capacity")).to_have_text("Exceeds measured capacity by 2.")
+        expect(page.locator("#checks button")).to_have_count(2)
+        with page.expect_download() as download:
+            page.click("#save")
+        source = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+        assert json.loads(download.value.path().read_bytes()) == json.loads(source.read_bytes())
+        assert requests == [("POST", page.url + "reference")]
+        provider.assert_not_called()
+
+
+def test_example_failure_preserves_current_run(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    page.fill("#support", "40")
+    page.click("#run")
+    expect(page.locator("#status")).to_have_text("Complete")
+    page.route("**/reference", lambda route: route.fulfill(status=503))
+    page.click("#example")
+    expect(page.locator("#status")).to_have_text("Example unavailable")
+    expect(page.locator("#decision")).to_have_text("25")
+    expect(page.locator("#origin")).to_have_text("This session · Offline rules")
+    expect(page.locator("#save")).to_be_enabled()
+    expect(page.locator("#example")).to_be_enabled()
+    expect(page.locator("#notice")).to_contain_text("Previous view preserved")
+    source = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    changed = json.loads(source.read_bytes())
+    changed[9]["text"] = "Invite 12 users."
+    page.route("**/reference", lambda route: route.fulfill(json=changed))
+    page.click("#example")
+    expect(page.locator("#status")).to_have_text("Example unavailable")
+    with page.expect_download() as download:
+        page.click("#save")
+    kept = json.loads(download.value.path().read_bytes())
+    assert kept[0]["limits"]["support"] == 40 and kept[0]["mode"] == "offline"
+
+
 def test_model_error_preserves_public_prefix(endpoint):
     model = PilotModel("local", endpoint.origin, "synthetic-provider")
     endpoint.replies = ['{"count":15}', '{"count":25}', "invalid-test-output"]

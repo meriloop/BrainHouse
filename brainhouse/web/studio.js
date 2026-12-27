@@ -267,15 +267,15 @@ new ResizeObserver(() => {
   if (follow && !$("feed").contains(document.activeElement)) $("feed").scrollTop = $("feed").scrollHeight;
 }).observe($("feed"));
 
-function startTimeline(events, imported) {
+function startTimeline(events, origin = "session") {
   const {mode:source, limits} = events[0];
   const label = {offline:"Offline rules", local:"Local model", cloud:"Cloud model"}[source];
-  $("origin").textContent = imported ?
+  $("origin").textContent = origin==="example" ? "Example · Recorded local model" : origin==="file" ?
     "JSON · "+label+(source==="offline" ? "" : " · Unverified origin") :
     "This session · "+label;
   $("limits").textContent = "Support "+limits.support+" · Servers "+limits.servers;
   frames = events;
-  if (imported) restoreLimits();
+  if (origin==="file") restoreLimits();
   else updateDraft();
   selected = 1;
   follow = true;
@@ -309,7 +309,8 @@ let returnFocus;
 function state(message,busy=false) {
   const active = document.activeElement;
   const replaying = message==="Replay";
-  if (message==="Connecting" || message==="Checking" || replaying) {
+  if (message==="Loading example") returnFocus = $("example");
+  else if (message==="Connecting" || message==="Checking" || replaying) {
     returnFocus = replaying ? $("replay") : message==="Checking" ? $("open") : $("run");
   }
   $("status").textContent=message;
@@ -317,13 +318,13 @@ function state(message,busy=false) {
   $("partial").hidden = !last || last === "saved" || message === "Running";
   $("partial").textContent = last === "synthesize" ?
     " · Partial · Save unconfirmed" : " · Partial";
-  for(const id of ["run","support","servers","open","file","restore"]) $(id).disabled=busy;
+  for(const id of ["run","support","servers","open","file","restore","example"]) $(id).disabled=busy;
   $("stop").disabled=!busy;
   $("stop").textContent=replaying ? "Pause" : "Stop";
   $("replay").textContent=replaying ? "Pause" : !busy && cursor<frames.length ? "Resume" : "Replay";
   $("replay").disabled=(busy && !replaying) || !frames.length;
   for(const id of ["seek","save"]) $(id).disabled=busy || !frames.length;
-  if (message==="Connecting" && $("controls").contains(active)) $("stop").focus();
+  if ((message==="Connecting" || message==="Loading example") && $("controls").contains(active)) $("stop").focus();
   if (!busy && active===$("stop")) returnFocus.focus();
 }
 
@@ -377,7 +378,7 @@ $("controls").onsubmit=async e=>{
         }
         if(!started) {
           if(frame.seq!==1 || frame.stage!=="task" || frame.mode!==mode) throw Error();
-          startTimeline([frame],false);
+          startTimeline([frame]);
           started=true;
           state("Running",true);
         } else {
@@ -407,9 +408,8 @@ $("seek").oninput=()=>{
   render(+$("seek").value);
   state("Review");
 };
-$("replay").onclick=()=>{
-  if(timer) return endReplay("Paused");
-  if(cursor===frames.length) {
+function playTimeline(restart = cursor===frames.length) {
+  if(restart) {
     follow=true;
     render(1);
   }
@@ -419,7 +419,8 @@ $("replay").onclick=()=>{
     render(cursor+1);
     if(cursor===frames.length) endReplay("Replay ended");
   },850);
-};
+}
+$("replay").onclick=()=>timer ? endReplay("Paused") : playTimeline();
 $("agent").onchange=()=>{selected=1;draw();};
 $("theme").onclick=()=>{
   const light=document.documentElement.classList.toggle("light");
@@ -462,6 +463,58 @@ function parseRecording(text) {
   return log;
 }
 
+function recordedCounts(log) {
+  const counts = [];
+  for (const index of [2,4,5,6,7,8,9]) {
+    if (index >= log.length) break;
+    const text = log[index]?.text;
+    if (typeof text !== "string") throw Error();
+    const answer = text.match(/^(?:I propose |My recommended upper bound is |My revised position is |Invite )(\d{1,3}) (?:invitations|users)\.$/);
+    if (!answer) throw Error();
+    counts.push(Number(answer[1]));
+  }
+  return counts;
+}
+
+class CleanupFailure extends Error {}
+async function reconstruct(payload, signal) {
+  const response = await fetch("/reference", {
+    method:"POST", signal, headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(payload)
+  });
+  if (response.headers.get("X-BrainHouse-Cleanup")==="failed") throw new CleanupFailure();
+  if (!response.ok) throw Error();
+  const reference = await response.json();
+  signal.throwIfAborted();
+  return reference;
+}
+const cleanupNotice = "Temporary files may remain after verification. Previous view preserved.";
+
+$("example").onclick = async () => {
+  state("Loading example",true);
+  $("notice").textContent = "";
+  controller = new AbortController();
+  const signal = controller.signal;
+  try {
+    // The public counts in docs/pilot-over-capacity.json, in council order.
+    const payload = {support:12, servers:25, mode:"local", length:11, counts:[12,20,14,16,14,17,14]};
+    const events = await reconstruct(payload, signal);
+    if (!Array.isArray(events) || events.length!==payload.length || events.at(-1)?.stage!=="saved" ||
+        events[0]?.schema!==1 || events[0].mode!==payload.mode ||
+        !matches(events[0].limits,{support:payload.support,servers:payload.servers}) ||
+        !matches(recordedCounts(events),payload.counts)) throw Error();
+    startTimeline(events,"example");
+    $("notice").textContent = "Recorded example. No model contacted. Select a step under the votes to check its source.";
+    playTimeline(true);
+  } catch (err) {
+    state(signal.aborted ? "Stopped" : "Example unavailable");
+    if (!signal.aborted) $("notice").textContent = err instanceof CleanupFailure ? cleanupNotice :
+      "Could not rebuild the example. Previous view preserved.";
+  } finally {
+    controller = null;
+  }
+};
+
 $("open").onclick = () => $("file").click();
 $("file").onchange = async () => {
   const file = $("file").files[0];
@@ -486,32 +539,14 @@ $("file").onchange = async () => {
     const recorded = log[0].mode !== "offline";
     if (recorded) {
       payload.mode = log[0].mode;
-      payload.counts = [];
-      for (const index of [2,4,5,6,7,8,9]) {
-        if (index >= log.length) break;
-        const text = log[index]?.text;
-        if (typeof text !== "string") throw Error();
-        const answer = text.match(/^(?:I propose |My recommended upper bound is |My revised position is |Invite )(\d{1,3}) (?:invitations|users)\.$/);
-        if (!answer) throw Error();
-        payload.counts.push(Number(answer[1]));
-      }
+      payload.counts = recordedCounts(log);
     }
     failure = "Cannot verify this run. Check the local studio and retry.";
-    const response = await fetch("/reference", {
-      method:"POST", signal, headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(payload)
-    });
-    if (response.headers.get("X-BrainHouse-Cleanup")==="failed") {
-      failure="Temporary files may remain after verification. Previous view preserved.";
-      throw Error();
-    }
-    if (!response.ok) throw Error();
-    const reference = await response.json();
-    signal.throwIfAborted();
+    const reference = await reconstruct(payload, signal);
     const prefix = reference.slice(0,log.length);
     failure = "Events differ from the reconstructed pilot. Previous view preserved.";
     if (!matches(log,prefix)) throw Error();
-    startTimeline(prefix,true);
+    startTimeline(prefix,"file");
     render(frames.length);
     const label = recorded ? "Reconstructed" : "Verified";
     state(frames.at(-1).stage==="saved" ? label : label+" · partial");
@@ -520,7 +555,7 @@ $("file").onchange = async () => {
       "Viewing verified offline rules with these limits. Replay to inspect each step.";
   } catch (err) {
     state(signal.aborted ? "Stopped" : "Import failed");
-    if (!signal.aborted) $("notice").textContent = failure;
+    if (!signal.aborted) $("notice").textContent = err instanceof CleanupFailure ? cleanupNotice : failure;
   } finally {
     controller = null;
   }

@@ -29,6 +29,8 @@ Abre [BrainHouse Studio](http://127.0.0.1:8765) y pulsa **Run council**. Sigue l
 
 Por defecto, la demo usa reglas locales y bases de datos SQLite temporales. Guarda la sesión con **Export JSON** y ábrela con **Open JSON**. La reproducción no llama a ningún modelo. La [configuración del servidor](docs/studio.md#optional-model-mode) permite conectar servidores locales compatibles como Basalt o activar explícitamente un proveedor en la nube.
 
+Pulsa **Play example** para ver cómo un modelo local recomendó 14 invitaciones con un límite de 12. La reproducción no requiere un modelo ni un archivo aparte.
+
 ## Mide los resultados
 
 ```sh
