@@ -151,6 +151,42 @@ def test_model_error_preserves_public_prefix(endpoint):
         assert len(endpoint.calls) == 10
 
 
+def test_keyboard_graph_and_three_digit_limits_on_small_screens(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    page.set_viewport_size({"width": 320, "height": 640})
+    page.fill("#support", "999")
+    page.fill("#servers", "888")
+    page.click("#run")
+    graph = page.get_by_role("group", name="support memory graph")
+    expect(graph.get_by_role("button")).to_have_count(6)
+    page.locator("#agent").focus()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Space")
+    budget = graph.get_by_role("button", name="#2 Budget")
+    expect(budget).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#status")).to_have_text("Complete")
+    expect(budget).to_be_focused()
+    expect(budget).to_have_attribute("aria-describedby", "details")
+    expect(page.locator("#details")).to_contain_text("Recalled")
+    expect(page.locator("#support-vote")).to_have_text("999 → 888")
+    expect(page.locator("#decision")).to_have_text("888")
+    graph.get_by_role("button", name="Decision").press("Enter")
+    page.keyboard.press("Tab")
+    expect(page.locator("#details button").first).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#graph .chosen")).to_be_focused()
+    for width in (320, 360, 761):
+        page.set_viewport_size({"width": width, "height": 640})
+        assert page.locator("#graph .caption").first.bounding_box()["height"] >= 14
+        assert page.evaluate("""() => ['html', '.votes', 'footer', '#feed'].every(selector => {
+            const el = document.querySelector(selector);
+            return el.scrollWidth <= el.clientWidth;
+        })""")
+
+
 def test_pilot_round_trip(studio_page):
     from playwright.sync_api import expect
 

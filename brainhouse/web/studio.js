@@ -50,6 +50,7 @@ function draw(animate = false) {
   }
   const hits = history.findLast(e => e.stage === "recall" && e.agent === name)?.hits || [];
   const {nodes,edges} = snapshot;
+  $("graph").setAttribute("aria-label",name+" memory graph");
   const recalledNow = animate && history.at(-1).stage==="recall" && history.at(-1).agent===name;
   $("graph").classList.toggle("recalled",recalledNow);
   if (!nodes.some(n => n.id === selected)) selected = 1;
@@ -72,8 +73,11 @@ function draw(animate = false) {
     const [x,y] = positions[node.id-1];
     const hit = hits.find(h => h.id === node.id);
     const chosen = node.id === selected;
+    const caption = captions[node.id-1];
+    const label = node.kind==="episode" ? "Decision · Council episode" :
+      "#"+node.id+" "+caption+" · "+node.text+(hit?" · Recalled":"");
     const g = svg("g",{"data-id":node.id,role:"button",tabindex:0,"aria-pressed":chosen,
-                       "aria-label":node.kind==="episode"?"Council episode":node.text,
+                       "aria-label":label,
                        class:(chosen?"chosen ":"")+(hit?"hit":"")});
     const choose = () => { selected=node.id; draw(); };
     g.onclick = choose;
@@ -84,13 +88,14 @@ function draw(animate = false) {
     };
     svg("circle",{cx:x,cy:y,r:node.energy*20+4},g);
     svg("text",{x,y:y+5},g).textContent = node.kind === "episode" ? "END" : "#"+node.id;
-    svg("text",{x,y:y+43,class:"caption"},g).textContent = captions[node.id-1];
+    svg("text",{x,y:y+43,class:"caption"},g).textContent = caption;
     if (chosen) {
+      g.setAttribute("aria-describedby","details");
       const links = edges.filter(e => e.src === selected || e.dst === selected)
         .map(e => "#"+(e.src === selected ? e.dst : e.src)+" ("+e.confidence+")");
       const title = document.createElement("small");
       title.textContent = (frames[0].sources[name][selected] || "Council episode") +
-        " · Energy "+node.energy.toFixed(2)+(hit?" · Score "+hit.score:"");
+        " · Energy "+node.energy.toFixed(2)+(hit?" · Recalled · Score "+hit.score:"");
       const text = node.kind === "episode" ? JSON.parse(node.text).synthesis : node.text;
       $("details").replaceChildren(title,document.createElement("br"),text);
       if (node.kind === "episode") {
@@ -175,7 +180,9 @@ function render(n) {
     }
     feed.append(row);
   }
-  if(follow || n<=1 || !controller) feed.scrollTop=feed.scrollHeight;
+  if(!feed.contains(document.activeElement) && (follow || n<=1 || !controller)) {
+    feed.scrollTop=feed.scrollHeight;
+  }
   draw(true);
 }
 
@@ -186,7 +193,7 @@ $("feed").onscroll = () => {
   follow = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 3;
 };
 new ResizeObserver(() => {
-  if (follow) $("feed").scrollTop = $("feed").scrollHeight;
+  if (follow && !$("feed").contains(document.activeElement)) $("feed").scrollTop = $("feed").scrollHeight;
 }).observe($("feed"));
 
 function startTimeline(events, imported) {

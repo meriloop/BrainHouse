@@ -31,6 +31,11 @@ to the IPv4 loopback address and accepts one pilot at a time.
    Each run starts from a fresh pair of stores. The delay between events is for reading,
    so the timeline does not measure inference latency.
 
+With the agent selector focused, press **Tab** to visit the graph nodes.
+Press **Space** or **Enter** to inspect a node. **Recalled** beside the
+score identifies a retrieved record even without the gold outline. Select
+the decision node and press **Tab** again to visit its source buttons.
+
 ## Export and reopen
 
 The **Server** label identifies the mode used for a new run. Read the line

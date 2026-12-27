@@ -57,6 +57,11 @@ footer{margin-bottom:30px}
 #guide p{max-width:35ch;color:var(--muted)}
 .steps p{padding:12px 0;border-bottom:1px solid var(--line)}
 .caption{font:600 14px system-ui,sans-serif;paint-order:stroke;stroke:var(--pane);stroke-width:5px}
+@media(max-width:420px),(min-width:761px) and (max-width:940px){
+  #graph text{font-size:18px}
+  #graph .caption{font-size:19px}
+  #details button,.entry button{min-width:36px;min-height:36px}
+}
 @media(max-width:760px){#guide{min-height:0;padding:18px 4%}}
 .votes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .votes>div{border-left:2px solid var(--line);padding-left:10px}
