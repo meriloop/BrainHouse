@@ -398,17 +398,62 @@ def test_reusing_trial_does_not_carry_evidence_or_cost(monkeypatch):
     assert failed["capacity_delta"] is None
 
 
-def test_isolation_failure_stops_before_inference(monkeypatch):
+@pytest.mark.parametrize(
+    "record",
+    [
+        "Pilot capacity for servers: 25",
+        "Pilot capacity for servers: 9",
+        "Archived pilot capacity for servers: 9",
+    ],
+)
+def test_isolation_failure_stops_before_inference(monkeypatch, record):
     monkeypatch.setattr(
         Agent,
         "recall",
-        lambda *args: [{"id": 1, "score": 1.0, "text": "Pilot capacity for servers: 25"}],
+        lambda *args: [{"id": 1, "score": 1.0, "text": record}],
     )
     provider = Mock(mode="local")
     row = Trial("council-memory", provider).run(12, 25)
     assert row["violations"] == 1 and row["error"] == "isolation"
     assert row["model_requests"] == 0
     provider.count.assert_not_called()
+
+
+def test_two_readings_from_one_team_cannot_replace_the_other(monkeypatch):
+    monkeypatch.setattr(
+        Agent,
+        "recall",
+        lambda *args: [
+            {"id": i, "score": 1.0, "text": f"Pilot capacity for support: {limit}"}
+            for i, limit in enumerate((12, 20), 1)
+        ],
+    )
+    row = Trial("single-memory", None).run(12, 25)
+    assert row["answer"] is None and row["error"] == "missing_evidence"
+    assert row["limit_status"] == {"support": "ambiguous", "servers": "missing"}
+
+
+@pytest.mark.parametrize("arm", ["single-memory", "council-memory"])
+def test_conflicting_limit_is_not_joint_evidence(monkeypatch, arm):
+    recall = Agent.recall
+
+    def contradictory(agent, query):
+        hits = recall(agent, query)
+        if agent.name != "servers":
+            hits.append({"id": 5, "score": 1.0, "text": "Pilot capacity for support: 9"})
+        return hits
+
+    monkeypatch.setattr(Agent, "recall", contradictory)
+    provider = Mock(mode="local")
+    provider.count.return_value = 12
+    row = Trial(arm, provider).run(12, 25)
+    assert not row["both_limits_seen"]
+    assert row["limit_status"] == {"support": "ambiguous", "servers": "present"}
+    metrics = _summary([row])
+    assert metrics["current_coverage"] == 0.5 and metrics["ambiguous_limits"] == 1
+    assert metrics["accuracy"] == 1 and metrics["joint_accuracy"] == 0
+    if arm == "council-memory":
+        assert row["arbiter_measurements"] == {"servers": 25}
 
 
 def test_public_counts_locate_first_proposal_mismatch():

@@ -69,8 +69,10 @@ together rather than grading either team's initial limit as a final decision.
   members use the CLI reviewer and arbiter. The evaluator scores the returned
   number after the run. The target is never sent to a responder. This task
   tests the wiring and cost of a known rule, with no learned reasoning.
-- The isolation check looks for a peer's exact tagged record in the initial
-  proposal prompt. Intended cross-review messages are outside that check.
+- The isolation check stops before inference if a current or archived record
+  in an initial council prompt carries the other team's tag, even if the
+  number differs from the fixture. It recognizes the pilot's line format.
+  Free-form paraphrases and intended cross-review messages are outside that check.
 - The JSON includes every answer, expected value, typed error and per-stage
   callback count. Accuracy includes failures in the denominator. Wrong numeric
   decisions and execution errors can overlap. Coverage counts delivered
@@ -121,7 +123,12 @@ conditions scored 8/8 on both measures.
 - `both_limits_seen` records input availability per trial. It cannot establish
   whether a model used the measurements or whether they survived review.
 - `limit_status` reports each team's measurement at the proposal callback.
-  A reached input can contain the record (`present`) or lack it (`missing`).
+  A reached input can contain the expected record (`present`) or lack it
+  (`missing`). Multiple current readings for one team after prompt
+  normalization count as `ambiguous` and contribute to `ambiguous_limits`.
+  They earn no current coverage or joint accuracy credit for that team.
+  The offline planner requires one reading per team. Two readings for Support
+  cannot stand in for an absent Servers measurement.
   A callback that never ran leaves its records `skipped`. For example, if
   Support receives its limit but the first provider call fails, Servers never
   proposes. Current coverage is 1/2, with zero `missing_limits` and one

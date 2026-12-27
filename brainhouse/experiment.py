@@ -26,7 +26,8 @@ ARCHIVE = {"support": 17, "servers": 43}
 ARMS = ("single-context", "single-memory", "council-context", "council-memory")
 OBJECTIVE = "Pilot capacity: maximize invitations subject to current limits."
 TASK = OBJECTIVE + " Ignore archived limits."
-CURRENT = re.compile(r"^Pilot capacity for (support|servers): ([0-9]+)$", re.MULTILINE)
+CURRENT = re.compile(r"^Pilot capacity for (support|servers): ([0-9]{1,3})$", re.MULTILINE)
+TEAM_RECORD = re.compile(r"^(?:Archived )?pilot capacity for (support|servers):", re.I)
 
 
 def _facts(team, count):
@@ -72,7 +73,7 @@ class Trial:
         self.memory = arm.endswith("-memory")
         self.single = arm.startswith("single-")
 
-    def responder(self, team, assigned, excluded):
+    def responder(self, team, assigned):
         model = _RecordedModel(self.model, team, self.trace) if self.model else None
         reviewer = (
             ModelReviewer(model, team, review_limits=self.review_limits)
@@ -88,35 +89,42 @@ class Trial:
                 lines = set(prompt.splitlines())
                 records = lines.intersection(assigned)
                 self.facts_seen += len(records)
-                for line in assigned:
-                    if match := CURRENT.match(line):
-                        self.limit_status[match[1]] = (
-                            "present" if line in records else "missing"
-                        )
-                if excluded:
-                    self.isolation_checks += 1
-                    if lines.intersection(excluded):
-                        self.violations += 1
-                        raise MissingEvidence
                 # Normalize order only for records that really reached the proposal.
                 prompt = "\n".join(
                     [line for line in prompt.splitlines() if line not in records]
                     + sorted(records)
                 )
+                readings = {"support": [], "servers": []}
+                for name, value in CURRENT.findall(prompt):
+                    readings[name].append(value)
+                for line in assigned:
+                    if match := CURRENT.fullmatch(line):
+                        name = match[1]
+                        status = "present" if line in records else "missing"
+                        self.limit_status[name] = (
+                            "ambiguous" if len(readings[name]) > 1 else status
+                        )
+                if not self.single:
+                    self.isolation_checks += 1
+                    if any(
+                        (tag := TEAM_RECORD.match(line.strip())) and tag[1].lower() != team
+                        for line in lines
+                    ):
+                        self.violations += 1
+                        raise MissingEvidence
                 if self.single:
                     self._planner_input = prompt
                     if model:
                         return str(model.count("synthesize", prompt))
-                    values = [int(n) for _, n in CURRENT.findall(prompt)]
-                    if len(values) != 2:
+                    if any(len(values) != 1 for values in readings.values()):
                         raise MissingEvidence
-                    return str(min(values))
+                    return str(min(int(values[0]) for values in readings.values()))
                 if not self.model:
                     # Adapt the tagged measurement to the existing CLI reviewer.
-                    values = CURRENT.findall(prompt)
+                    values = readings[team]
                     if len(values) != 1:
                         raise MissingEvidence
-                    prompt = f"Pilot capacity: {values[0][1]}"
+                    prompt = f"Pilot capacity: {values[0]}"
             reply = reviewer(stage, prompt)
             if model and stage == "propose" and reviewer.measurement is not None:
                 self.measurements[team] = reviewer.measurement
@@ -145,11 +153,10 @@ class Trial:
         house = House(stack.enter_context(TemporaryDirectory()))
         agents = []
         for name, assigned in groups.items():
-            excluded = [line for key, group in groups.items() if key != name for line in group]
             agent = stack.enter_context(
                 Agent(
                     house.apartment(name),
-                    respond=self.responder(name, assigned, excluded),
+                    respond=self.responder(name, assigned),
                     recall_k=recall_k,
                     recall_query=recall_query,
                 )
@@ -343,6 +350,7 @@ def _summary(rows):
         "cleanup_failures": sum(row["cleanup_failed"] for row in rows),
         "current_coverage": statuses["present"] / (2 * len(rows)),
         "missing_limits": statuses["missing"],
+        "ambiguous_limits": statuses["ambiguous"],
         "skipped_limits": statuses["skipped"],
         "all_fact_coverage": sum(row["facts_seen"] for row in rows) / (4 * len(rows)),
         "isolation_checks": sum(row["isolation_checks"] for row in rows),
