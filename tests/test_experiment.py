@@ -162,6 +162,8 @@ def test_matched_calls_use_seven_responses_per_case(capsys):
         totals = report["summary"][arm]
         assert totals["correct"] == len(CASES) and totals["no_answer"] == 0
         assert totals["calls"] == 56 and totals["model_requests"] == 0
+        assert totals["input_chars"] == 0
+        assert totals["initial_readings"] == 2 * size * len(CASES)
         for limits, pair in zip(CASES, report["pairs"], strict=True):
             run = pair[arm]
             assert len(run["trials"]) == size and run["calls"] == 7
@@ -169,6 +171,26 @@ def test_matched_calls_use_seven_responses_per_case(capsys):
                 t["limits"] == list(limits) and t["both_limits_seen"] for t in run["trials"]
             )
             assert run["answer"] == min(limits)
+
+
+def test_matched_call_sizes_match_local_http_messages(monkeypatch, endpoint):
+    monkeypatch.setattr("brainhouse.experiment.CASES", ((12, 25),))
+    counts = [12] * 7 + [12, 20, 14, 16, 14, 17, 14]
+    endpoint.replies = [json.dumps({"count": n}) for n in counts]
+    report = matched_calls(PilotModel("local", endpoint.origin, "fixture"))
+    assert len(endpoint.calls) == 14
+    for arm, calls in (("vote", endpoint.calls[:7]), ("council", endpoint.calls[7:])):
+        expected = [
+            sum(len(m["content"]) for m in payload["messages"]) for _, _, payload in calls
+        ]
+        run = report["pairs"][0][arm]
+        assert [e["input_chars"] for t in run["trials"] for e in t["model_trace"]] == expected
+        assert run["input_chars"] == report["summary"][arm]["input_chars"] == sum(expected)
+        # Keep the worked example in docs/experiment.md in sync with prompt edits.
+        assert run["input_chars"] == {"vote": 3423, "council": 3535}[arm]
+    assert report["only_vote_correct"] == 1
+    for marker in ("fixture", endpoint.origin, "Pilot capacity", "discard-me"):
+        assert marker not in json.dumps(report)
 
 
 def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
@@ -860,9 +882,11 @@ def test_failed_review_preserves_attempts_only():
     assert "discard" not in str(row)
     failure = row["model_trace"][-1]
     assert failure["latency_ms"] >= 0
+    assert failure["input_chars"] > 0
     assert failure == dict(
         actor="support",
         stage="critique",
+        input_chars=failure["input_chars"],
         count=None,
         error="invalid",
         latency_ms=failure["latency_ms"],
@@ -883,6 +907,7 @@ def test_provider_errors_remain_in_denominator():
         assert metrics["current_coverage"] == (1 if stage == "synthesize" else 0.5)
         assert list(metrics["model_stages"]) == [stage]
         stats = metrics["model_stages"][stage]
+        assert metrics["input_chars"] == stats["input_chars"] > 0
         assert stats["requests"] == stats["failures"] == len(CASES)
         assert stats["median_ms"] >= 0
         assert metrics["accuracy"] == metrics["wrong_answers"] == 0

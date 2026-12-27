@@ -16,7 +16,14 @@ from . import Agent, House, RecallPolicy, run_council
 from ._cli import CommandParser
 from .brain import Brain
 from .model import TAGGED_CAPACITY as CURRENT
-from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt, parse_wire_json
+from .model import (
+    ModelReviewer,
+    PilotModel,
+    ProviderError,
+    decision_prompt,
+    parse_wire_json,
+    pilot_messages,
+)
 from .pilot import MissingCapacity, Reviewer, decide
 from .session import TASK as STUDIO_TASK, RecordedModel, StorageSetupError, seed_memory, session
 
@@ -49,6 +56,7 @@ class _RecordedModel:
 
     def count(self, stage, prompt):
         entry = {"actor": self.actor, "stage": stage, "count": None, "error": None}
+        entry["input_chars"] = sum(len(m["content"]) for m in pilot_messages(stage, prompt))
         start = perf_counter()
         try:
             entry["count"] = self.model.count(stage, prompt)
@@ -336,9 +344,11 @@ def _summary(rows):
         "errors": dict(Counter(row["error"] for row in rows if row["error"])),
         "calls": sum(sum(row["calls"].values()) for row in rows),
         "model_requests": sum(row["model_requests"] for row in rows),
+        "input_chars": sum(e["input_chars"] for row in rows for e in row["model_trace"]),
         "model_stages": {
             stage: {
                 "requests": len(entries),
+                "input_chars": sum(e["input_chars"] for e in entries),
                 "failures": sum(e["error"] is not None for e in entries),
                 "median_ms": median(e["latency_ms"] for e in entries),
             }
@@ -430,6 +440,10 @@ def matched_calls(model: PilotModel | None = None) -> dict:
                 "correct": answer == pair["expected"],
                 "calls": sum(sum(row["calls"].values()) for row in rows),
                 "model_requests": sum(row["model_requests"] for row in rows),
+                "input_chars": sum(
+                    e["input_chars"] for row in rows for e in row["model_trace"]
+                ),
+                "initial_readings": sum(row["current_seen"] for row in rows),
                 "trials": rows,
             }
         pairs.append(pair)
@@ -444,6 +458,8 @@ def matched_calls(model: PilotModel | None = None) -> dict:
             ),
             "calls": sum(r["calls"] for r in runs),
             "model_requests": sum(r["model_requests"] for r in runs),
+            "input_chars": sum(r["input_chars"] for r in runs),
+            "initial_readings": sum(r["initial_readings"] for r in runs),
             "median_elapsed_ms": round(median(r["elapsed_ms"] for r in runs), 3),
         }
     return {

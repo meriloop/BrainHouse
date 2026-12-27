@@ -27,6 +27,20 @@ _INSTRUCTIONS = {
 }
 
 
+def pilot_messages(stage: str, prompt: str) -> list[dict[str, str]]:
+    """Build the two message bodies shared by transport and input accounting."""
+    system = (
+        "You are in a capacity planning council. "
+        + _INSTRUCTIONS[stage]
+        + ' Reply only with a JSON object containing one field "count", '
+        "an integer from 0 to 999. No commentary, markup or reasoning."
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": prompt},
+    ]
+
+
 def _reply_length(headers) -> int | None:
     lengths = headers.get_all("Content-Length", [])
     transfers = headers.get_all("Transfer-Encoding", [])
@@ -129,19 +143,10 @@ class PilotModel:
         headers = {"Content-Type": "application/json"}
         if self.credential:
             headers["Authorization"] = "Bearer " + self.credential
-        system = (
-            "You are in a capacity planning council. "
-            + _INSTRUCTIONS[stage]
-            + ' Reply only with a JSON object containing one field "count", '
-            "an integer from 0 to 999. No commentary, markup or reasoning."
-        )
         payload = json.dumps(
             {
                 "model": self.model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
+                "messages": pilot_messages(stage, prompt),
                 "temperature": 0,
                 "max_tokens": 128,
                 "stream": False,

@@ -75,6 +75,25 @@ wins on the same inputs, including when the other method gives no answer.
 Unlike the per-trial timer below, `elapsed_ms` includes preparing and closing
 all stores for the method and aggregating its answers.
 
+Two additional counters make the difference in inputs visible.
+
+- `initial_readings` counts current, unambiguous measurements delivered
+  to initial proposals, including repeated delivery across votes. With
+  full retrieval, seven planners see two records each. The two council
+  members see one each. Across eight cases that gives 112 and 16.
+  Later reminders and arbitration do not count as new observations.
+- `input_chars` sums the lengths of system and user message content
+  across attempted model requests, including failures. Rules yield zero.
+  The count excludes JSON framing, provider templates, headers and replies.
+  It measures Unicode characters. Token usage and billing remain unknown.
+
+For example, a loopback test fixes the limits at 12 and 25, returns 12 on
+all seven planner calls and uses the seven [recorded council counts](#inspect-a-model-error-offline)
+with today's prompts. The planner messages total 3,423 characters and
+the council messages 3,535. The test compares the counts with the received
+HTTP message bodies. These are synthetic responses and the figures vary
+with the prompts and the length of earlier replies.
+
 Adding `--local` can make up to **112 local requests**. Temperature is zero
 and repeated prompts may give identical replies. Seven votes do not imply
 seven statistically independent observations. Matching calls leaves the
@@ -470,7 +489,8 @@ prompts change across 128 requests. That checks the wiring, not model accuracy.
 ### Trace individual requests
 
 Read each trial's `model_trace` in request order. Each entry gives the actor,
-provider stage, public count or failure category, and elapsed milliseconds.
+provider stage, public count or failure category, input characters and
+elapsed milliseconds. The arm and stage summaries also total `input_chars`.
 For successful team proposals, `proposal_delta` subtracts the team's measured
 limit from its proposal. Check evidence coverage before interpreting a mismatch.
 For successful critiques and revisions, `own_limit_delta` subtracts the
