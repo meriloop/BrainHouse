@@ -2,6 +2,8 @@
 
 import io
 import runpy
+import shutil
+import subprocess
 import tarfile
 import zipfile
 from pathlib import Path
@@ -9,6 +11,37 @@ from pathlib import Path
 import pytest
 
 release = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "release.py"))
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="requires a temporary Git repository")
+def test_build_stages_only_snapshot_bytes(tmp_path):
+    root = tmp_path / "repository"
+    root.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "core.autocrlf=false", *args], cwd=root)
+
+    git("init", "-q")
+    module = root / "module.py"
+    module.write_bytes(b"original\n")
+    (root / "media.bin").write_bytes(b"\x00\xff\n")
+    git("add", "module.py", "media.bin")
+    tree = git("write-tree").decode().strip()
+    module.write_bytes(b"staged\n")
+    (root / "extra.py").write_bytes(b"extra\n")
+    git("add", "module.py", "extra.py")
+    module.write_bytes(b"working\n")
+    (root / "media.bin").unlink()
+    (root / "untracked.py").write_bytes(b"local\n")
+    target = tmp_path / "stage"
+    snapshot = release["stage"](target, root=root, tree=tree)
+    assert snapshot == {"module.py": b"original\n", "media.bin": b"\x00\xff\n"}
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == snapshot
+    assert module.read_bytes() == b"working\n"
+    nested = root / "nested"
+    nested.mkdir()
+    with pytest.raises(ValueError, match="BrainHouse Git checkout"):
+        release["stage"](tmp_path / "second", root=nested, tree=tree)
 
 
 @pytest.mark.parametrize(

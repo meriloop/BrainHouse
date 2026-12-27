@@ -27,9 +27,13 @@ messages and all reachable historical files before distributing a Git bundle.
 ## Build and validate locally
 
 After installing the development extras, run `python tools/release.py` from a
-Git checkout. The script stages tracked sources in a temporary directory and
-uses the installed build tools without fetching packages. Keep the checkout
-clean so the staged file contents match the commit you intend to distribute.
+BrainHouse Git checkout. The local script reads the file contents from a
+single Git snapshot at `HEAD`, skipping the workflow directory and
+`.gitignore`. Staged, unstaged and untracked edits stay out of the packaged
+sources. Commit the changes you want to distribute first. The build stops
+if the local project version differs from the snapshot. Use a clean checkout
+so that the build script itself also matches that commit. The build uses
+installed tools without fetching packages.
 
 The source distribution includes the translated guides, examples, tests,
 studio assets and demo recording. The build strips ownership and local
@@ -45,7 +49,9 @@ the smoke checks pass. The command replaces existing artifacts of the same
 version. It never publishes packages.
 
 Use `python tools/release.py --test-sdist` to run pytest from the unpacked
-archive as well. The CI build uses this option. To check a source distribution
+archive and the README experiment and retrieval commands from the installed
+wheel. Those commands run outside the checkout without inheriting BrainHouse
+model settings. The CI build uses this option. To check a source distribution
 without Git, unpack a trusted archive and enter the directory containing
 `pyproject.toml`. With the development dependencies already installed, run
 

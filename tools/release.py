@@ -6,6 +6,7 @@ import csv
 import gzip
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -40,18 +41,49 @@ def run(*args, cwd):
     )
 
 
-def stage(target):
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
-    files = set()
-    for name in filter(None, tracked):
-        path = ROOT / name
+def stage(target, *, root=ROOT, tree="HEAD"):
+    """Read a single committed tree, ignoring checkout filters and local edits."""
+    git = ["git", "--no-replace-objects"]
+    top = subprocess.check_output([*git, "rev-parse", "--show-toplevel"], cwd=root)
+    if not os.path.samefile(os.fsdecode(top.rstrip(b"\r\n")), root):
+        raise ValueError("Run the release build from a BrainHouse Git checkout")
+    listing = subprocess.check_output([*git, "ls-tree", "-rz", tree], cwd=root)
+    objects = {}
+    for entry in filter(None, listing.split(b"\0")):
+        header, raw = entry.split(b"\t", 1)
+        mode, kind, oid = header.split()
+        name = raw.decode()
         if name.startswith(".github/") or name == ".gitignore":
             continue
-        if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
-            raise ValueError("Unexpected source link")
-        (target / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target / name)
-        files.add(name)
+        if kind != b"blob" or mode not in (b"100644", b"100755"):
+            raise ValueError("Expected regular source files")
+        if not (target / name).resolve().is_relative_to(target.resolve()):
+            raise ValueError("Unexpected source path")
+        objects[name] = oid
+    # Batch by object ID so HEAD cannot change the inputs between files.
+    data = io.BytesIO(
+        subprocess.check_output(
+            [*git, "cat-file", "--batch"],
+            cwd=root,
+            input=b"".join(oid + b"\n" for oid in objects.values()),
+        )
+    )
+    files = {}
+    for name, expected in objects.items():
+        oid, kind, size = data.readline().split()
+        content = data.read(int(size))
+        if (
+            oid != expected
+            or kind != b"blob"
+            or len(content) != int(size)
+            or data.read(1) != b"\n"
+        ):
+            raise ValueError("Unexpected source object")
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as dest:
+            dest.write(content)
+        files[name] = content
     return files
 
 
@@ -84,17 +116,17 @@ def normalize(source, output, tracked):
             if member.isdir():
                 continue
             name = str(PurePosixPath(member.name).relative_to(BASE))
-            if not member.isfile() or name in seen or name not in tracked | generated:
+            if not member.isfile() or name in seen or name not in tracked.keys() | generated:
                 raise ValueError("Unexpected or duplicate source member")
             seen.add(name)
             data = archive.extractfile(member).read()
-            if name in tracked and data != (ROOT / name).read_bytes():
-                raise ValueError("Packaged source differs from checkout")
+            if name in tracked and data != tracked[name]:
+                raise ValueError("Packaged source differs from Git snapshot")
             clean = tarfile.TarInfo(f"{BASE}/{name}")
             clean.size = len(data)
             clean.mtime = EPOCH
             normalized.addfile(clean, io.BytesIO(data))
-    if not tracked <= seen:
+    if not tracked.keys() <= seen:
         raise ValueError("Missing tracked sources")
     return seen
 
@@ -156,16 +188,13 @@ def verify_wheel(wheel, tracked):
             raise ValueError("Unexpected wheel metadata")
         verify_record(archive, info + "RECORD")
         for name in expected:
-            if (
-                name.startswith("brainhouse/")
-                and archive.read(name) != (ROOT / name).read_bytes()
-            ):
-                raise ValueError("Packaged module differs from checkout")
-        if archive.read(info + "licenses/LICENSE") != (ROOT / "LICENSE").read_bytes():
+            if name.startswith("brainhouse/") and archive.read(name) != tracked[name]:
+                raise ValueError("Packaged module differs from Git snapshot")
+        if archive.read(info + "licenses/LICENSE") != tracked["LICENSE"]:
             raise ValueError("License mismatch")
 
 
-def smoke(wheel, folder):
+def smoke(wheel, folder, *, check_examples=False):
     run(sys.executable, "-I", "-m", "venv", "env", cwd=folder)
     python = folder / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     run(python, "-I", "-m", "pip", "install", "--no-index", "./" + wheel.name, cwd=wheel.parent)
@@ -191,6 +220,31 @@ assert probe()["scores"]["lexical"]["answerable"] == 6
 assert "sentence_transformers" not in sys.modules
 """
     run(python, "-I", "-c", check, VERSION, cwd=folder)
+    if check_examples:
+        check_readme_commands(python, folder)
+
+
+def check_readme_commands(python, folder):
+    """Exercise the offline CLI from the installed wheel, outside the source tree."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BRAINHOUSE_")}
+
+    def report(module, *args):
+        return json.loads(
+            subprocess.check_output(
+                [python, "-I", "-m", "brainhouse." + module, *args], cwd=folder, env=env
+            )
+        )
+
+    if len(report("experiment")["summary"]) != 4:
+        raise ValueError("Missing experiment conditions")
+    if report("experiment", "--studio-depth")["total_pairs"] != 1_000_000:
+        raise ValueError("Incomplete Studio coverage")
+    if report("retrieval_probe")["baseline"]["scores"]["lexical"]["answerable"] != 6:
+        raise ValueError("Unexpected retrieval baseline")
+    for flags, backend in (([], "lexical"), (["--words"], "words")):
+        history = report("retrieval_probe", "--history", *flags)
+        if history["backend"] != backend or len(history["cases"]) != 16:
+            raise ValueError("Unexpected history comparison")
 
 
 def main():
@@ -202,6 +256,8 @@ def main():
         work = Path(tmp)
         checkout = work / "checkout"
         tracked = stage(checkout)
+        if tomllib.loads(tracked["pyproject.toml"].decode())["project"]["version"] != VERSION:
+            raise ValueError("The local project version differs from HEAD")
         output = work / "output"
         output.mkdir()
         source = BASE + ".tar.gz"
@@ -223,7 +279,7 @@ def main():
         verify_wheel(wheel, tracked)
         if args.test_sdist:
             run(sys.executable, "-m", "pytest", "-q", cwd=unpacked)
-        smoke(wheel, work)
+        smoke(wheel, work, check_examples=args.test_sdist)
         for artifact in (wheel, output / source):
             artifact.replace(DIST / artifact.name)
     print("Verified wheel and source distribution for", VERSION)
