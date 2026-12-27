@@ -31,6 +31,14 @@ to the IPv4 loopback address and accepts one pilot at a time.
    Each run starts from a fresh pair of stores. The delay between events is for reading,
    so the timeline does not measure inference latency.
 
+For a fact, **Similarity** lists its neighbors from highest to lowest cosine
+similarity. A dashed button matches a tentative edge. Hover over a button or
+focus it with the keyboard to highlight that edge and its destination. Activate
+the button to inspect the other record without changing agents. For example,
+select **#3 Verified** in Support, then **#2 · 0.882** to see the budget.
+The similarity compares two stored texts. The **Score** above it measures
+the selected record against the task during recall and includes its energy.
+
 With the agent selector focused, press **Tab** to visit the graph nodes.
 Press **Space** or **Enter** to inspect a node. **Recalled** beside the
 score identifies a retrieved record even without the gold outline. Select

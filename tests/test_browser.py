@@ -218,6 +218,38 @@ def test_stop_after_decision_reopens_without_save_confirmation(studio_page, monk
         expect(page.locator("#graph")).not_to_contain_text("Decision")
 
 
+def test_navigate_similarity_links_in_memory(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    page.set_viewport_size({"width": 320, "height": 680})
+    page.click("#run")
+    links = page.locator(".similarity button")
+    expect(links).to_have_count(5)
+    links.first.focus()
+    expect(page.locator("#status")).to_have_text("Complete")
+    expect(links.first).to_be_focused()
+    graph = page.locator("#graph")
+    graph.locator('[data-id="3"]').press("Enter")
+    expect(links).to_have_text(["#2 · 0.882", "#4 · 0.808", "#1 · 0.447"])
+    expect(links.last).to_have_css("border-top-style", "dashed")
+    expect(links.last).to_have_accessible_name("#1 Capacity · Tentative similarity 0.447")
+    links.first.hover()
+    expect(graph.locator("line.preview")).to_have_count(1)
+    expect(graph.locator("g.preview")).to_have_attribute("data-id", "2")
+    page.mouse.move(0, 0)
+    expect(graph.locator(".preview")).to_have_count(0)
+    links.first.focus()
+    page.keyboard.press("Tab")
+    expect(graph.locator("g.preview")).to_have_attribute("data-id", "4")
+    page.keyboard.press("Enter")
+    expect(graph.locator(".chosen")).to_have_attribute("data-id", "4")
+    expect(graph.locator(".chosen")).to_be_focused()
+    expect(page.locator("#details")).to_contain_text("shift roster")
+    expect(page.locator("#agent")).to_have_value("support")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 def test_keyboard_graph_and_three_digit_limits_on_small_screens(studio_page):
     from playwright.sync_api import expect
 

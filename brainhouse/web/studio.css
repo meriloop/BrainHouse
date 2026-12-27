@@ -40,6 +40,11 @@ footer{margin-bottom:30px}
 @media(prefers-reduced-motion:reduce){.entry{animation:none}}
 @media(max-width:760px){section{grid-template-columns:1fr}header{flex-wrap:wrap;row-gap:4px}.primary{margin-left:0}#graph{height:auto}#feed{height:310px}article{padding:14px}label{gap:5px}input[type=number]{width:69px;padding:8px}}
 #details button,.entry button{font:inherit;padding:3px 7px;margin:4px 4px 0 0;color:var(--aqua)}
+.similarity{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:6px;font-size:13px;font-variant-numeric:tabular-nums}
+#details .similarity button{margin:0;border-color:var(--aqua)}
+#details .similarity button:is(:hover,:focus-visible){background:var(--aqua);color:var(--bg)}
+.similarity .tentative{border-style:dashed}
+#graph .caption{paint-order:stroke;stroke:var(--pane);stroke-width:4px;stroke-linejoin:round}
 .entry button{font-size:14px}
 #notice{font-size:14px;color:var(--muted);margin:-14px 0 24px}
 #notice:empty{display:none}
@@ -98,6 +103,9 @@ footer{margin-bottom:30px}
 }
 
 line.adjacent{stroke:var(--aqua);opacity:.95}
+line.preview{opacity:1;stroke-width:4}
+g.preview circle{fill:var(--aqua)}
+g.preview text:not(.caption){fill:var(--bg)}
 line.trace{stroke:var(--accent);opacity:.95;stroke-width:2}
 g.chosen circle{fill:var(--line)}
 g:focus:not(:focus-visible){outline:none}

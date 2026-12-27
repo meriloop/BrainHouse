@@ -40,6 +40,7 @@ function sourceButton(agent, id, label = "#"+id) {
 
 function draw(animate = false) {
   const focused = document.activeElement.closest("#graph g")?.dataset.id;
+  const linked = document.activeElement.closest("#details button")?.dataset.neighbor;
   $("graph").replaceChildren();
   const name = $("agent").value;
   const history = frames.slice(0,cursor);
@@ -54,11 +55,13 @@ function draw(animate = false) {
   const recalledNow = animate && history.at(-1).stage==="recall" && history.at(-1).agent===name;
   $("graph").classList.toggle("recalled",recalledNow);
   if (!nodes.some(n => n.id === selected)) selected = 1;
+  const adjacentLines = new Map();
   for (const edge of edges) {
     const [x1,y1] = positions[edge.src-1], [x2,y2] = positions[edge.dst-1];
     const adjacent = edge.src===selected || edge.dst===selected;
-    svg("line",{x1,y1,x2,y2,class:adjacent?"adjacent":"", "stroke-width":edge.confidence*3,
+    const line = svg("line",{x1,y1,x2,y2,class:adjacent?"adjacent":"", "stroke-width":edge.confidence*3,
                 "stroke-dasharray":edge.shadow ? "5 5" : "none"});
+    if (adjacent) adjacentLines.set(edge.src === selected ? edge.dst : edge.src,line);
   }
   if (nodes.find(node => node.id===selected)?.kind==="episode") {
     const [x1,y1] = positions[selected-1];
@@ -91,8 +94,6 @@ function draw(animate = false) {
     svg("text",{x,y:y+43,class:"caption"},g).textContent = caption;
     if (chosen) {
       g.setAttribute("aria-describedby","details");
-      const links = edges.filter(e => e.src === selected || e.dst === selected)
-        .map(e => "#"+(e.src === selected ? e.dst : e.src)+" ("+e.confidence+")");
       const title = document.createElement("small");
       title.textContent = (frames[0].sources[name][selected] || "Council episode") +
         " · Energy "+node.energy.toFixed(2)+(hit?" · Recalled · Score "+hit.score:"");
@@ -106,12 +107,35 @@ function draw(animate = false) {
         }
         $("details").append(trace);
       } else {
-        $("details").append(document.createElement("br"),
-          links.length ? "Links to "+links.join(", ") : "No similarity links");
+        const links = edges.filter(e => e.src === selected || e.dst === selected)
+          .sort((a,b) => b.confidence - a.confidence);
+        const related = document.createElement("div");
+        related.className = "similarity";
+        related.append(links.length ? "Similarity" : "No similarity links");
+        for (const edge of links) {
+          const id = edge.src === selected ? edge.dst : edge.src;
+          const score = edge.confidence.toFixed(3);
+          const button = sourceButton(name,id,"#"+id+" · "+score);
+          button.dataset.neighbor = id;
+          button.classList.toggle("tentative",edge.shadow);
+          const hint = "#"+id+" "+captions[id-1]+" · "+
+            (edge.shadow ? "Tentative similarity " : "Similarity ")+score;
+          button.title = hint;
+          button.setAttribute("aria-label",hint);
+          const highlight = () => {
+            const active = button.matches(":hover, :focus-visible");
+            adjacentLines.get(id).classList.toggle("preview",active);
+            $("graph").querySelector(`[data-id="${id}"]`)?.classList.toggle("preview",active);
+          };
+          button.onmouseenter = button.onmouseleave = button.onfocus = button.onblur = highlight;
+          related.append(button);
+        }
+        $("details").append(related);
       }
     }
   }
   if (focused) $("graph").querySelector(`[data-id="${focused}"]`)?.focus({preventScroll:true});
+  if (linked) $("details").querySelector(`[data-neighbor="${linked}"]`)?.focus({preventScroll:true});
 }
 
 function comparePositions(history) {
