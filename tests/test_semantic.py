@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from brainhouse import Agent, House, LocalEncoder
+from brainhouse.semantic import SemanticIndex
 
 
 def test_existing_store_and_cache(tmp_path):
@@ -150,8 +151,6 @@ def test_fact_reservation_requires_a_count(tmp_path, value):
 
 
 def test_changed_text_at_same_id_replaces_vector():
-    from brainhouse.semantic import SemanticIndex
-
     def encode(batch):
         return [[1, 0] if text == "first" else [0, 1] for text in batch]
 
@@ -190,6 +189,12 @@ def test_shared_encoder_with_separate_indices(tmp_path):
         [[1], [float("nan")]],
         [[1], [float("inf")]],
         [[1], [0]],
+        ["12", "21"],
+        [[1], ["1"]],
+        [[1], [True]],
+        [[1], b"1"],
+        [[1], {1: 2}],
+        {(1,): 0, (2,): 1},
     ],
 )
 def test_invalid_batches_fall_back_atomically(tmp_path, bad):
@@ -201,6 +206,33 @@ def test_invalid_batches_fall_back_atomically(tmp_path, bad):
         assert agent.recall("launch")[0]["score"] == 1.05
         assert agent.brain.last_retrieval == "semantic"
         assert encoder.call_args.args[0] == ["launch", "launch"]
+
+
+def test_failed_query_discards_warm_vectors_only_for_affected_agent(tmp_path):
+    house = House(tmp_path)
+    encoder = Mock(side_effect=[[[1], [1]], [[1], [1]], ["1"], [[1]], [[1], [1]]])
+    with (
+        Agent(house.apartment("east"), encoder=encoder) as east,
+        Agent(house.apartment("west"), encoder=encoder) as west,
+    ):
+        east.learn("east fact")
+        west.learn("west fact")
+        east.recall("east")
+        west.recall("west")
+        assert east.recall("east")[0]["text"] == "east fact"
+        assert east.brain.last_retrieval == "lexical-fallback"
+        west.recall("west")
+        assert west.brain.last_retrieval == "semantic"
+        assert encoder.call_args.args[0] == ["west"]
+        east.recall("east")
+        assert east.brain.last_retrieval == "semantic"
+        assert encoder.call_args.args[0] == ["east", "east fact"]
+
+
+@pytest.mark.parametrize("scale", [5e-324, 1.7e308])
+def test_cosine_is_invariant_to_vector_scale(scale):
+    index = SemanticIndex(lambda _: (iter(v) for v in [(1, 0), (scale, scale)]))
+    assert index.similarities("query", [(1, "fact")]) == pytest.approx([2**-0.5])
 
 
 def test_floor_applies_before_reinforcement(tmp_path):

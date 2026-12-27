@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
+from numbers import Real
 from pathlib import Path
 
 Encoder = Callable[[list[str]], Iterable[Iterable[float]]]
@@ -51,12 +52,27 @@ class LocalEncoder:
         return self._model.encode(texts, batch_size=8, show_progress_bar=False)
 
 
+def _ordered(values: Iterable) -> Iterable:
+    if isinstance(values, (str, bytes, bytearray, Mapping, Set)):
+        raise ValueError("Expected ordered embedding data")
+    return values
+
+
 def _unit(values: Iterable[float]) -> tuple[float, ...]:
-    vector = tuple(float(value) for value in values)
-    norm = math.hypot(*vector)
-    if not norm or not math.isfinite(norm):
+    vector = []
+    for value in _ordered(values):
+        if isinstance(value, bool) or not isinstance(value, Real):
+            raise ValueError("Expected numeric embedding components")
+        vector.append(float(value))
+    # Scale first so even subnormal and near-maximum inputs preserve direction.
+    scale = max(map(abs, vector), default=0.0)
+    if not scale or not math.isfinite(scale):
         raise ValueError("Invalid embedding")
-    return tuple(x / norm for x in vector)
+    scaled = [x / scale for x in vector]
+    norm = math.hypot(*scaled)
+    if not math.isfinite(norm):
+        raise ValueError("Invalid embedding")
+    return tuple(x / norm for x in scaled)
 
 
 class SemanticIndex:
@@ -81,7 +97,7 @@ class SemanticIndex:
             else:
                 missing.append((node_id, fingerprint))
                 batch.append(text)
-        vectors = [_unit(v) for v in self._encode(batch)]
+        vectors = [_unit(v) for v in _ordered(self._encode(batch))]
         if len(vectors) != len(batch):
             raise ValueError("Unexpected embedding count")
         query_vector = vectors[0]

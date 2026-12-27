@@ -141,7 +141,12 @@ pilot exports.
 
 [Sentence-BERT](https://arxiv.org/abs/1908.10084) motivates comparing separately
 encoded sentences by cosine similarity. BrainHouse accepts a batch callable,
-normalizes its vectors and caches document embeddings per open Brain. A cache
+normalizes its vectors and caches document embeddings per open Brain. Return
+one ordered vector of finite real numbers per input, in input order. Each
+vector must have the same dimension and a nonzero length. Text, booleans,
+maps and sets are invalid. A malformed batch clears only the affected
+connection's cache and sends the entire query through lexical search.
+The next query retries the encoder. A cache
 entry stores the record ID, a fingerprint of its text and the vector. Correcting
 a fact drops its old vector after the transaction commits. Other connections
 drop replaced vectors on their next database search, including filtered
