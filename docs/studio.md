@@ -7,6 +7,7 @@
 | 00:02–00:06 | The agents recall records and independently propose 12 and 25 invitations. |
 | 00:11 | Selecting the saved decision reveals dotted lines to the records Servers recalled. |
 | 00:14 | **Support 12** opens the original staffing plan in the other agent's memory. |
+| 00:15–00:17 | Hovering over **#2 · 0.507** highlights a tentative similarity link. Selecting it opens the onboarding budget. |
 | 00:19 | The second run starts with Support at 40. The server limit stays at 25. |
 | 00:32 | **Servers 25** opens the load test that sets the new ceiling. |
 
