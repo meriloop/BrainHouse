@@ -371,6 +371,8 @@ The reviewer requires an explicit measurement line and ignores numbers in
 episode text. This probe measures competition for retrieval slots. It cannot
 predict whether a model would follow an outdated recommendation. The rounds
 share history, and the four-slot setting was selected on related examples.
+See [the paired history questions](storage.md#answering-from-revised-decisions)
+for the cost of reserving four fact slots when two past decisions are needed.
 
 ## Local model comparison
 

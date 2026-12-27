@@ -438,6 +438,46 @@ def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
     assert reverse["summary"] == summary
 
 
+def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
+    from brainhouse import retrieval_probe
+
+    monkeypatch.setenv("BRAINHOUSE_ENCODER_DIR", "unused")
+    monkeypatch.setattr(retrieval_probe, "LocalEncoder", Mock(side_effect=AssertionError))
+    retrieval_probe.main(["--history-answers"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["model_requests"] == 0
+    assert len(report["cases"]) == 432
+    summary = {
+        (row["wording"], row["retired"], row["policy"], row["budget"]): row
+        for row in report["summary"]
+    }
+    assert len(summary) == 36
+    for key, totals in summary.items():
+        wording, retired, policy, budget = key
+        assert totals["correct"] + totals["wrong"] + totals["unknown"] == 12
+        if policy == "four_facts":
+            assert totals["unknown"] == 12
+        if policy == "episodes" and retired:
+            assert totals["correct"] == 12
+        if policy == "episodes" and not retired and budget == 5:
+            assert totals["both_current"] == totals["unknown"] == 12
+    assert summary["direct_last", False, "episodes", 2]["wrong"] == 4
+    assert summary["direct_first", False, "episodes", 2]["correct"] == 4
+    for case in report["cases"]:
+        assert len(case["ranked"]) <= case["budget"]
+        if case["retired"]:
+            assert set(case["superseded"]).isdisjoint(case["ranked"])
+        if case["outcome"] == "correct":
+            assert set(case["required"]).issubset(case["ranked"])
+            assert case["answer"] == case["expected"]
+        if case["outcome"] == "wrong":
+            assert set(case["superseded"]).issubset(case["ranked"])
+            assert case["answer"] != case["expected"]
+    with pytest.raises(SystemExit) as exc:
+        retrieval_probe.main(["--history-answers", "--history"])
+    assert exc.value.code == 2
+
+
 def test_word_search_and_fallback_share_existing_store(tmp_path):
     home = House(tmp_path).apartment("reader")
     with pytest.raises(ValueError, match="lexical_mode"):

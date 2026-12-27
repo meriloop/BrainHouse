@@ -412,6 +412,130 @@ def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
     }
 
 
+def _read_decisions(stage, prompt):
+    """Interpret only the public decision fields delivered by this synthetic template."""
+    query, _, notes = prompt.partition("\nMake an independent proposal.")
+    pair = re.search(r"for the (\w+) and (\w+) pilots", query).groups()
+    counts = {name: set() for name in pair}
+    for line in notes.splitlines():
+        if not line.startswith("{"):
+            continue
+        record = json.loads(line)
+        name = re.search(r"for the (\w+) pilot", record["task"])[1]
+        if name in counts:
+            counts[name].add(int(re.fullmatch(r"Invite (\d+) users\.", record["synthesis"])[1]))
+    if any(len(values) != 1 for values in counts.values()):
+        return "unknown"
+    return json.dumps([next(iter(counts[name])) for name in pair])
+
+
+def _decision_cases(home, current, ids, old, retired, wording):
+    policies = {
+        "default": {},
+        "four_facts": {"recall_min_facts": 4},
+        "episodes": {"recall_kinds": ("episode",)},
+    }
+    for policy, options in policies.items():
+        for budget in (2, 5):
+            with Agent(home, respond=_read_decisions, recall_k=budget, **options) as reader:
+                reader.brain.db.execute("PRAGMA query_only=ON")
+                for left, right in combinations(current, 2):
+                    task = f"Pilot capacity: compare the latest decisions for the {left} and {right} pilots."
+                    hits = []
+                    raw = reader.propose(task, on_recall=hits.extend, reinforce=False)
+                    answer = None if raw == "unknown" else json.loads(raw)
+                    expected = [current[left], current[right]]
+                    outcome = "correct" if answer == expected else "wrong"
+                    yield {
+                        "wording": wording,
+                        "retired": retired,
+                        "policy": policy,
+                        "budget": budget,
+                        "query": task,
+                        "ranked": [h["id"] for h in hits],
+                        "required": [ids[left], ids[right]],
+                        "superseded": [old[left], old[right]],
+                        "expected": expected,
+                        "answer": answer,
+                        "outcome": "unknown" if answer is None else outcome,
+                    }
+
+
+def _decision_history(first, current, wording, templates):
+    # Hold measurement retrieval constant while varying stored task text.
+    def measurement_query(_):
+        return "Pilot capacity"
+
+    with TemporaryDirectory() as root:
+        house = House(root)
+        home = house.apartment("support")
+        facts, ids = {}, {}
+        with Agent(
+            home, respond=Reviewer(), recall_kinds=("fact",), recall_query=measurement_query
+        ) as member:
+            seed_memory(member.brain, "support", 40)
+            for batch, template in zip((first, current), templates, strict=True):
+                for name, limit in batch.items():
+                    with Agent(
+                        house.apartment(name),
+                        respond=Reviewer(),
+                        recall_query=measurement_query,
+                    ) as peer:
+                        text = f"Pilot capacity: {limit}"
+                        if name in facts:
+                            peer.correct_fact(facts[name], text)
+                        else:
+                            facts[name] = peer.learn(text)
+                        task = template.format(name)
+                        result = run_council(task, [member, peer], arbitrate=decide)
+                        if result["synthesis"] != f"Invite {limit} users.":
+                            raise RuntimeError("Unexpected council decision in history setup")
+                        ids[name] = result["episodes"]["support"]
+                if batch is first:
+                    old = ids.copy()
+        yield from _decision_cases(home, current, ids, old, False, wording)
+        with Agent(home) as member:
+            for key in old.values():
+                member.retire_episode(key)
+        yield from _decision_cases(home, current, ids, old, True, wording)
+
+
+def history_answers() -> dict:
+    """Ask for two latest decisions before and after retiring old copies."""
+    limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
+    swapped = dict(zip(limits, reversed(limits.values()), strict=True))
+    direct = "Pilot capacity: how many users can we invite for the {} pilot?"
+    alternate = "Review the invitation count for the {} pilot."
+    templates = {
+        "same": (direct, direct),
+        "direct_first": (direct, alternate),
+        "direct_last": (alternate, direct),
+    }
+    cases = []
+    groups = {}
+    for wording, pair in templates.items():
+        for first, current in ((limits, swapped), (swapped, limits)):
+            for row in _decision_history(first, current, wording, pair):
+                cases.append(row)
+                key = (wording, row["retired"], row["policy"], row["budget"])
+                groups.setdefault(key, []).append(row)
+    summary = []
+    for (wording, retired, policy, budget), rows in groups.items():
+        totals = Counter(r["outcome"] for r in rows)
+        summary.append(
+            {
+                "wording": wording,
+                "retired": retired,
+                "policy": policy,
+                "budget": budget,
+                "questions": len(rows),
+                "both_current": sum(set(r["required"]).issubset(r["ranked"]) for r in rows),
+                **{key: totals[key] for key in ("correct", "wrong", "unknown")},
+            }
+        )
+    return {"model_requests": 0, "templates": templates, "summary": summary, "cases": cases}
+
+
 def lexical_sweep(*, corrections: bool = False) -> list[dict]:
     """Compare fresh searches, separating unrelated and same-topic missing answers."""
     return [
@@ -454,7 +578,17 @@ def main(argv=None):
     parser.add_argument(
         "--routes", action="store_true", help="Test opposite directions offline"
     )
+    parser.add_argument(
+        "--history-answers",
+        action="store_true",
+        help="Answer paired questions after council updates offline",
+    )
     args = parser.parse_args(argv)
+    if args.history_answers:
+        if any(value for name, value in vars(args).items() if name != "history_answers"):
+            parser.diagnostic("Run --history-answers on its own")
+        print(json.dumps(history_answers(), indent=2))
+        return
     if args.routes:
         if (
             args.words

@@ -240,6 +240,42 @@ about phrases. On the separate `python -m brainhouse.retrieval_probe --words`
 probe it scored 3/6 at three versus 4/6 with hashing. Both returned matches
 on both unanswerable questions. Both commands ignore encoder settings.
 
+### Answering from revised decisions
+
+Run `python -m brainhouse.retrieval_probe --history-answers` offline. Each
+partner corrects its limit and meets Support a second time. The four limits
+move from (12, 25, 8, 32) to (32, 8, 25, 12) and vice versa in separate
+houses. The measurement query stays fixed at “Pilot capacity” while the
+stored task wording varies. Support consults facts alone during the councils.
+Its original decisions still qualify for recall until explicitly retired.
+
+Each question requests the latest counts for two named pilots in order.
+The rule-based reader sees only the proposal prompt. It reads the task
+and public synthesis in each retrieved episode. A missing count or two
+different counts for the same pilot produce an abstention. A single visible
+count can still be stale. The scorer checks the ordered pair of answers
+and records the IDs of the two latest and two previous decisions.
+
+The table shows **correct / wrong / abstained** for six pairs in both
+directions of the update. These are independent searches with budgets of
+two or five, unlike the prefix comparison above. The direct wording begins
+with “Pilot capacity”. The alternate asks for a review of invitation counts.
+
+| Search before retiring old copies | Same direct wording | Direct first | Direct last |
+| --- | ---: | ---: | ---: |
+| Default, 5 hits | 0 / 0 / 12 | 2 / 0 / 10 | 0 / 2 / 10 |
+| Reserve four facts, 5 hits | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 |
+| Episodes only, 2 hits | 0 / 0 / 12 | 4 / 0 / 8 | 0 / 4 / 8 |
+| Episodes only, 5 hits | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 |
+
+With five episode slots both current records appeared in all 36 searches,
+but earlier recommendations introduced conflicts every time. After retiring
+the four old copies in Support, episodes-only recall answered all 36 correctly
+at each budget. Reserving four facts still prevented every complete answer.
+This tradeoff matters when choosing a policy for
+[changing limits](experiment.md#changing-limits). Retirement requires an
+explicit update signal. No language model or automatic time inference runs.
+
 ### Opposite directions
 
 Run `python -m brainhouse.retrieval_probe --routes` to test whether the first
