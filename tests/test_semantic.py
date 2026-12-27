@@ -478,6 +478,24 @@ def test_shared_word_control_preserves_paired_questions_and_rank_order():
             assert retained == case["overlap"][: len(retained)]
 
 
+def test_history_interleaving_skips_duplicates_and_reuses_empty_slots():
+    from brainhouse.retrieval_probe import _history_terms, _interleave
+
+    assert _history_terms(
+        "Compare the current support capacity with the maple pilot decision."
+    ) == ("capacity", "maple")
+    assert _history_terms("What did the maple and birch pilot councils recommend?") == (
+        "maple",
+        "birch",
+    )
+    with pytest.raises(ValueError, match="template"):
+        _history_terms("What happened?")
+    assert _interleave([1, 2, 3], [1, 4, 5], 5) == [1, 4, 2, 5, 3]
+    assert _interleave([], [2, 2, 1], 5) == [2, 1]
+    assert _interleave([1, 2], [3, 4], 3) == [1, 3, 2]
+    assert _interleave([1], [1], 0) == []
+
+
 def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
     from brainhouse.retrieval_probe import history_probe
 
@@ -492,7 +510,7 @@ def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
 
     monkeypatch.setattr(Agent, "recall", inspect)
     report = history_probe()
-    assert len(reads) == 16 * 5 + 4 * 2
+    assert len(reads) == 16 * (5 + 1 + 2) + 4 * 2
     assert all(agent is reads[0] for agent in reads)
     summary = report["summary"]
     assert summary["pair"]["complete_at_5"] == {
@@ -501,6 +519,8 @@ def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
         "four_facts": 0,
         "episodes": 6,
         "facts": 0,
+        "pooled": 6,
+        "interleaved": 6,
     }
     assert summary["pair"]["complete_at_2"]["default"] == 0
     assert summary["pair"]["complete_at_2"]["episodes"] == 6
@@ -512,10 +532,17 @@ def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
         "episodes": 0,
         "facts": 0,
         "split": 0,
+        "pooled": 1,
+        "interleaved": 4,
     }
     assert "split" not in summary["mixed"]["complete_at_2"]
     for case in report["cases"]:
         assert len(set(case["required"])) == 2
+        assert all(term in case["query"] for term in case["terms"])
+        merged = case["ranked"]["interleaved"]
+        assert len(merged) == len(set(merged))
+        assert set(case["required"]) <= set(merged)
+        assert set(case["required"]).issubset(merged[:2]) == (case["group"] != "mixed")
         assert all(len(ids) <= 5 for ids in case["ranked"].values())
     reverse = history_probe(reverse=True)
     assert reverse["record_ids"] != report["record_ids"]
@@ -598,6 +625,12 @@ def test_word_search_tradeoff():
     for group in report["summary"].values():
         assert group["complete_at_5"]["default"] == group["queries"]
     assert report["summary"]["mixed"]["complete_at_2"]["default"] == 4
+    assert report["summary"]["mixed"]["complete_at_2"]["pooled"] == 0
+    assert report["summary"]["mixed"]["complete_at_2"]["interleaved"] == 4
+    assert all(
+        group["complete_at_2"]["interleaved"] == group["queries"]
+        for group in report["summary"].values()
+    )
     assert report["summary"]["pair"]["complete_at_2"]["default"] == 0
     assert probe(lexical_mode="words")["scores"]["words"]["hit_at_3"] == 3 / 6
     failed = probe(Mock(side_effect=ValueError), lexical_mode="words")

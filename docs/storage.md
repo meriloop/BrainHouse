@@ -252,7 +252,32 @@ mode found both decisions in the first two hits. On mixed questions the
 first two hits contained both sources in 4/4 cases with word frequencies
 and 0/4 with hashing.
 
-This mode was selected after inspecting these examples. It loses information
+The probe also compares two uses of the same search terms. Following the
+question decomposition idea in [Ammann, Golde and Akbik](https://arxiv.org/abs/2507.00355),
+a small parser reads two terms from the synthetic question. For two decisions
+these are the pilot names. For a measurement and a decision they are
+`capacity` and the pilot name. No answer, record ID or type filter enters
+either search. The parser covers only these templates.
+
+- `pooled` searches the two terms together once.
+- `interleaved` searches each term separately, taking up to five candidates
+  per search. It alternates unseen IDs starting with the first term and
+  reuses unfilled places. The final list has at most five hits. This costs
+  two searches and can inspect twice as many candidates.
+
+| Mixed questions | Full question | Pooled terms | Interleaved |
+| --- | ---: | ---: | ---: |
+| Hashing, first 2 | 0/4 | 0/4 | 0/4 |
+| Hashing, first 5 | 2/4 | 1/4 | 4/4 |
+| Word frequencies, first 2 | 4/4 | 0/4 | 4/4 |
+| Word frequencies, first 5 | 4/4 | 4/4 | 4/4 |
+
+For both questions about each pair of pilots, both term strategies recovered
+both decisions within two hits on either backend. Reversing the order of the
+four councils preserved these totals. With word frequencies, splitting the
+mixed questions offered no gain over the full question.
+
+Word frequency mode was selected after inspecting these examples. It loses information
 about phrases. On the separate `python -m brainhouse.retrieval_probe --words`
 probe it scored 3/6 at three versus 4/6 with hashing. Both returned matches
 on both unanswerable questions. Both commands ignore encoder settings.

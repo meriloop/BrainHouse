@@ -336,6 +336,35 @@ def _history_questions(names):
         )
 
 
+def _history_terms(query):
+    """Extract the two search terms from the synthetic question alone."""
+    pair = re.search(r"the (\w+) and (\w+) pilots?\b", query)
+    if pair:
+        return pair.groups()
+    mixed = re.search(r"support (\w+) with the (\w+) pilot decision", query)
+    if mixed:
+        return mixed.groups()
+    raise ValueError("Unknown history question template")
+
+
+def _interleave(first, second, k):
+    """Alternate unique hits, returning unused slots to the other search."""
+    selected = {}
+    streams = (iter(first), iter(second))
+    while len(selected) < k:
+        before = len(selected)
+        for stream in streams:
+            for key in stream:
+                if key not in selected:
+                    selected[key] = None
+                    if len(selected) == k:
+                        return list(selected)
+                    break
+        if len(selected) == before:
+            break
+    return list(selected)
+
+
 def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
     """Check whether all required records survive a shared five-hit budget."""
     limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
@@ -374,6 +403,13 @@ def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
                     ]
                     for policy, options in policies.items()
                 }
+                terms = _history_terms(query)
+                pooled, left, right = (
+                    [hit["id"] for hit in reader.recall(text, 5, reinforce=False)]
+                    for text in (" ".join(terms), *terms)
+                )
+                ranked["pooled"] = pooled
+                ranked["interleaved"] = _interleave(left, right, 5)
                 if group == "mixed":
                     fact, episode = query.split(" with the ")
                     ranked["split"] = [
@@ -385,6 +421,7 @@ def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
                     {
                         "group": group,
                         "query": query,
+                        "terms": list(terms),
                         "required": [ids[key] for key in required],
                         "ranked": ranked,
                     }
