@@ -4,15 +4,54 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 import pytest
 
-from brainhouse.experiment import compare_arbiters
+from brainhouse.experiment import compare_arbiters, main
 from brainhouse.model import PilotModel
 from brainhouse.session import RecordedModel, session
 
 SAMPLE = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+
+
+@pytest.mark.parametrize(
+    "failure, message",
+    [
+        ("read", "Cannot read the recording"),
+        ("invalid", "complete, matching"),
+        ("setup", "Temporary storage unavailable"),
+        ("sources", "Cannot verify saved proposal sources"),
+        ("cleanup", "Temporary replay files may remain"),
+    ],
+)
+def test_replay_failure_stops_before_requests(failure, message, tmp_path, monkeypatch, capsys):
+    class FailingCleanup(TemporaryDirectory):
+        def cleanup(self):
+            super().cleanup()
+            raise PermissionError("discard-me")
+
+    model = Mock(mode="local")
+    monkeypatch.setattr(PilotModel, "configured", Mock(return_value=model))
+    path = tmp_path / "discard-me.json"
+    if failure != "read":
+        path.write_bytes(b"[]" if failure == "invalid" else SAMPLE.read_bytes())
+    if failure == "setup":
+        monkeypatch.setattr(
+            "brainhouse.session.TemporaryDirectory", Mock(side_effect=OSError("discard-me"))
+        )
+    if failure == "sources":
+        monkeypatch.setattr("brainhouse.Agent.episode_sources", Mock(return_value=[]))
+    if failure == "cleanup":
+        monkeypatch.setattr("brainhouse.session.TemporaryDirectory", FailingCleanup)
+    with pytest.raises(SystemExit) as exc:
+        main(["--local", "--compare-arbiters", str(path)])
+    output = capsys.readouterr()
+    assert exc.value.code == 2 and not output.out
+    assert message in output.err
+    assert "discard-me" not in output.err
+    assert not model.mock_calls
 
 
 def test_recording_inspection_is_offline(endpoint, monkeypatch):

@@ -631,6 +631,11 @@ and compares every field before calling a provider. This checks consistency
 with the pilot, without establishing who created the file. Partial recordings
 and offline rule runs cannot be used for this comparison.
 
+The command stops before sending either request if it cannot read the file,
+reconstruct the events, verify the saved proposal sources or clean up the
+temporary replay database. A cleanup warning means temporary files may
+remain on disk. The command omits local paths from these diagnostics.
+
 With an explicitly configured local model, request **two new decisions**.
 
 ```sh

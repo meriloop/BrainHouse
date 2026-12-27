@@ -26,7 +26,15 @@ from .model import (
     pilot_messages,
 )
 from .pilot import MissingCapacity, Reviewer, decide
-from .session import TASK as STUDIO_TASK, RecordedModel, StorageSetupError, seed_memory, session
+from .session import (
+    TASK as STUDIO_TASK,
+    RecordedModel,
+    SourceMismatch,
+    StorageCleanupError,
+    StorageSetupError,
+    seed_memory,
+    session,
+)
 
 CASES = ((12, 25), (25, 12), (20, 20), (0, 8), (61, 0), (999, 999), (4, 65), (88, 32))
 # Hold the middle value fixed and vary the other team's measurement.
@@ -678,6 +686,9 @@ def _reconstruct(path: Path):
     try:
         with path.open("rb") as source:
             data = source.read(262145)
+    except OSError:
+        raise ValueError("Cannot read the recording") from None
+    try:
         if len(data) > 262144:
             raise ValueError
         log = parse_wire_json(data, parse_float=_recording_number)
@@ -696,7 +707,9 @@ def _reconstruct(path: Path):
         session(support, servers, events.append, model=replay)
         if not _same_recording(log, json.loads(json.dumps(events))):
             raise ValueError
-    except (KeyError, TypeError, ValueError, RecursionError, OSError):
+    except SourceMismatch:
+        raise
+    except (KeyError, TypeError, ValueError, RecursionError):
         raise ValueError(
             "Expected a complete, matching Studio model recording up to 256 KiB"
         ) from None
@@ -1056,6 +1069,10 @@ def main(argv=None):
         parser.diagnostic("--revisions-only requires --local")
     try:
         report = _report(args)
+    except StorageCleanupError:
+        parser.diagnostic("Temporary replay files may remain after cleanup failed")
+    except SourceMismatch:
+        parser.diagnostic("Cannot verify saved proposal sources during replay")
     except (OSError, sqlite3.DatabaseError, StorageSetupError):
         parser.diagnostic("Temporary storage unavailable or cleanup failed")
     except ValueError as exc:
