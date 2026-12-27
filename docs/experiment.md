@@ -97,9 +97,10 @@ council. The report splits the elapsed time into two intervals.
   encounters an error. For the council this includes the episode writes and
   result assembly. It is not a separate measurement of SQLite performance.
 
-`latency_ms` covers the full attempt, including failures. A trial without
-an answer has null values for both intervals. The arm summary's `median_ms` uses all
-attempts. Each paired comparison instead subtracts times for the same limits
+`latency_ms` covers the timed attempt, including failures after timing starts.
+A trial without an answer has null values for both intervals. The arm
+summary's `median_ms` uses only the `timed_trials` that reached the start
+of the timer. It is null if none did. Each paired comparison subtracts times for the same limits
 first, then takes the median of those differences. `matched` counts pairs with
 two numeric answers, including wrong answers, zero and decisions with
 unconfirmed writes. A failed save can shorten the second interval. `excluded` counts
@@ -156,8 +157,28 @@ its capacity delta and latency. `accuracy` scores the number.
 divided by all trials. For example, if both answers are correct but the
 second council fails to save, the two rates are 100% and 50%. A wrong
 answer followed by a failed save contributes to both `wrong_answers` and
-`errors.storage`. Setup, seeding and temporary directory cleanup occur
-outside this measurement and can still interrupt the experiment.
+`errors.storage`.
+
+### Temporary storage failures
+
+Setup, seeding and cleanup happen outside the timer. In the paired experiment
+and the missing-measurement control, each trial uses a separate temporary
+house. The report keeps earlier trials and continues with the next house.
+
+- `storage_setup` means the store could not be created or seeded. There is
+  no latency sample or model call. The trial still counts toward accuracy.
+  When a planner input never reached the responder, the corresponding
+  input comparison in `--omit-limit` is null.
+- `cleanup_failed` means closing the databases or removing temporary files
+  failed. Synthetic records may remain on disk. The answer, latency and
+  episode status remain available. The primary error is `storage_cleanup`
+  unless the attempt had already failed. The `cleanup_failures` total counts
+  both cases. A correct decision with a cleanup error contributes to
+  `accuracy` but does not count toward `completed_accuracy`.
+
+The offline depth and repeated-council sweeps require intact stores.
+On storage failure the command exits with a short diagnostic instead of
+reporting a missing record as a retrieval result.
 
 ## What can one measurement explain?
 

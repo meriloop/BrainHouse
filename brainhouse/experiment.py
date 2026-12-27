@@ -16,7 +16,7 @@ from . import Agent, House, run_council
 from .brain import Brain
 from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt, parse_wire_json
 from .pilot import MissingCapacity, Reviewer, decide
-from .session import TASK as STUDIO_TASK, RecordedModel, seed_memory, session
+from .session import TASK as STUDIO_TASK, RecordedModel, StorageSetupError, seed_memory, session
 
 CASES = ((12, 25), (25, 12), (20, 20), (0, 8), (61, 0), (999, 999), (4, 65), (88, 32))
 # Hold the middle value fixed and vary the other team's measurement.
@@ -131,6 +131,31 @@ class Trial:
             return str(_RecordedModel(self.model, "arbiter", self.trace).count(stage, prompt))
         return decide(stage, prompt).split()[1]
 
+    def _prepare(self, stack, support, servers, omit, recall_k, recall_query, reverse):
+        facts = {"support": _facts("support", support), "servers": _facts("servers", servers)}
+        groups = {"planner": facts["support"] + facts["servers"]} if self.single else facts
+        house = House(stack.enter_context(TemporaryDirectory()))
+        agents = []
+        for name, assigned in groups.items():
+            excluded = [line for key, group in groups.items() if key != name for line in group]
+            agent = stack.enter_context(
+                Agent(
+                    house.apartment(name),
+                    respond=self.responder(name, assigned, excluded),
+                    recall_k=recall_k,
+                    recall_query=recall_query,
+                )
+            )
+            if self.memory:
+                for line in reversed(assigned) if reverse else assigned:
+                    # Withhold the record before retrieval. Keep it in the
+                    # expected set so coverage still counts its absence.
+                    if omit and line == facts[omit][0]:
+                        continue
+                    agent.learn(line)
+            agents.append(agent)
+        return agents
+
     def run(
         self, support, servers, *, omit=None, recall_k=None, recall_query=None, reverse=False
     ):
@@ -146,43 +171,28 @@ class Trial:
         self.limit_status = {"support": "skipped", "servers": "skipped"}
         self.isolation_checks = 0
         self.violations = 0
-        facts = {"support": _facts("support", support), "servers": _facts("servers", servers)}
-        groups = {"planner": facts["support"] + facts["servers"]} if self.single else facts
-        with ExitStack() as stack:
-            house = House(stack.enter_context(TemporaryDirectory()))
-            agents = []
-            for name, assigned in groups.items():
-                excluded = [
-                    line for key, group in groups.items() if key != name for line in group
-                ]
-                agent = stack.enter_context(
-                    Agent(
-                        house.apartment(name),
-                        respond=self.responder(name, assigned, excluded),
-                        recall_k=recall_k,
-                        recall_query=recall_query,
-                    )
-                )
-                if self.memory:
-                    for line in reversed(assigned) if reverse else assigned:
-                        # Withhold the record before retrieval. Keep it in the
-                        # expected set so coverage still counts its absence.
-                        if omit and line == facts[omit][0]:
-                            continue
-                        agent.learn(line)
-                agents.append(agent)
-            answered = answer = error = None
-            episode_save = "not_applicable" if self.single else "not_reached"
+        answered = answer = error = None
+        episode_save = "not_applicable" if self.single else "not_reached"
 
-            def timed_arbiter(stage, prompt):
-                nonlocal answered, answer, episode_save
-                reply = self.arbitrate(stage, prompt)
-                answered = perf_counter()
-                # Both stores commit independently after this numeric handoff.
-                answer = int(reply)
-                episode_save = "unconfirmed"
-                return reply
+        def timed_arbiter(stage, prompt):
+            nonlocal answered, answer, episode_save
+            reply = self.arbitrate(stage, prompt)
+            answered = perf_counter()
+            # Both stores commit independently after this numeric handoff.
+            answer = int(reply)
+            episode_save = "unconfirmed"
+            return reply
 
+        stack = ExitStack()
+        start = finished = None
+        cleanup_failed = False
+        try:
+            agents = self._prepare(
+                stack, support, servers, omit, recall_k, recall_query, reverse
+            )
+        except (OSError, sqlite3.DatabaseError):
+            error = "storage_setup"
+        else:
             start = perf_counter()
             try:
                 if self.single:
@@ -199,6 +209,12 @@ class Trial:
             except (sqlite3.OperationalError, sqlite3.IntegrityError):
                 error = "storage"
             finished = perf_counter()
+        finally:
+            try:
+                stack.close()
+            except (OSError, sqlite3.DatabaseError):
+                cleanup_failed = True
+                error = error or "storage_cleanup"
         expected = min(support, servers)
         current_seen = sum(status == "present" for status in self.limit_status.values())
         limits = {"support": support, "servers": servers}
@@ -214,12 +230,13 @@ class Trial:
             "capacity_delta": None if answer is None else answer - expected,
             "error": error,
             "episode_save": episode_save,
+            "cleanup_failed": cleanup_failed,
             "calls": dict(self.calls),
             "model_requests": len(self.trace),
             "model_trace": self.trace,
             "positions": None if self.single else self.positions,
             "arbiter_measurements": self.arbiter_measurements,
-            "latency_ms": round((finished - start) * 1000, 3),
+            "latency_ms": None if start is None else round((finished - start) * 1000, 3),
             "time_to_answer_ms": None
             if answered is None
             else round((answered - start) * 1000, 3),
@@ -268,6 +285,7 @@ def _council_comparison(rows):
 
 
 def _summary(rows):
+    timings = [row["latency_ms"] for row in rows if row["latency_ms"] is not None]
     statuses = Counter(status for row in rows for status in row["limit_status"].values())
     stages = {}
     for row in rows:
@@ -300,7 +318,9 @@ def _summary(rows):
             for stage, entries in stages.items()
         },
         "wrong_answers": sum(not row["correct"] and row["answer"] is not None for row in rows),
-        "median_ms": median(row["latency_ms"] for row in rows),
+        "median_ms": median(timings) if timings else None,
+        "timed_trials": len(timings),
+        "cleanup_failures": sum(row["cleanup_failed"] for row in rows),
         "current_coverage": statuses["present"] / (2 * len(rows)),
         "missing_limits": statuses["missing"],
         "skipped_limits": statuses["skipped"],
@@ -381,9 +401,12 @@ def omission_probe(model: PilotModel | None = None) -> dict:
                 {
                     "omitted_team": team,
                     "trial_indices": [start, start + 1],
-                    "full_inputs_differ": inputs["full"][0] != inputs["full"][1],
-                    "omitted_inputs_match": inputs["omitted"][0] is not None
-                    and inputs["omitted"][0] == inputs["omitted"][1],
+                    "full_inputs_differ": None
+                    if None in inputs["full"]
+                    else inputs["full"][0] != inputs["full"][1],
+                    "omitted_inputs_match": None
+                    if None in inputs["omitted"]
+                    else inputs["omitted"][0] == inputs["omitted"][1],
                 }
             )
     summary = {}
@@ -417,6 +440,11 @@ def planner_depth():
                         )
                         for pair in cases
                     ]
+                    if any(
+                        row["cleanup_failed"] or row["error"] in ("storage", "storage_setup")
+                        for row in rows
+                    ):
+                        raise OSError("Planner storage unavailable")
                     results.append(
                         {
                             "suite": suite,
@@ -676,7 +704,24 @@ def repeated_council(cases=None, rounds=8, *, vary_wording=False):
     return report
 
 
-if __name__ == "__main__":
+def _report(args):
+    if args.studio_depth:
+        return studio_depth()
+    if args.planner_depth:
+        return planner_depth()
+    if args.repeat_council:
+        return repeated_council(vary_wording=args.vary_wording)
+    provider = PilotModel.configured("local" if args.local else "offline")
+    if args.omit_limit:
+        return omission_probe(provider)
+    if args.compare_arbiters:
+        return compare_arbiters(
+            args.compare_arbiters, provider, measurements_first=args.measurements_first
+        )
+    return evaluate(provider, revisions_only=args.revisions_only)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--local", action="store_true", help="Use up to 128 local model calls")
@@ -718,7 +763,7 @@ if __name__ == "__main__":
         action="store_true",
         help="With --repeat-council, vary decision wording and reserve fact slots",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.vary_wording and not args.repeat_council:
         parser.error("--vary-wording requires --repeat-council")
     if args.measurements_first and not (args.compare_arbiters and args.local):
@@ -729,25 +774,14 @@ if __name__ == "__main__":
         parser.error("Offline sweeps run on their own")
     if args.revisions_only and not args.local:
         parser.error("--revisions-only requires --local")
-    for selected, sweep in (
-        (args.studio_depth, studio_depth),
-        (args.planner_depth, planner_depth),
-        (args.repeat_council, lambda: repeated_council(vary_wording=args.vary_wording)),
-    ):
-        if selected:
-            print(json.dumps(sweep(), indent=2))
-            raise SystemExit
     try:
-        provider = PilotModel.configured("local" if args.local else "offline")
-        if args.omit_limit:
-            print(json.dumps(omission_probe(provider), indent=2))
-            raise SystemExit
-        if args.compare_arbiters:
-            report = compare_arbiters(
-                args.compare_arbiters, provider, measurements_first=args.measurements_first
-            )
-            print(json.dumps(report, indent=2))
-            raise SystemExit
+        report = _report(args)
+    except (OSError, sqlite3.DatabaseError, StorageSetupError):
+        parser.error("Temporary storage unavailable or cleanup failed")
     except ValueError as exc:
         parser.error(str(exc))
-    print(json.dumps(evaluate(provider, revisions_only=args.revisions_only), indent=2))
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()

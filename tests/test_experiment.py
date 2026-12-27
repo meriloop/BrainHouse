@@ -1,4 +1,5 @@
 import sqlite3
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 import pytest
@@ -12,6 +13,7 @@ from brainhouse.experiment import (
     _paired_latency,
     _summary,
     evaluate,
+    main,
     omission_probe,
     planner_depth,
     repeated_council,
@@ -497,6 +499,84 @@ def test_episode_failure_keeps_decision_without_retry(
     assert summary["completed_accuracy"] == (0.5 if decision == 12 else 0)
     assert summary["wrong_answers"] == summary["over_capacity"] == (0 if decision == 12 else 2)
     assert summary["council_comparison"]["paired_decisions"] == 2
+
+
+def test_storage_setup_can_fail_without_reporting_zero_latency(monkeypatch):
+    provider = Mock(mode="local")
+    monkeypatch.setattr(
+        "brainhouse.experiment.TemporaryDirectory",
+        Mock(side_effect=PermissionError("fixture-only")),
+    )
+    report = evaluate(provider)
+    for arm in ARMS:
+        stats = report["summary"][arm]
+        assert stats["errors"] == {"storage_setup": len(CASES)}
+        assert stats["timed_trials"] == 0 and stats["median_ms"] is None
+        assert stats["accuracy"] == stats["wrong_answers"] == stats["calls"] == 0
+        assert all(row["latency_ms"] is None for row in report["trials"][arm])
+    assert all(p["matched"] == 0 for p in report["paired_latency"].values())
+    omissions = omission_probe(provider)
+    for pair in omissions["pairs"]:
+        assert pair["full_inputs_differ"] is None and pair["omitted_inputs_match"] is None
+    assert "fixture-only" not in str((report, omissions))
+    provider.count.assert_not_called()
+
+
+def test_failed_seeding_does_not_hide_the_other_trials(monkeypatch):
+    learn = Agent.learn
+    failed = False
+
+    def fail_once(agent, text, kind="fact", **kwargs):
+        nonlocal failed
+        if not failed and agent.name == "servers" and kind == "fact":
+            failed = True
+            raise sqlite3.OperationalError("fixture-only")
+        return learn(agent, text, kind, **kwargs)
+
+    monkeypatch.setattr(Agent, "learn", fail_once)
+    report = evaluate()
+    rows = report["trials"]["council-memory"]
+    assert rows[0]["error"] == "storage_setup" and rows[0]["episode_save"] == "not_reached"
+    assert rows[0]["calls"] == {} and rows[0]["latency_ms"] is None
+    assert all(r["correct"] and r["error"] is None for r in rows[1:])
+    stats = report["summary"]["council-memory"]
+    assert stats["timed_trials"] == 7 and stats["median_ms"] is not None
+    assert stats["completed_accuracy"] == 7 / 8
+    assert report["paired_latency"]["council-memory_minus_single-memory"]["excluded"] == 1
+
+
+def test_cleanup_failure_preserves_decision_or_prior_error(monkeypatch):
+    class Locked(TemporaryDirectory):
+        def cleanup(self):
+            super().cleanup()
+            raise PermissionError("fixture-only")
+
+    monkeypatch.setattr("brainhouse.experiment.TemporaryDirectory", Locked)
+    provider = Mock(mode="local")
+    provider.count.side_effect = [12] * 7 + [ProviderError("fixture-only")]
+    trial = Trial("council-memory", provider)
+    saved, failed = trial.run(12, 25), trial.run(12, 25)
+    assert saved["answer"] == 12 and saved["episode_save"] == "confirmed"
+    assert saved["error"] == "storage_cleanup" and saved["latency_ms"] >= 0
+    assert failed["error"] == "provider" and failed["answer"] is None
+    assert saved["cleanup_failed"] and failed["cleanup_failed"]
+    assert "fixture-only" not in str((saved, failed))
+    stats = _summary([saved, failed])
+    assert stats["accuracy"] == 0.5 and stats["completed_accuracy"] == 0
+    assert stats["cleanup_failures"] == 2 and stats["model_requests"] == 8
+
+
+@pytest.mark.parametrize("flag", ["--repeat-council", "--planner-depth"])
+def test_storage_error_in_offline_sweep_is_sanitized(monkeypatch, capsys, flag):
+    monkeypatch.setattr(
+        "brainhouse.experiment.TemporaryDirectory",
+        Mock(side_effect=PermissionError("fixture-only")),
+    )
+    with pytest.raises(SystemExit) as failure:
+        main([flag])
+    output = capsys.readouterr()
+    assert failure.value.code == 2 and not output.out
+    assert "Temporary storage" in output.err and "fixture-only" not in output.err
 
 
 def test_recall_failure_stops_before_inference_and_keeps_other_trials(monkeypatch):
