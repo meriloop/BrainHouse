@@ -291,7 +291,7 @@ houses. The measurement query stays fixed at “Pilot capacity” while the
 stored task wording varies. Support consults facts alone during the councils.
 Its original decisions still qualify for recall until explicitly retired.
 
-Each question requests the latest counts for two named pilots in order.
+The original paired questions request the latest counts for two named pilots in order.
 The rule-based reader sees only the proposal prompt. It reads the task
 and public synthesis in each retrieved episode. A missing count or two
 different counts for the same pilot produce an abstention. A single visible
@@ -317,6 +317,37 @@ at each budget. Reserving four facts still prevented every complete answer.
 This tradeoff matters when choosing a policy for
 [changing limits](experiment.md#changing-limits). Retirement requires an
 explicit update signal. No language model or automatic time inference runs.
+
+#### Current measurement and one revised decision
+
+The same command includes a `mixed` section. The reader must return the
+current Support limit and the recommendation for a named pilot, in order.
+It sees up to five retrieved texts. Only the scorer knows the expected
+values and IDs. A missing or conflicting value makes the reader abstain.
+Each row below covers four pilots, two directions of change and three
+wording conditions. The entries are **correct / wrong / unknown** for the
+24 answerable questions. These searches reuse the same six histories.
+
+| Search | Before retirement | After retirement |
+| --- | ---: | ---: |
+| Hashing, full question | 0 / 0 / 24 | 10 / 0 / 14 |
+| Hashing, pooled terms | 2 / 2 / 20 | 2 / 0 / 22 |
+| Hashing, interleaved | 0 / 0 / 24 | 24 / 0 / 0 |
+| Word frequencies, full question | 8 / 16 / 0 | 24 / 0 / 0 |
+| Word frequencies, pooled terms | 0 / 0 / 24 | 0 / 0 / 24 |
+| Word frequencies, interleaved | 0 / 0 / 24 | 24 / 0 / 0 |
+
+Before retirement, interleaving always returned the measurement and latest
+decision (`both_current`). It also returned the old and new decisions
+together (`both_versions`) every time. The reader could detect a conflict
+but had no reliable way to choose the newer recommendation. In all 16 wrong
+answers with the full question and word frequencies, the old decision was
+visible and the new one was absent.
+
+Each condition also includes six questions about Maple, a pilot with no
+recorded decision. All six produced `abstained` and none produced an
+`unsupported` pair. These questions test a missing pilot name. They do
+not test whether the reader can detect an update it never received.
 
 ### Opposite directions
 

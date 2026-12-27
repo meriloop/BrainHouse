@@ -365,6 +365,15 @@ def _interleave(first, second, k):
     return list(selected)
 
 
+def _term_search(reader, terms):
+    pooled, left, right = (
+        reader.recall(text, 5, reinforce=False) for text in (" ".join(terms), *terms)
+    )
+    hits = {hit["id"]: hit for hit in left + right}
+    order = _interleave([h["id"] for h in left], [h["id"] for h in right], 5)
+    return {"pooled": pooled, "interleaved": [hits[key] for key in order]}
+
+
 def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
     """Check whether all required records survive a shared five-hit budget."""
     limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
@@ -404,12 +413,8 @@ def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
                     for policy, options in policies.items()
                 }
                 terms = _history_terms(query)
-                pooled, left, right = (
-                    [hit["id"] for hit in reader.recall(text, 5, reinforce=False)]
-                    for text in (" ".join(terms), *terms)
-                )
-                ranked["pooled"] = pooled
-                ranked["interleaved"] = _interleave(left, right, 5)
+                for policy, hits in _term_search(reader, terms).items():
+                    ranked[policy] = [hit["id"] for hit in hits]
                 if group == "mixed":
                     fact, episode = query.split(" with the ")
                     ranked["split"] = [
@@ -453,9 +458,12 @@ def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
 def _read_decisions(stage, prompt):
     """Interpret only the public decision fields delivered by this synthetic template."""
     query, _, notes = prompt.partition("\nMake an independent proposal.")
-    pair = re.search(r"for the (\w+) and (\w+) pilots", query).groups()
+    pair = _history_terms(query)
     counts = {name: set() for name in pair}
     for line in notes.splitlines():
+        measurement = re.fullmatch(r"Pilot capacity: (\d+)", line)
+        if measurement and "capacity" in counts:
+            counts["capacity"].add(int(measurement[1]))
         if not line.startswith("{"):
             continue
         record = json.loads(line)
@@ -502,6 +510,77 @@ def _decision_cases(home, current, ids, old, retired, wording):
                     }
 
 
+def _mixed_cases(home, current, ids, old, retired, wording):
+    for mode in ("hashed", "words"):
+        with Agent(home, respond=_read_decisions, lexical_mode=mode) as reader:
+            reader.brain.db.execute("PRAGMA query_only=ON")
+            for name in (*current, "maple"):
+                query = f"Compare the current support capacity with the {name} pilot decision."
+                searches = {"default": reader.recall(query, 5, reinforce=False)}
+                searches.update(_term_search(reader, _history_terms(query)))
+                for policy, hits in searches.items():
+                    raw = reader.ask(
+                        "propose",
+                        query,
+                        "Make an independent proposal.",
+                        *(h["text"] for h in hits),
+                    )
+                    answer = None if raw == "unknown" else json.loads(raw)
+                    expected = [40, current[name]] if name in current else None
+                    if expected is None:
+                        outcome = "abstained" if answer is None else "unsupported"
+                    elif answer is None:
+                        outcome = "unknown"
+                    else:
+                        outcome = "correct" if answer == expected else "wrong"
+                    yield {
+                        "wording": wording,
+                        "retired": retired,
+                        "backend": mode,
+                        "policy": policy,
+                        "query": query,
+                        "ranked": [h["id"] for h in hits],
+                        "required": [ids["capacity"], ids.get(name)],
+                        "superseded": old.get(name),
+                        "expected": expected,
+                        "answer": answer,
+                        "outcome": outcome,
+                    }
+
+
+def _mixed_summary(rows):
+    totals = {}
+    for row in rows:
+        key = (row["backend"], row["retired"], row["policy"])
+        counts = totals.setdefault(key, Counter())
+        counts[row["outcome"]] += 1
+        if row["expected"] is not None:
+            counts["both_current"] += set(row["required"]).issubset(row["ranked"])
+            counts["both_versions"] += (
+                row["required"][1] in row["ranked"] and row["superseded"] in row["ranked"]
+            )
+    return [
+        {
+            "backend": mode,
+            "retired": retired,
+            "policy": policy,
+            **{
+                label: counts[label]
+                for label in (
+                    "correct",
+                    "wrong",
+                    "unknown",
+                    "abstained",
+                    "unsupported",
+                    "both_current",
+                    "both_versions",
+                )
+            },
+        }
+        for (mode, retired, policy), counts in totals.items()
+    ]
+
+
 def _decision_history(first, current, wording, templates):
     # Hold measurement retrieval constant while varying stored task text.
     def measurement_query(_):
@@ -534,15 +613,22 @@ def _decision_history(first, current, wording, templates):
                         ids[name] = result["episodes"]["support"]
                 if batch is first:
                     old = ids.copy()
-        yield from _decision_cases(home, current, ids, old, False, wording)
-        with Agent(home) as member:
-            for key in old.values():
-                member.retire_episode(key)
-        yield from _decision_cases(home, current, ids, old, True, wording)
+            ids["capacity"] = member.brain.db.execute(
+                "SELECT id FROM nodes WHERE kind='fact' AND text='Pilot capacity: 40'"
+            ).fetchone()[0]
+        for retired in (False, True):
+            if retired:
+                with Agent(home) as member:
+                    for key in old.values():
+                        member.retire_episode(key)
+            yield (
+                list(_decision_cases(home, current, ids, old, retired, wording)),
+                list(_mixed_cases(home, current, ids, old, retired, wording)),
+            )
 
 
 def history_answers() -> dict:
-    """Ask for two latest decisions before and after retiring old copies."""
+    """Ask for two decisions or one measurement and a decision across revisions."""
     limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
     swapped = dict(zip(limits, reversed(limits.values()), strict=True))
     direct = "Pilot capacity: how many users can we invite for the {} pilot?"
@@ -552,14 +638,16 @@ def history_answers() -> dict:
         "direct_first": (direct, alternate),
         "direct_last": (alternate, direct),
     }
-    cases = []
+    cases, mixed = [], []
     groups = {}
     for wording, pair in templates.items():
         for first, current in ((limits, swapped), (swapped, limits)):
-            for row in _decision_history(first, current, wording, pair):
-                cases.append(row)
-                key = (wording, row["retired"], row["policy"], row["budget"])
-                groups.setdefault(key, []).append(row)
+            for decisions, measurements in _decision_history(first, current, wording, pair):
+                mixed.extend(measurements)
+                cases.extend(decisions)
+                for row in decisions:
+                    key = (wording, row["retired"], row["policy"], row["budget"])
+                    groups.setdefault(key, []).append(row)
     summary = []
     for (wording, retired, policy, budget), rows in groups.items():
         totals = Counter(r["outcome"] for r in rows)
@@ -574,7 +662,13 @@ def history_answers() -> dict:
                 **{key: totals[key] for key in ("correct", "wrong", "unknown")},
             }
         )
-    return {"model_requests": 0, "templates": templates, "summary": summary, "cases": cases}
+    return {
+        "model_requests": 0,
+        "templates": templates,
+        "summary": summary,
+        "cases": cases,
+        "mixed": {"summary": _mixed_summary(mixed), "cases": mixed},
+    }
 
 
 def lexical_sweep(*, corrections: bool = False) -> list[dict]:
@@ -627,7 +721,7 @@ def main(argv=None):
     parser.add_argument(
         "--history-answers",
         action="store_true",
-        help="Answer paired questions after council updates offline",
+        help="Answer paired and mixed questions after council updates offline",
     )
     args = parser.parse_args(argv)
     if args.related_missing and (

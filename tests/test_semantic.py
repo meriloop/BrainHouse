@@ -584,9 +584,70 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
         if case["outcome"] == "wrong":
             assert set(case["superseded"]).issubset(case["ranked"])
             assert case["answer"] != case["expected"]
+    mixed = report["mixed"]
+    assert len(mixed["cases"]) == 360
+    assert len(mixed["summary"]) == 12
+    for cell in mixed["summary"]:
+        assert cell["correct"] + cell["wrong"] + cell["unknown"] == 24
+        assert cell["abstained"] == 6 and cell["unsupported"] == 0
+        if cell["retired"]:
+            assert cell["both_versions"] == cell["wrong"] == 0
+        if cell["policy"] == "interleaved":
+            assert cell["both_current"] == 24
+            if cell["retired"]:
+                assert cell["correct"] == 24
+            else:
+                assert cell["both_versions"] == cell["unknown"] == 24
+        if cell["backend"] == "words" and cell["policy"] == "default":
+            assert cell["wrong"] == (0 if cell["retired"] else 16)
+    for row in mixed["cases"]:
+        visible = set(row["ranked"])
+        assert len(visible) == len(row["ranked"]) <= 5
+        if row["retired"]:
+            assert row["superseded"] not in visible
+        if row["expected"] is None:
+            assert row["answer"] is None and row["outcome"] == "abstained"
+            assert row["required"][1] is None
+        elif row["outcome"] == "correct":
+            assert row["answer"] == row["expected"]
+            assert set(row["required"]) <= visible
+        elif row["outcome"] == "wrong":
+            assert row["answer"] != row["expected"]
+            assert row["superseded"] in visible and row["required"][1] not in visible
+        else:
+            assert row["outcome"] == "unknown" and row["answer"] is None
     with pytest.raises(SystemExit) as exc:
         retrieval_probe.main(["--history-answers", "--history"])
     assert exc.value.code == 2
+
+
+def test_mixed_reader_needs_a_measurement_and_an_unambiguous_named_decision():
+    from brainhouse.retrieval_probe import _read_decisions
+
+    def read(*notes):
+        prompt = "\n".join(
+            [
+                "Compare the current support capacity with the maple pilot decision.",
+                "Make an independent proposal.",
+                *notes,
+            ]
+        )
+        return _read_decisions("propose", prompt)
+
+    def decision(name, value):
+        return json.dumps(
+            {
+                "task": f"Review the invitation count for the {name} pilot.",
+                "synthesis": f"Invite {value} users.",
+            }
+        )
+
+    fact = "Pilot capacity: 40"
+    zero = decision("maple", 0)
+    assert read(fact, zero) == "[40, 0]"
+    assert read(zero) == read(fact, decision("ridge", 0)) == "unknown"
+    assert read(fact, zero, decision("maple", 1)) == "unknown"
+    assert read(fact, zero, "Pilot capacity: 39") == "unknown"
 
 
 def test_word_search_and_fallback_share_existing_store(tmp_path):
