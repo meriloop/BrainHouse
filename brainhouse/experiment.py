@@ -419,6 +419,17 @@ def evaluate(
     }
 
 
+def _paired_wins(pairs):
+    return {
+        "only_vote_correct": sum(
+            p["vote"]["correct"] and not p["council"]["correct"] for p in pairs
+        ),
+        "only_council_correct": sum(
+            p["council"]["correct"] and not p["vote"]["correct"] for p in pairs
+        ),
+    }
+
+
 def matched_calls(model: PilotModel | None = None) -> dict:
     """Compare seven fresh planner responses with one two-member council."""
     pairs = []
@@ -446,7 +457,18 @@ def matched_calls(model: PilotModel | None = None) -> dict:
                 "initial_readings": sum(row["current_seen"] for row in rows),
                 "trials": rows,
             }
+        # A split vote is a completed experiment even when it produces no majority.
+        pair["complete"] = all(
+            run["calls"] == 7
+            and (model is None or run["model_requests"] == 7)
+            and all(
+                t["both_limits_seen"] and t["error"] is None and t["answer"] is not None
+                for t in run["trials"]
+            )
+            for run in (pair["vote"], pair["council"])
+        )
         pairs.append(pair)
+    complete = [p for p in pairs if p["complete"]]
     summary = {}
     for name in ("vote", "council"):
         runs = [p[name] for p in pairs]
@@ -465,12 +487,14 @@ def matched_calls(model: PilotModel | None = None) -> dict:
     return {
         "mode": "local" if model else "rules",
         "summary": summary,
-        "only_vote_correct": sum(
-            p["vote"]["correct"] and not p["council"]["correct"] for p in pairs
-        ),
-        "only_council_correct": sum(
-            p["council"]["correct"] and not p["vote"]["correct"] for p in pairs
-        ),
+        **_paired_wins(pairs),
+        "complete_pairs": {
+            "included": len(complete),
+            "excluded": len(pairs) - len(complete),
+            "vote_correct": sum(p["vote"]["correct"] for p in complete),
+            "council_correct": sum(p["council"]["correct"] for p in complete),
+            **_paired_wins(complete),
+        },
         "pairs": pairs,
     }
 

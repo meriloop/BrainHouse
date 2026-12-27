@@ -157,6 +157,8 @@ def test_matched_calls_use_seven_responses_per_case(capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["mode"] == "rules"
     assert report["only_vote_correct"] == report["only_council_correct"] == 0
+    assert report["complete_pairs"]["included"] == len(CASES)
+    assert report["complete_pairs"]["excluded"] == 0
     assert [p["first"] for p in report["pairs"]] == ["vote", "council"] * 4
     for arm, size in (("vote", 7), ("council", 1)):
         totals = report["summary"][arm]
@@ -226,6 +228,9 @@ def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
     assert first["vote"]["answer"] is None and first["council"]["answer"] == 12
     assert second["vote"]["answer"] == 0 and second["council"]["answer"] == 1
     assert report["only_vote_correct"] == report["only_council_correct"] == 1
+    assert not first["complete"] and second["complete"]
+    assert report["complete_pairs"]["only_vote_correct"] == 1
+    assert report["complete_pairs"]["only_council_correct"] == 0
     assert report["summary"]["vote"]["errors"] == {"provider": 1}
     assert "fixture-only" not in str(report)
     assert provider.count.call_count == 28
@@ -234,6 +239,47 @@ def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
         assert all(call == votes[0] for call in votes)
         assert votes[0].args[0] == "synthesize"
         assert len(CURRENT.findall(votes[0].args[1])) == 2
+
+
+def test_complete_pairs_keep_splits_but_exclude_short_or_missing_inputs(monkeypatch):
+    monkeypatch.setattr("brainhouse.experiment.CASES", ((12, 25), (12, 25), (12, 25)))
+    recall = Agent.recall
+    provider = Mock(mode="local")
+    provider.count.side_effect = [
+        *([12] * 7),
+        ProviderError("fixture-only"),
+        *([12] * 7),
+        1,
+        1,
+        1,
+        2,
+        2,
+        3,
+        3,
+        *([12] * 7),
+        *([14] * 7),
+    ]
+
+    def omit_once(agent, query):
+        if provider.count.call_count == 22:
+            return []
+        return recall(agent, query)
+
+    monkeypatch.setattr(Agent, "recall", omit_once)
+    report = matched_calls(provider)
+    short, split, incomplete = report["pairs"]
+    assert short["council"]["model_requests"] == 1 and not short["complete"]
+    assert split["vote"]["answer"] is None and split["complete"]
+    assert incomplete["vote"]["initial_readings"] == 12 and not incomplete["complete"]
+    assert report["only_vote_correct"] == 2
+    assert report["complete_pairs"] == {
+        "included": 1,
+        "excluded": 2,
+        "vote_correct": 0,
+        "council_correct": 1,
+        "only_vote_correct": 0,
+        "only_council_correct": 1,
+    }
 
 
 @pytest.mark.parametrize(

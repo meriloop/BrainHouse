@@ -72,6 +72,19 @@ and arbitration. Both methods run sequentially and alternate who goes first.
 The JSON retains individual trials, actual calls and request counts,
 including early stops. `only_vote_correct` and `only_council_correct` count
 wins on the same inputs, including when the other method gives no answer.
+For example, a council that fails on its first request can lose to a
+planner that finishes all seven votes. That comparison measures reliability
+as well as decision quality.
+
+Use `complete_pairs` to see the same win counts restricted to pairs where
+both methods completed seven calls without errors, including seven provider
+requests each in local mode. All seven planner trials and the council must
+receive both current measurements and produce individual answers. A split
+vote with seven valid replies still counts as a completed attempt. Check
+`included` and `excluded` before interpreting the results. If nothing qualifies,
+the zero counts provide no evidence about relative quality. Each pair has
+a `complete` flag and retains all trials regardless of eligibility.
+
 Unlike the per-trial timer below, `elapsed_ms` includes preparing and closing
 all stores for the method and aggregating its answers.
 
