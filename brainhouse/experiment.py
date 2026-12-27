@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from uuid import uuid4
 
 from . import Agent, House, run_council
 from ._cli import CommandParser
@@ -611,14 +612,18 @@ _WORDINGS = (
 )
 
 
-def _repeat_case(pair, policy, rounds, vary_wording=False):
-    limits = dict(zip(("support", "servers"), pair, strict=True))
+def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
+    teams = ("support", "servers")
+    previous = {}
+    previous_round = None
     task = "Pilot capacity" if policy == "short_task" else STUDIO_TASK
     rows = []
     with TemporaryDirectory() as root:
         targets = {}
-        saved = {team: set() for team in limits}
-        for turn in range(1, rounds + 1):
+        saved = {team: {} for team in teams}
+        for turn, pair in enumerate(schedule, 1):
+            limits = dict(zip(teams, pair, strict=True))
+            round_id = uuid4() if changing else None
             # Reopen both connections and recreate the responders every round.
             fresh = policy == "fresh"
             house = House(Path(root) / (str(turn) if fresh else "shared"))
@@ -641,6 +646,15 @@ def _repeat_case(pair, policy, rounds, vary_wording=False):
                             (f"Pilot capacity: {limit}",),
                         ).fetchone()[0]
                         saved[name].clear()
+                    elif previous[name] != limit:
+                        targets[name] = agent.correct_fact(
+                            targets[name], f"Pilot capacity: {limit}"
+                        )
+                    elif policy == "retire_peer" and previous_round is not None:
+                        # Notify the unchanged team by round, without sharing the new limit.
+                        key = agent.episode_for_round(previous_round)
+                        if key is None or not agent.retire_episode(key):
+                            raise RuntimeError("Missing previous council receipt")
                     agents.append(agent)
                 events = []
 
@@ -653,25 +667,34 @@ def _repeat_case(pair, policy, rounds, vary_wording=False):
 
                 try:
                     result = run_council(
-                        task, agents, arbitrate=arbitrate, observe=events.append
+                        task,
+                        agents,
+                        arbitrate=arbitrate,
+                        observe=events.append,
+                        round_id=round_id,
                     )
                 except MissingCapacity:
                     result = None
+                previous = limits
+                previous_round = round_id if result is not None else None
                 recalls = {}
                 for event in events:
                     if event["stage"] == "recall":
                         name = event["agent"]
                         ids = [hit["id"] for hit in event["hits"]]
                         target = targets[name]
+                        prior = [saved[name][nid] for nid in ids if nid in saved[name]]
                         recalls[name] = {
                             "rank": ids.index(target) + 1 if target in ids else None,
-                            "episodes": sum(nid in saved[name] for nid in ids),
+                            "episodes": len(prior),
                         }
+                        if changing:
+                            recalls[name]["prior_answers"] = prior
                 answer = None
                 if result is not None:
                     answer = int(result["synthesis"].split()[1])
                     for name, nid in result["episodes"].items():
-                        saved[name].add(nid)
+                        saved[name][nid] = answer
                 rows.append(
                     {
                         "round": turn,
@@ -680,7 +703,42 @@ def _repeat_case(pair, policy, rounds, vary_wording=False):
                         "correct": answer == min(pair),
                     }
                 )
+                if changing:
+                    rows[-1]["limits"] = pair
+                    rows[-1]["conflicting_history"] = any(
+                        count != min(pair)
+                        for hit in recalls.values()
+                        for count in hit["prior_answers"]
+                    )
     return rows
+
+
+def changing_limits():
+    """Change one team at a time. Score exposure separately from the final decision."""
+    report = {"mode": "rules", "model_requests": 0, "policies": {}}
+    for policy in ("fresh", "distinct", "four_facts", "retire_peer", "facts"):
+        runs = []
+        for fixed, values in (
+            (5, (0, 1, 2, 3, 4, 5, 8, 12)),
+            (25, (0, 4, 8, 12, 20, 25, 32, 40)),
+        ):
+            for order in (values, values[::-1]):
+                for team in ("support", "servers"):
+                    schedule = [(v, fixed) if team == "support" else (fixed, v) for v in order]
+                    rows = _repeat_case(schedule, policy, changing=True)
+                    runs.append({"changed_team": team, "rounds": rows})
+        rows = [row for run in runs for row in run["rounds"]]
+        report["policies"][policy] = {
+            "scheduled": len(rows),
+            "correct": sum(row["correct"] for row in rows),
+            "missing_capacity": sum(row["answer"] is None for row in rows),
+            "conflicting_history": sum(row["conflicting_history"] for row in rows),
+            "correct_with_conflict": sum(
+                row["correct"] and row["conflicting_history"] for row in rows
+            ),
+            "runs": runs,
+        }
+    return report
 
 
 def repeated_council(cases=None, rounds=8, *, vary_wording=False):
@@ -701,7 +759,7 @@ def repeated_council(cases=None, rounds=8, *, vary_wording=False):
     )
     for policy in policies:
         runs = [
-            {"limits": pair, "rounds": _repeat_case(pair, policy, rounds, vary_wording)}
+            {"limits": pair, "rounds": _repeat_case([pair] * rounds, policy, vary_wording)}
             for pair in cases
         ]
         rows = [row for run in runs for row in run["rounds"]]
@@ -715,6 +773,8 @@ def repeated_council(cases=None, rounds=8, *, vary_wording=False):
 
 
 def _report(args):
+    if args.changing_limits:
+        return changing_limits()
     if args.studio_depth:
         return studio_depth()
     if args.planner_depth:
@@ -734,6 +794,11 @@ def _report(args):
 def main(argv=None):
     parser = CommandParser("brainhouse.experiment", __doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--changing-limits",
+        action="store_true",
+        help="Change one team limit between councils offline",
+    )
     group.add_argument("--local", action="store_true", help="Use up to 128 local model calls")
     group.add_argument(
         "--repeat-council", action="store_true", help="Test repeated councils offline"
@@ -779,7 +844,7 @@ def main(argv=None):
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.diagnostic("--measurements-first requires --local and --compare-arbiters")
     if (args.compare_arbiters or args.omit_limit) and (
-        args.studio_depth or args.planner_depth or args.repeat_council
+        args.studio_depth or args.planner_depth or args.repeat_council or args.changing_limits
     ):
         parser.diagnostic("Offline sweeps run on their own")
     if args.revisions_only and not args.local:

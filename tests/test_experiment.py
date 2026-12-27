@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
@@ -21,6 +22,55 @@ from brainhouse.experiment import (
 )
 from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import session
+
+
+def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("offline probe must not configure a provider")
+
+    monkeypatch.setattr(PilotModel, "configured", unexpected)
+    main(["--changing-limits"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["model_requests"] == 0
+    policies = report["policies"]
+    baseline = policies["fresh"]["runs"]
+    assert len(baseline) == 8
+    for name, arm in policies.items():
+        assert arm["scheduled"] == 64
+        assert arm["correct"] == (30 if name == "distinct" else 64)
+        assert arm["missing_capacity"] == (34 if name == "distinct" else 0)
+        assert arm["conflicting_history"] == (48 if name in ("distinct", "four_facts") else 0)
+        assert arm["correct_with_conflict"] == {"distinct": 15, "four_facts": 48}.get(name, 0)
+        for run, control in zip(arm["runs"], baseline, strict=True):
+            team = run["changed_team"]
+            index = ("support", "servers").index(team)
+            assert len({r["limits"][index] for r in run["rounds"]}) == 8
+            assert len({r["limits"][1 - index] for r in run["rounds"]}) == 1
+            history = set()
+            for row, fresh in zip(run["rounds"], control["rounds"], strict=True):
+                assert row["limits"] == fresh["limits"]
+                expected = min(row["limits"])
+                assert row["correct"] == (row["answer"] == expected)
+                for agent, hit in row["recalls"].items():
+                    assert set(hit["prior_answers"]) <= history
+                    if agent == team or name in ("retire_peer", "fresh", "facts"):
+                        assert not hit["prior_answers"]
+                    if hit["rank"] is None:
+                        assert agent != team and row["answer"] is None
+                if row["answer"] is not None:
+                    history.add(row["answer"])
+    missed = policies["distinct"]["runs"][1]["rounds"][2]
+    assert missed["recalls"] == {
+        "support": {"rank": None, "episodes": 2, "prior_answers": [0, 1]}
+    }
+    assert policies["four_facts"]["runs"][1]["rounds"][2]["answer"] == 2
+
+
+@pytest.mark.parametrize("flag", ["--local", "--vary-wording", "--omit-limit"])
+def test_changing_limits_rejects_mixed_modes(flag):
+    with pytest.raises(SystemExit) as exc:
+        main(["--changing-limits", flag])
+    assert exc.value.code == 2
 
 
 def test_past_councils_compete_for_a_fixed_number_of_slots():
@@ -569,7 +619,7 @@ def test_cleanup_failure_preserves_decision_or_prior_error(monkeypatch):
     assert stats["cleanup_failures"] == 2 and stats["model_requests"] == 8
 
 
-@pytest.mark.parametrize("flag", ["--repeat-council", "--planner-depth"])
+@pytest.mark.parametrize("flag", ["--repeat-council", "--planner-depth", "--changing-limits"])
 def test_storage_error_in_offline_sweep_is_sanitized(monkeypatch, capsys, flag):
     monkeypatch.setattr(
         "brainhouse.experiment.TemporaryDirectory",

@@ -33,6 +33,7 @@ python -m brainhouse.studio
 ```sh
 python -m brainhouse.experiment
 python -m brainhouse.experiment --studio-depth
+python -m brainhouse.experiment --changing-limits
 python -m brainhouse.retrieval_probe
 python -m brainhouse.retrieval_probe --history
 python -m brainhouse.retrieval_probe --history --words

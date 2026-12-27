@@ -334,6 +334,44 @@ decision. This setting was chosen after inspecting the initial ranks on this
 fixture. It is not an estimate of the best setting on unseen data. See
 [how to reserve facts](council.md#keep-room-for-facts).
 
+### Changing limits
+
+Run `python -m brainhouse.experiment --changing-limits` offline. One team
+keeps a limit of 5 or 25 for eight rounds. The other reports 0, 1, 2, 3, 4,
+5, 8, 12 against 5 or 0, 4, 8, 12, 20, 25, 32, 40 against 25. Swap the
+teams and run each sequence in both directions. All five policies use the
+same eight sequences, Studio records, five retrieval slots and rule-based
+reviewers. No model runs.
+
+| Policy | Correct | Missing measurement | Rounds with conflicting history | Correct among those |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh databases | 64 | 0 | 0 | 0 |
+| Distinct episodes | 30 | 34 | 48 | 15 |
+| Reserve four fact slots | 64 | 0 | 48 | 48 |
+| Retire the peer copy | 64 | 0 | 0 | 0 |
+| Facts only | 64 | 0 | 0 | 0 |
+
+Persistent policies correct the changing team's own measurement. Its prior
+decision cites the old fact and leaves recall. The other team has no such
+local correction. Only `retire_peer` receives an extra signal to retire
+the [previous round](council.md#recover-after-a-restart) in the unchanged
+team's store. This happens even when the optimal invitation count stays the
+same. The notification includes no new measurement.
+
+The report lists recalled decisions in `prior_answers`. A round counts once
+toward `conflicting_history` if any retrieved count differs from the current
+optimum. Scoring happens after the search. For example, with Support fixed
+at 5 and Servers moving from 0 to 1 to 2, Support retrieved both earlier
+answers in round three and lost its measurement. The round stopped before
+Servers proposed. Reserving four fact slots kept the measurement at rank
+five and one old answer. The council returned 2.
+
+All 34 misses occurred on the unchanged side. No completed answer was wrong.
+The reviewer requires an explicit measurement line and ignores numbers in
+episode text. This probe measures competition for retrieval slots. It cannot
+predict whether a model would follow an outdated recommendation. The rounds
+share history, and the four-slot setting was selected on related examples.
+
 ## Local model comparison
 
 After configuring a compatible [local provider](studio.md), use

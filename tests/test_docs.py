@@ -30,6 +30,7 @@ def test_translated_entry_points():
             assert f"python -m brainhouse.{module}" in text
         assert "docs/studio.mp4" in text
         assert "python -m brainhouse.experiment --studio-depth" in text
+        assert "python -m brainhouse.experiment --changing-limits" in text
         assert "`joint_accuracy`" in text
         assert "python -m brainhouse.retrieval_probe --history --words" in text
 
