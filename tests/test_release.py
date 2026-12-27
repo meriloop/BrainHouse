@@ -1,13 +1,52 @@
-"""Exercise the final source archive reader without a Git checkout."""
+"""Check source archives and wheel manifests without a Git checkout."""
 
 import io
 import runpy
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
 
 release = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "release.py"))
+
+
+@pytest.mark.parametrize(
+    "defect", [None, "missing", "duplicate", "unknown", "digest", "size", "self", "no_self"]
+)
+def test_wheel_record(defect):
+    import base64
+    import hashlib
+
+    name = "example.dist-info/RECORD"
+    payload = b"example"
+    digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).decode().rstrip("=")
+    row = f"example.py,sha256={digest},{len(payload)}"
+    rows = [row, name + ",,"]
+    if defect == "missing":
+        rows.pop(0)
+    elif defect == "duplicate":
+        rows.append(row)
+    elif defect == "unknown":
+        rows.append("unknown.py,,")
+    elif defect == "digest":
+        payload = b"changed"
+    elif defect == "size":
+        rows[0] = row[:-1] + "8"
+    elif defect == "self":
+        rows[1] += "0"
+    elif defect == "no_self":
+        rows.pop()
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("example.py", payload)
+        archive.writestr(name, "\r\n".join(rows) + "\r\n")
+    with zipfile.ZipFile(buffer) as archive:
+        if defect is None:
+            release["verify_record"](archive, name)
+        else:
+            with pytest.raises(ValueError):
+                release["verify_record"](archive, name)
 
 
 def test_sources_read_from_finished_archive(tmp_path):

@@ -35,8 +35,12 @@ The source distribution includes the translated guides, examples, tests,
 studio assets and demo recording. The build strips ownership and local
 timestamps from the source archive. It reopens the finished archive, checks
 its members and metadata, builds a wheel from the extracted files, verifies
-the wheel contents and installs it into a fresh virtual
-environment without network access. Both artifacts appear in `dist/` after
+the wheel contents and installs it into a fresh virtual environment without
+network access. Each wheel file must appear exactly once in `RECORD`, with
+matching SHA-256 and size fields except for the manifest's own empty fields.
+The check rejects extra ZIP metadata and comments. It checks consistency
+within this build and does not authenticate the distributor.
+Both artifacts appear in `dist/` after
 the smoke checks pass. The command replaces existing artifacts of the same
 version. It never publishes packages.
 

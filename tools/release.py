@@ -1,7 +1,10 @@
 """Build from tracked files, normalize source ownership and smoke-test the wheel."""
 
 import argparse
+import base64
+import csv
 import gzip
+import hashlib
 import io
 import os
 import shutil
@@ -116,6 +119,29 @@ def unpack_release(source, target, expected):
         raise ValueError("Incomplete release archive")
 
 
+def verify_record(archive, record):
+    """Check the SHA-256 manifest produced by our unsigned setuptools build."""
+    pending = set(archive.namelist())
+    with (
+        archive.open(record) as raw,
+        io.TextIOWrapper(raw, encoding="utf8", newline="") as text,
+    ):
+        for name, digest, size in csv.reader(text, strict=True):
+            if name not in pending:
+                raise ValueError("Unexpected or duplicate wheel record")
+            pending.remove(name)
+            if name == record:
+                if digest or size:
+                    raise ValueError("Unexpected self-reference in wheel record")
+                continue
+            data = archive.read(name)
+            checksum = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+            if digest != "sha256=" + checksum.decode("ascii") or size != str(len(data)):
+                raise ValueError("Wheel record differs from file")
+    if pending:
+        raise ValueError("Incomplete wheel record")
+
+
 def verify_wheel(wheel, tracked):
     expected = {name for name in tracked if name.startswith("brainhouse/")}
     info = BASE + ".dist-info/"
@@ -126,6 +152,9 @@ def verify_wheel(wheel, tracked):
         names = archive.namelist()
         if len(names) != len(expected) or set(names) != expected or archive.testzip():
             raise ValueError("Unexpected wheel contents")
+        if archive.comment or any(entry.comment or entry.extra for entry in archive.infolist()):
+            raise ValueError("Unexpected wheel metadata")
+        verify_record(archive, info + "RECORD")
         for name in expected:
             if (
                 name.startswith("brainhouse/")
