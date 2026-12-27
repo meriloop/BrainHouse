@@ -72,6 +72,9 @@ class Agent:
     def read_episode(self, episode_id: int) -> dict:
         return self.brain.read_episode(episode_id)
 
+    def retire_episode(self, episode_id: int) -> bool:
+        return self.brain.retire_episode(episode_id)
+
     def correct_fact(self, previous_id: int, text: str) -> int:
         return self.brain.correct_fact(previous_id, text)
 

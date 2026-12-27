@@ -12,6 +12,7 @@ import time
 from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
+from typing import NamedTuple
 
 from .semantic import Encoder, SemanticIndex
 
@@ -79,6 +80,11 @@ def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
     return references
 
 
+class _EpisodeStatus(NamedTuple):
+    retired: frozenset[int]
+    dependent: frozenset[int]
+
+
 class Brain:
     def __init__(
         self,
@@ -111,6 +117,8 @@ class Brain:
             previous_id INTEGER PRIMARY KEY REFERENCES nodes(id),
             next_id INTEGER NOT NULL UNIQUE REFERENCES nodes(id),
             CHECK(next_id > previous_id));
+        CREATE TABLE IF NOT EXISTS episode_retirements(
+            seq INTEGER PRIMARY KEY, episode_id INTEGER NOT NULL UNIQUE REFERENCES nodes(id));
         CREATE TABLE IF NOT EXISTS edges(
             src INTEGER, dst INTEGER, type TEXT DEFAULT 'similar',
             confidence REAL, relevance REAL DEFAULT 1.0, shadow INTEGER DEFAULT 0,
@@ -119,11 +127,17 @@ class Brain:
             id INTEGER PRIMARY KEY, ts REAL, etype TEXT, situation TEXT,
             action TEXT, outcome TEXT, consolidated INTEGER DEFAULT 0);
         """)
-        self._episode_cache: tuple[tuple[int, int], frozenset[int]] | None = None
+        self._episode_cache: tuple[tuple[int, int], _EpisodeStatus] | None = None
         if self._index is not None:
+            self._retirement_cursor = self._retirement_version()
             self._revision_cursor = self.db.execute(
                 "SELECT COALESCE(MAX(next_id), 0) FROM fact_revisions"
             ).fetchone()[0]
+
+    def _retirement_version(self) -> int:
+        return self.db.execute(
+            "SELECT COALESCE(MAX(seq), 0) FROM episode_retirements"
+        ).fetchone()[0]
 
     def _discard_replaced_vectors(self) -> None:
         # A rollback can free a tentative replacement ID for another writer.
@@ -139,11 +153,17 @@ class Brain:
         ):
             self._index.discard(old)
             self._revision_cursor = new
-        if cursor != self._revision_cursor:
+        retired = self._retirement_version()
+        if cursor != self._revision_cursor or retired != self._retirement_cursor:
             for nid in self._outdated_episodes():
                 self._index.discard(nid)
+            self._retirement_cursor = retired
 
     def _outdated_episodes(self) -> frozenset[int]:
+        status = self._episode_status()
+        return status.retired | status.dependent
+
+    def _episode_status(self) -> _EpisodeStatus:
         # total_changes tracks this connection. data_version tracks commits on
         # other connections. A transaction can have a private or older snapshot.
         if self.db.in_transaction:
@@ -153,12 +173,16 @@ class Brain:
             self._episode_cache = (version, self._scan_outdated_episodes())
         return self._episode_cache[1]
 
-    def _scan_outdated_episodes(self) -> frozenset[int]:
+    def _scan_outdated_episodes(self) -> _EpisodeStatus:
         """Follow recorded local references, never infer dependencies from prose."""
         outdated = {nid for (nid,) in self.db.execute("SELECT previous_id FROM fact_revisions")}
+        retired = frozenset(
+            nid for (nid,) in self.db.execute("SELECT episode_id FROM episode_retirements")
+        )
+        outdated.update(retired)
         episodes = set()
         if not outdated:
-            return frozenset()
+            return _EpisodeStatus(retired, frozenset())
         # Valid references point backwards. One ascending pass covers chains
         # of episodes, including decisions saved after a concurrent correction.
         for nid, raw in self.db.execute(
@@ -176,7 +200,7 @@ class Brain:
             if any(ref["id"] in outdated for ref in refs):
                 episodes.add(nid)
                 outdated.add(nid)
-        return frozenset(episodes)
+        return _EpisodeStatus(retired, frozenset(episodes))
 
     def log_event(
         self, etype: str, situation: str, action: str, outcome: str | None = None
@@ -289,15 +313,32 @@ class Brain:
     def read_episode(self, episode_id: int) -> dict:
         """Read a historical decision without ranking it or changing its weight."""
         sources = self.episode_sources(episode_id)
+        status = self._episode_status()
         (text,) = self.db.execute("SELECT text FROM nodes WHERE id=?", (episode_id,)).fetchone()
         return {
             "id": episode_id,
             "text": text,
             "proposal_sources": sources,
-            "has_replaced_source": None
-            if sources is None
-            else episode_id in self._outdated_episodes(),
+            "retired": episode_id in status.retired,
+            "has_replaced_source": None if sources is None else episode_id in status.dependent,
         }
+
+    def retire_episode(self, episode_id: int) -> bool:
+        """Exclude a local decision and its tracked descendants without deleting history."""
+        if type(episode_id) is not int or not 0 < episode_id < 2**63:
+            raise ValueError("Provide a local episode ID")
+        self.db.execute("BEGIN IMMEDIATE")
+        with self.db:
+            if not self.db.execute(
+                "SELECT 1 FROM nodes WHERE id=? AND kind='episode'", (episode_id,)
+            ).fetchone():
+                raise ValueError("Expected an episode in this apartment")
+            inserted = self.db.execute(
+                "INSERT INTO episode_retirements(episode_id) VALUES (?) ON CONFLICT(episode_id) DO NOTHING",
+                (episode_id,),
+            ).rowcount
+        self._discard_replaced_vectors()
+        return bool(inserted)
 
     def correct_fact(self, previous_id: int, text: str) -> int:
         """Append a replacement only if the supplied fact is still current."""
@@ -308,8 +349,8 @@ class Brain:
             or not text.strip()
         ):
             raise ValueError("Provide a fact ID and nonempty replacement")
+        self.db.execute("BEGIN IMMEDIATE")
         with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
             current = self.db.execute(
                 """SELECT 1 FROM nodes WHERE id=? AND kind='fact'
                    AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
@@ -422,7 +463,8 @@ class Brain:
         rows = self.db.execute(sql + " ORDER BY id", args).fetchall()
         check_episodes = any(row[1] == "episode" for row in rows)
         if check_episodes:
-            revision_sql = "SELECT MAX(next_id) FROM fact_revisions"
+            revision_sql = """SELECT (SELECT MAX(next_id) FROM fact_revisions),
+                                     (SELECT MAX(seq) FROM episode_retirements)"""
             revision = self.db.execute(revision_sql).fetchone()
             outdated = self._outdated_episodes()
             rows = [row for row in rows if row[0] not in outdated]

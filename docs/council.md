@@ -204,8 +204,10 @@ the episode has no recorded references, as with older databases. A missing
 ID or a non-episode raises `ValueError`.
 
 Use `agent.read_episode(episode_id)` to inspect the original text, ranked
-references and `has_replaced_source` without reinforcing anything. A true
-flag means a recorded local source was replaced, directly or through another
+references and two status flags without reinforcing anything. `retired` records
+whether someone [retired this decision](storage.md#retire-a-decision-in-one-apartment)
+explicitly. A true `has_replaced_source` means a recorded local source was
+corrected or retired, directly or through another
 episode. A false flag means no such path was found. An episode without
 recorded references returns `None` for the flag. An explicitly empty list
 of sources returns false. These checks describe recorded dependencies only.

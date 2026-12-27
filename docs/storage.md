@@ -311,11 +311,45 @@ or traverse another apartment. Correct each team's own records explicitly.
 For proposals that should skip all historical episodes, use the
 [record kind filter](council.md#choose-which-records-reach-a-proposal).
 
-Version 0.2.0 adds the `fact_revisions` table and a `nodes_by_kind` index on
+### Retire a decision in one apartment
+
+Suppose support revises a capacity limit after the council votes. The servers
+agent still has a copy of the vote based on its own unchanged evidence. Once
+you confirm the vote is obsolete, use the ID from that agent's receipt.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+    ):
+        limit = support.learn("Pilot capacity: 12")
+        servers.learn("Pilot capacity: 25")
+        vote = run_council("Pilot capacity", [support, servers], arbitrate=decide)
+        support.correct_fact(limit, "Pilot capacity: 30")
+        key = vote["episodes"]["servers"]
+        assert servers.retire_episode(key)
+        assert servers.read_episode(key)["retired"]
+        assert not servers.recall("Pilot capacity", kinds=("episode",))
+```
+
+The first call returns true. Repeating it returns false. A missing ID or a
+different kind raises `ValueError`. IDs are local and can coincide across
+agents. Retirement is permanent in this apartment. It excludes the episode
+and tracked descendants from recall and new similarity links. The original
+text, sources, old links and other apartments remain intact. Independent
+copies of the same text still qualify for recall.
+
+Version 0.2.0 adds `fact_revisions`, `episode_retirements` and a `nodes_by_kind` index on
 open. The index lets SQLite find a small set of facts without reading every
 episode. Existing records remain
 available and require no conversion. Older clients ignore revision links and
-may recall retired facts. Use 0.2.0 readers for a house that contains corrections.
+may recall retired facts or decisions. Use readers that support both tables.
 
 This design was informed by [temporal agent memory](https://arxiv.org/abs/2501.13956).
 The chain captures when the application replaced a record. It does not infer

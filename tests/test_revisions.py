@@ -11,6 +11,118 @@ from brainhouse import Agent, House, run_council
 from brainhouse.retrieval_probe import FACTS
 
 
+def test_retire_only_the_selected_peers_copy_after_a_limit_changes(tmp_path):
+    from brainhouse.pilot import Reviewer, decide
+
+    house = House(tmp_path)
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as owner,
+        Agent(house.apartment("servers"), respond=Reviewer()) as peer,
+        Agent(house.apartment("staff"), respond=Reviewer()) as other,
+    ):
+        old = owner.learn("Pilot capacity: 12")
+        peer.learn("Pilot capacity: 25")
+        other.learn("Pilot capacity: 40")
+        result = run_council("Pilot capacity", [owner, peer, other], arbitrate=decide)
+        assert result["synthesis"] == "Invite 12 users."
+        assert result["episodes"] == {"support": 2, "servers": 2, "staff": 2}
+        independent = peer.learn("Pilot capacity reviewed separately", "episode")
+        owner.correct_fact(old, "Pilot capacity: 30")
+        assert not owner.recall("Pilot capacity", kinds=("episode",))
+        before = peer.read_episode(2)
+        assert not before["retired"] and not before["has_replaced_source"]
+        assert any("Invite 12" in hit["text"] for hit in peer.recall("Pilot capacity"))
+        assert peer.retire_episode(result["episodes"]["servers"])
+        assert not peer.retire_episode(2)
+        assert other.recall("Pilot capacity", kinds=("episode",))[0]["id"] == 2
+
+    with Agent(house.apartment("servers"), respond=lambda stage, prompt: prompt) as reopened:
+        assert reopened.read_episode(2) == {**before, "retired": True}
+        assert not reopened.read_episode(independent)["retired"]
+        proposal = reopened.propose("Pilot capacity")
+        assert "Invite 12" not in proposal
+        assert "reviewed separately" in proposal and "Pilot capacity: 25" in proposal
+
+
+@pytest.mark.parametrize("reinforce", [True, False])
+def test_external_retirement_during_encoding_skips_dependents(tmp_path, reinforce):
+    home = House(tmp_path).apartment("team")
+    batches = []
+    with Agent(home) as writer:
+
+        def encode(batch):
+            batches.append(batch)
+            if len(batches) == 2:
+                assert writer.retire_episode(old)
+            return [[1]] * len(batch)
+
+        old = writer.learn("original", "episode")
+
+        def cite(text, source):
+            return writer.learn(
+                text, "episode", meta={"proposal_sources": [{"id": source, "score": 1}]}
+            )
+
+        child = cite("child", old)
+        grandchild = cite("grandchild", child)
+        valid = writer.learn("remaining", "episode")
+        with Agent(home, encoder=encode) as reader:
+            reader.recall("test", reinforce=False)
+            assert reader.recall("test", k=1, reinforce=reinforce)[0]["id"] == valid
+            assert set(reader.brain._index._vectors) == {valid}
+            assert reader.read_episode(old)["has_replaced_source"] is None
+            for key in (child, grandchild, cite("late", grandchild)):
+                history = reader.read_episode(key)
+                assert history["has_replaced_source"] and not history["retired"]
+            assert [h["id"] for h in reader.recall("test")] == [valid]
+            assert batches[-1] == ["test"]
+            assert (
+                reader.brain.db.execute(
+                    "SELECT SUM(energy) FROM nodes WHERE id<=?", (grandchild,)
+                ).fetchone()[0]
+                == 3
+            )
+
+
+def test_retire_newer_then_older_episode_evicts_both_vectors(tmp_path):
+    home = House(tmp_path).apartment("team")
+    with Agent(home, encoder=lambda batch: [[1]] * len(batch)) as agent:
+        first, second, current = [agent.learn("shared decision", "episode") for _ in range(3)]
+        agent.recall("shared decision")
+        assert set(agent.brain._index._vectors) == {first, second, current}
+        assert agent.retire_episode(second)
+        assert agent.retire_episode(first)
+        assert set(agent.brain._index._vectors) == {current}
+        latest = agent.learn("shared decision", "episode")
+        links = agent.brain.db.execute(
+            "SELECT src, dst FROM edges WHERE src=? OR dst=?", (latest, latest)
+        ).fetchall()
+        assert links and all(set(link) == {latest, current} for link in links)
+
+
+def test_retirement_validates_scope_and_preserves_transactions(tmp_path):
+    home = House(tmp_path).apartment("team")
+    with Agent(home) as agent:
+        fact = agent.learn("limit")
+        episode = agent.learn("decision", "episode")
+        for bad in (fact, True, 0, 999, 2**63, "2"):
+            with pytest.raises(ValueError):
+                agent.retire_episode(bad)
+        db = agent.brain.db
+        db.execute("BEGIN")
+        with pytest.raises(sqlite3.OperationalError):
+            agent.retire_episode(episode)
+        with pytest.raises(sqlite3.OperationalError):
+            agent.correct_fact(fact, "new limit")
+        assert db.in_transaction
+        db.rollback()
+        db.execute("""CREATE TRIGGER refuse BEFORE INSERT ON episode_retirements
+                    BEGIN SELECT RAISE(ABORT,'fixture'); END""")
+        with pytest.raises(sqlite3.IntegrityError):
+            agent.retire_episode(episode)
+        assert not db.in_transaction and not agent.read_episode(episode)["retired"]
+
+
 def test_open_version_010_store_without_rewriting_history(tmp_path):
     home = House(tmp_path).apartment("planner")
 
