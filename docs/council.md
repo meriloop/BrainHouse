@@ -23,6 +23,7 @@ with TemporaryDirectory() as root:
         Agent(house.apartment("alice"), "Plan releases.", respond=plan) as alice,
         Agent(house.apartment("bob"), "Review risks.", respond=audit) as bob,
     ):
+        fact = alice.learn("Launch pilot capacity is ten.")
         result = run_council(
             "How should we launch?",
             [alice, bob],
@@ -30,14 +31,35 @@ with TemporaryDirectory() as root:
         )
         assert result["critiques"]["alice"] == ["bob: We need a rollback plan."]
         print(result["synthesis"])
+    with Agent(house.apartment("alice")) as reopened:
+        sources = reopened.episode_sources(result["episodes"]["alice"])
+        assert sources[0]["id"] == fact
 ```
 
 ## Data flow
 
 - BrainHouse collects every proposal before circulating any of them. A callback with shared state can defeat that separation.
 - Critiques are addressed to individual authors. The arbiter sees the final positions as JSON. It receives an instruction to preserve dissent. The library cannot guarantee that a model follows the instruction.
-- The caller receives `proposals`, `critiques`, `finals`, and `synthesis`. Each agent records the task, its own revision, incoming critiques and the common synthesis. Future recall can include these episodes.
+- The caller receives `proposals`, `critiques`, `finals`, `synthesis` and a mapping of agent names to local `episodes` IDs. Each agent records the task, its own revision, incoming critiques and the common synthesis. Future recall can include these episodes.
 - An agent runs all registered skills on the task during proposal generation. Register trusted functions only. Their output goes to that agent’s responder and may reach the other participants through the proposal.
+
+## Inspect the original recall
+
+Keep the agent name and episode ID together. The same ID in another apartment
+can refer to a different record. Each council episode stores the ordered IDs
+and scores of that agent's proposal hits in SQLite metadata, even without a
+live observer. The references do not add source text to the episode or change
+the text used for future searches.
+
+`agent.episode_sources(episode_id)` reads these references without changing
+memory weights. An empty list means the search returned no hits. `None` means
+the episode has no recorded references, as with older databases. A missing
+ID or a non-episode raises `ValueError`.
+
+If a fact has since been corrected, the original ID stays in the list.
+Use `agent.fact_history(hit["id"])` to follow its revisions. Hits can also
+include notes or prior episodes. Retrieval records what was available at
+proposal time. It cannot establish which inputs caused the decision.
 
 ## Cost and failures
 

@@ -28,13 +28,15 @@ def run_council(
 
     emit("task", text=task)
     proposals = {}
+    sources = {}
+
+    def record_recall(name, hits):
+        # Preserve the original ranking even if the observer edits its event.
+        sources[name] = [hit.copy() for hit in hits]
+        emit("recall", agent=name, hits=hits)
+
     for a in agents:
-        if observe is None:
-            answer = a.propose(task)
-        else:
-            answer = a.propose(
-                task, on_recall=lambda hits, name=a.name: emit("recall", agent=name, hits=hits)
-            )
+        answer = a.propose(task, on_recall=lambda hits, name=a.name: record_recall(name, hits))
         proposals[a.name] = answer
         emit("propose", agent=a.name, text=answer)
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
@@ -69,11 +71,16 @@ def run_council(
             "critiques_received": critiques[a.name],
             "synthesis": synthesis,
         }
-        saved[a.name] = a.learn(json.dumps(episode, ensure_ascii=False), kind="episode")
-    emit("saved", episodes=saved)
+        saved[a.name] = a.learn(
+            json.dumps(episode, ensure_ascii=False),
+            kind="episode",
+            meta={"proposal_sources": sources[a.name]},
+        )
+    emit("saved", episodes=saved.copy())
     return {
         "proposals": proposals,
         "critiques": critiques,
         "finals": finals,
         "synthesis": synthesis,
+        "episodes": saved,
     }

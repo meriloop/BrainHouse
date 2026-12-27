@@ -117,7 +117,9 @@ def test_reusing_trial_does_not_carry_evidence_or_cost(monkeypatch):
 
 def test_isolation_failure_stops_before_inference(monkeypatch):
     monkeypatch.setattr(
-        Agent, "recall", lambda *args: [{"text": "Pilot capacity for servers: 25"}]
+        Agent,
+        "recall",
+        lambda *args: [{"id": 1, "score": 1.0, "text": "Pilot capacity for servers: 25"}],
     )
     provider = Mock(mode="local")
     row = Trial("council-memory", provider).run(12, 25)

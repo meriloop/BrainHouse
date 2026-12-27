@@ -139,6 +139,32 @@ class Brain:
         with self.db:
             return self._insert(text, kind, meta)
 
+    def episode_sources(self, episode_id: int) -> list[dict] | None:
+        """Read ranked proposal references without reinforcement. None means unrecorded."""
+        if type(episode_id) is not int or not 0 < episode_id < 2**63:
+            raise ValueError("Provide a local episode ID")
+        row = self.db.execute(
+            "SELECT meta FROM nodes WHERE id=? AND kind='episode'", (episode_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("Expected an episode in this apartment")
+        metadata = json.loads(row[0] or "{}")
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid episode metadata")
+        sources = metadata.get("proposal_sources")
+        if sources is None:
+            return None
+        if not isinstance(sources, list) or any(
+            not isinstance(hit, dict)
+            or type(hit.get("id")) is not int
+            or not 0 < hit["id"] < episode_id
+            or type(hit.get("score")) not in (int, float)
+            or not 0 <= hit["score"] <= 1.5
+            for hit in sources
+        ):
+            raise ValueError("Invalid episode references")
+        return [{"id": hit["id"], "score": hit["score"]} for hit in sources]
+
     def correct_fact(self, previous_id: int, text: str) -> int:
         """Append a replacement only if the supplied fact is still current."""
         if (

@@ -26,8 +26,11 @@ class Agent:
         self.respond = respond
         self.skills: dict[str, Callable[[str], str]] = {}
 
-    def learn(self, text: str, kind: str = "fact") -> int:
-        return self.brain.add(text, kind)
+    def learn(self, text: str, kind: str = "fact", *, meta: dict | None = None) -> int:
+        return self.brain.add(text, kind, meta)
+
+    def episode_sources(self, episode_id: int) -> list[dict] | None:
+        return self.brain.episode_sources(episode_id)
 
     def correct_fact(self, previous_id: int, text: str) -> int:
         return self.brain.correct_fact(previous_id, text)

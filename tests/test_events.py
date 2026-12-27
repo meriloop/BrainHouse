@@ -66,6 +66,63 @@ def test_stop_before_inference(tmp_path):
         assert all(a.brain.stats()["nodes"] == 0 for a in (east, west))
 
 
+@pytest.mark.parametrize("observed", [False, True])
+def test_reopened_episode_preserves_ranked_local_sources(tmp_path, observed):
+    house = House(tmp_path)
+
+    def respond(stage, prompt):
+        return stage
+
+    def mutate(event):
+        if event["stage"] == "recall" and event["hits"]:
+            event["hits"][0]["id"] = 999
+            event["hits"].clear()
+        if event["stage"] == "saved":
+            event["episodes"].clear()
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        older = east.learn("pilot launch schedule")
+        exact = east.learn("pilot launch")
+        result = run_council(
+            "pilot launch",
+            [east, west],
+            arbitrate=respond,
+            observe=mutate if observed else None,
+        )
+        assert result["episodes"] == {"east": 3, "west": 1}
+        replacement = east.correct_fact(exact, "pilot moved")
+        east.recall("pilot launch schedule")
+
+    with Agent(house.apartment("east")) as east, Agent(house.apartment("west")) as west:
+        db = east.brain.db
+        before = db.execute("SELECT id,energy FROM nodes ORDER BY id").fetchall()
+        references = east.episode_sources(result["episodes"]["east"])
+        assert [hit["id"] for hit in references] == [exact, older]
+        assert references[0] == {"id": exact, "score": 1.0}
+        assert east.fact_history(references[0]["id"])[0]["replaced_by"] == replacement
+        assert db.execute("SELECT id,energy FROM nodes ORDER BY id").fetchall() == before
+        text, meta = db.execute("SELECT text,meta FROM nodes WHERE id=3").fetchone()
+        assert json.loads(meta) == {"proposal_sources": references}
+        assert "proposal_sources" not in text and "schedule" not in text + meta
+        assert west.episode_sources(result["episodes"]["west"]) == []
+
+
+def test_unknown_episode_sources_are_distinct_from_empty_recall(tmp_path):
+    with Agent(House(tmp_path).apartment("east")) as agent:
+        fact = agent.learn("pilot")
+        old = agent.learn("legacy episode", kind="episode")
+        assert agent.episode_sources(old) is None
+        for invalid in (fact, True, 0, 999, 2**63):
+            with pytest.raises(ValueError):
+                agent.episode_sources(invalid)
+        malformed = agent.learn("custom", "episode", meta={"proposal_sources": ["unexpected"]})
+        with pytest.raises(ValueError, match="Invalid episode references"):
+            agent.episode_sources(malformed)
+
+
 @pytest.mark.parametrize(
     "boundary,expected", [("synthesize", [0, 0]), ("second_write", [1, 0]), ("saved", [1, 1])]
 )
