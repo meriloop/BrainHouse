@@ -33,11 +33,27 @@ clean so the staged file contents match the commit you intend to distribute.
 
 The source distribution includes the translated guides, examples, tests,
 studio assets and demo recording. The build strips ownership and local
-timestamps from the source archive. It builds a wheel from those same source
-files, verifies the wheel contents and installs it into a fresh virtual
+timestamps from the source archive. It reopens the finished archive, checks
+its members and metadata, builds a wheel from the extracted files, verifies
+the wheel contents and installs it into a fresh virtual
 environment without network access. Both artifacts appear in `dist/` after
 the smoke checks pass. The command replaces existing artifacts of the same
 version. It never publishes packages.
+
+Use `python tools/release.py --test-sdist` to run pytest from the unpacked
+archive as well. The CI build uses this option. To check a source distribution
+without Git, unpack a trusted archive and enter the directory containing
+`pyproject.toml`. With the development dependencies already installed, run
+
+```sh
+python -m pytest -q
+python -m build --wheel --no-isolation
+```
+
+For a byte comparison with the release wheel, set the environment variable
+`SOURCE_DATE_EPOCH` to `946684800` before building and use the same Python,
+build tools and compression library. Other toolchains may produce different
+archive bytes even with identical modules.
 
 See the [browser check](docs/studio.md#browser-regression-check) for optional
 Playwright tests. The CI matrix exercises Windows and Linux. A separate

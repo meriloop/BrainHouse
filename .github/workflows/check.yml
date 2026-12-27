@@ -23,7 +23,7 @@ jobs:
       - run: python -I -m brainhouse
       - run: python -I -m brainhouse.pilot
 
-      - run: python tools/release.py
+      - run: python tools/release.py --test-sdist
   browser:
     runs-on: ubuntu-latest
     steps:

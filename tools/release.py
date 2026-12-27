@@ -1,5 +1,6 @@
 """Build from tracked files, normalize source ownership and smoke-test the wheel."""
 
+import argparse
 import gzip
 import io
 import os
@@ -28,6 +29,7 @@ def run(*args, cwd):
         check=True,
         env={
             **os.environ,
+            "PYTHONPATH": "",
             "PIP_NO_INDEX": "1",
             "PIP_DISABLE_PIP_VERSION_CHECK": "1",
             "SOURCE_DATE_EPOCH": str(EPOCH),
@@ -50,7 +52,7 @@ def stage(target):
     return files
 
 
-def normalize(source, output, unpacked, tracked):
+def normalize(source, output, tracked):
     """Read only regular files. Rebuild headers without user, group or host timestamps."""
     generated = {
         "PKG-INFO",
@@ -85,15 +87,33 @@ def normalize(source, output, unpacked, tracked):
             data = archive.extractfile(member).read()
             if name in tracked and data != (ROOT / name).read_bytes():
                 raise ValueError("Packaged source differs from checkout")
-            path = unpacked / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-            clean = tarfile.TarInfo(member.name)
+            clean = tarfile.TarInfo(f"{BASE}/{name}")
             clean.size = len(data)
             clean.mtime = EPOCH
             normalized.addfile(clean, io.BytesIO(data))
     if not tracked <= seen:
         raise ValueError("Missing tracked sources")
+    return seen
+
+
+def unpack_release(source, target, expected):
+    """Build only from files read back from the final distribution."""
+    pending = {f"{BASE}/{name}": name for name in expected}
+    with tarfile.open(source, "r:gz") as archive:
+        for member in archive:
+            if not member.isfile() or member.name not in pending:
+                raise ValueError("Unexpected or duplicate release member")
+            name = pending.pop(member.name)
+            if member.uid or member.gid or member.uname or member.gname or member.pax_headers:
+                raise ValueError("Unexpected release metadata")
+            if member.mtime != EPOCH:
+                raise ValueError("Unexpected release timestamp")
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as dest:
+                shutil.copyfileobj(archive.extractfile(member), dest)
+    if pending:
+        raise ValueError("Incomplete release archive")
 
 
 def verify_wheel(wheel, tracked):
@@ -145,6 +165,9 @@ assert "sentence_transformers" not in sys.modules
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test-sdist", action="store_true", help="Run pytest from the archive")
+    args = parser.parse_args()
     DIST.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=DIST) as tmp:
         work = Path(tmp)
@@ -155,7 +178,8 @@ def main():
         source = BASE + ".tar.gz"
         run(sys.executable, "-m", "build", "--no-isolation", "--sdist", cwd=checkout)
         unpacked = work / BASE
-        normalize(checkout / "dist" / source, output / source, unpacked, tracked)
+        expected = normalize(checkout / "dist" / source, output / source, tracked)
+        unpack_release(output / source, unpacked, expected)
         run(
             sys.executable,
             "-m",
@@ -168,6 +192,8 @@ def main():
         )
         wheel = output / (BASE + "-py3-none-any.whl")
         verify_wheel(wheel, tracked)
+        if args.test_sdist:
+            run(sys.executable, "-m", "pytest", "-q", cwd=unpacked)
         smoke(wheel, work)
         for artifact in (wheel, output / source):
             artifact.replace(DIST / artifact.name)
