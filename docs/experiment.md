@@ -63,6 +63,21 @@ different comparisons. Both fields are null for a single planner.
   arbitration subsequently failed. `agree_correct` and `agree_wrong` count
   shared positions against the measured target. `disagree` counts different
   revisions. The arbiter can override even a unanimous pair.
+- `decision_by_revision` breaks each of those three revision groups down
+  by final answer. Under `agree_wrong`, `correct` counts cases where the
+  arbiter recovered the measured target. Under `agree_correct`, `wrong`
+  counts cases where the arbiter replaced the target with an incorrect
+  number. `missing` means no final number, even when both revisions exist.
+  A failure after a number was returned still counts that number. The nine
+  cells sum to `revision_pairs`. Trials missing a revision stay outside
+  this table.
+
+Suppose two councils agree on 12 and 14 respectively, with a target of 12
+in both trials. Keeping both answers scores 1/2. Swapping both answers
+also scores 1/2, but now one decision corrects an error and the other
+introduces one. In the offline suite both council conditions have eight
+correct decisions after correct agreement. There are no examples of
+incorrect agreement there, so a recovery rate cannot be estimated.
 
 The full accuracy metric counts attempts with no answer as failures. These paired
 counts describe observed answers. They cannot attribute a change to critique,

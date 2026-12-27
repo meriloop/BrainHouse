@@ -376,6 +376,7 @@ def test_paired_controls():
         if council:
             assert comparison["both_correct"] == comparison["agree_correct"] == len(CASES)
             assert comparison["revision_pairs"] == comparison["paired_decisions"] == len(CASES)
+            assert comparison["decision_by_revision"]["agree_correct"]["correct"] == len(CASES)
         else:
             assert comparison is None and all(row["positions"] is None for row in rows)
         assert summary["accuracy"] == summary["all_fact_coverage"] == 1
@@ -744,6 +745,7 @@ def test_public_counts_locate_first_proposal_mismatch():
     assert row["positions"]["revise"] == {"support": 14, "servers": 17}
     comparison = _summary([row])["council_comparison"]
     assert comparison["only_proposal_min_correct"] == comparison["disagree"] == 1
+    assert comparison["decision_by_revision"]["disagree"]["wrong"] == 1
     assert row["arbiter_measurements"] == {"support": 12, "servers": 25}
     prompt = provider.count.call_args.args[1]
     assert prompt.endswith("support: 12\nservers: 25")
@@ -895,7 +897,33 @@ def test_agreement_is_scored_separately_from_arbitration():
         "agree_correct": 2,
         "agree_wrong": 2,
         "disagree": 1,
+        "decision_by_revision": {
+            "agree_correct": {"correct": 0, "wrong": 1, "missing": 1},
+            "agree_wrong": {"correct": 1, "wrong": 1, "missing": 0},
+            "disagree": {"correct": 1, "wrong": 0, "missing": 0},
+        },
     }
+
+
+def test_same_accuracy_can_hide_opposite_arbitration_outcomes():
+    provider = Mock(mode="local")
+    trial = Trial("council-memory", provider)
+
+    def compare(final):
+        rows = []
+        for revision, decision in zip((12, 14), final, strict=True):
+            provider.count.side_effect = [12, 25, 12, 25, revision, revision, decision]
+            rows.append(trial.run(12, 25))
+        summary = _summary(rows)
+        assert summary["accuracy"] == 0.5
+        counts = summary["council_comparison"]
+        return counts.pop("decision_by_revision"), counts
+
+    kept, baseline = compare((12, 14))
+    flipped, other = compare((14, 12))
+    assert baseline == other
+    assert kept["agree_wrong"]["correct"] == kept["agree_correct"]["wrong"] == 0
+    assert flipped["agree_wrong"]["correct"] == flipped["agree_correct"]["wrong"] == 1
 
 
 @pytest.mark.parametrize("failed_member,committed", [("support", []), ("servers", ["support"])])

@@ -322,31 +322,36 @@ def _council_comparison(rows):
     if rows[0]["positions"] is None:
         return None
     pairs = Counter()
-    revisions = Counter()
+    outcomes = {
+        state: {"correct": 0, "wrong": 0, "missing": 0}
+        for state in ("agree_correct", "agree_wrong", "disagree")
+    }
     for row in rows:
         proposals = row["positions"]["propose"]
         revised = row["positions"]["revise"]
         if len(revised) == 2:
             if revised["support"] != revised["servers"]:
-                revisions["disagree"] += 1
+                state = "disagree"
             elif revised["support"] == row["expected"]:
-                revisions["agree_correct"] += 1
+                state = "agree_correct"
             else:
-                revisions["agree_wrong"] += 1
+                state = "agree_wrong"
+            result = "correct" if row["correct"] else "wrong"
+            outcomes[state]["missing" if row["answer"] is None else result] += 1
         if len(proposals) == 2 and row["answer"] is not None:
             initial = min(proposals.values()) == row["expected"]
             final = row["correct"]
             pairs[initial, final] += 1
+    revisions = {state: sum(counts.values()) for state, counts in outcomes.items()}
     return {
         "paired_decisions": pairs.total(),
         "both_correct": pairs[True, True],
         "only_proposal_min_correct": pairs[True, False],
         "only_decision_correct": pairs[False, True],
         "neither_correct": pairs[False, False],
-        "revision_pairs": revisions.total(),
-        "agree_correct": revisions["agree_correct"],
-        "agree_wrong": revisions["agree_wrong"],
-        "disagree": revisions["disagree"],
+        "revision_pairs": sum(revisions.values()),
+        **revisions,
+        "decision_by_revision": outcomes,
     }
 
 
