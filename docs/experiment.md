@@ -236,6 +236,30 @@ This result concerns identical
 text. Different wording can still fill the available slots. The 64 rounds
 reuse eight tasks and do not measure independent model accuracy.
 
+### Vary the wording
+
+Run `python -m brainhouse.experiment --repeat-council --vary-wording` offline.
+The arbiter computes the count from the revised proposals as before. Eight
+sentence templates vary how that number appears in the saved decision.
+Each condition runs the eight original cases plus the 5/5 case where the
+numeric Support record ranks fourth on the first search. The five retrieval
+slots per agent are unchanged.
+
+| Search policy | Correct | Missing capacity |
+| --- | ---: | ---: |
+| Fresh databases | 72/72 | 0 |
+| Distinct episode text | 42/72 | 30 |
+| Reserve one fact | 66/72 | 6 |
+| Reserve four facts | 72/72 | 0 |
+| Facts only | 72/72 | 0 |
+
+For 5/5, one reserved slot could go to a budget description without a number.
+All six failures with that setting occurred in this case, starting in round
+three. Four reserved places kept the measurement and still allowed one past
+decision. This setting was chosen after inspecting the initial ranks on this
+fixture. It is not an estimate of the best setting on unseen data. See
+[how to reserve facts](council.md#keep-room-for-facts).
+
 ## Local model comparison
 
 After configuring a compatible [local provider](studio.md), use

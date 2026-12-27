@@ -124,6 +124,37 @@ separate evidence, set `distinct_episodes=False` on the agent. The lower-level
 `Brain.recall()` returns individual records unless explicitly passed
 `distinct_episodes=True`. See the [repeated council experiment](experiment.md#repeated-councils).
 
+## Keep room for facts
+
+Past decisions can occupy every result even when their wording differs.
+Set `recall_min_facts` to reserve part of the proposal's existing retrieval
+budget for the highest-ranked eligible facts. It defaults to zero. The
+reservation never exceeds the budget or the number of matching facts.
+Filters, similarity thresholds and corrections still apply. Other records
+can fill unused places. Only returned records receive reinforcement.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House
+
+with TemporaryDirectory() as root, Agent(
+    House(root).apartment("planner"),
+    recall_k=2,
+    recall_min_facts=1,
+    respond=lambda stage, prompt: prompt,
+) as agent:
+    agent.learn("Pilot capacity", kind="episode")
+    agent.learn("Pilot capacity!", kind="episode")
+    agent.learn("Pilot capacity: 12")
+    assert "Pilot capacity: 12" in agent.propose("Pilot capacity")
+    hits = agent.recall("Pilot capacity", 2, min_facts=1, reinforce=False)
+    assert {hit["kind"] for hit in hits} == {"episode", "fact"}
+```
+
+Explicit lookups take their own `min_facts` setting. Results remain in score
+order. A fact is a record labeled by the application. Reserving a place does
+not guarantee that the fact contains a specific measurement or is true.
+
 ## Inspect the original recall
 
 Keep the agent name and episode ID together. The same ID in another apartment

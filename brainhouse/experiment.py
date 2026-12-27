@@ -506,7 +506,19 @@ def studio_depth(limits=range(1000)) -> dict:
     }
 
 
-def _repeat_case(pair, policy, rounds):
+_WORDINGS = (
+    "Invite {} users.",
+    "Offer {} places.",
+    "Send {} invitations.",
+    "Admit {} participants.",
+    "Welcome {} users.",
+    "Allow {} signups.",
+    "Reserve {} spots.",
+    "Accept {} registrations.",
+)
+
+
+def _repeat_case(pair, policy, rounds, vary_wording=False):
     limits = dict(zip(("support", "servers"), pair, strict=True))
     task = "Pilot capacity" if policy == "short_task" else STUDIO_TASK
     rows = []
@@ -526,6 +538,7 @@ def _repeat_case(pair, policy, rounds):
                             respond=Reviewer(),
                             distinct_episodes=policy not in ("all", "short_task"),
                             recall_kinds=("fact",) if policy == "facts" else None,
+                            recall_min_facts={"one_fact": 1, "four_facts": 4}.get(policy, 0),
                         )
                     )
                     if turn == 1 or fresh:
@@ -537,8 +550,18 @@ def _repeat_case(pair, policy, rounds):
                         saved[name].clear()
                     agents.append(agent)
                 events = []
+
+                def arbitrate(stage, prompt):
+                    decision = decide(stage, prompt)
+                    if not vary_wording:
+                        return decision
+                    # Change the sentence only after the normal arbiter has answered.
+                    return _WORDINGS[(turn - 1) % len(_WORDINGS)].format(decision.split()[1])
+
                 try:
-                    result = run_council(task, agents, arbitrate=decide, observe=events.append)
+                    result = run_council(
+                        task, agents, arbitrate=arbitrate, observe=events.append
+                    )
                 except MissingCapacity:
                     result = None
                 recalls = {}
@@ -567,13 +590,26 @@ def _repeat_case(pair, policy, rounds):
     return rows
 
 
-def repeated_council(cases=CASES, rounds=8):
+def repeated_council(cases=None, rounds=8, *, vary_wording=False):
     """Measure how prior episodes compete with a fixed current measurement."""
+    if cases is None:
+        cases = (*CASES, (5, 5)) if vary_wording else CASES
     cases = tuple(cases)
-    report = {"mode": "rules", "model_requests": 0, "policies": {}}
-    for policy in ("fresh", "all", "distinct", "facts", "short_task"):
+    report = {
+        "mode": "rules",
+        "model_requests": 0,
+        "vary_wording": vary_wording,
+        "policies": {},
+    }
+    policies = (
+        ("fresh", "distinct", "one_fact", "four_facts", "facts")
+        if vary_wording
+        else ("fresh", "all", "distinct", "facts", "short_task")
+    )
+    for policy in policies:
         runs = [
-            {"limits": pair, "rounds": _repeat_case(pair, policy, rounds)} for pair in cases
+            {"limits": pair, "rounds": _repeat_case(pair, policy, rounds, vary_wording)}
+            for pair in cases
         ]
         rows = [row for run in runs for row in run["rounds"]]
         report["policies"][policy] = {
@@ -622,7 +658,14 @@ if __name__ == "__main__":
         action="store_true",
         help="Reverse the two local arbitration requests",
     )
+    parser.add_argument(
+        "--vary-wording",
+        action="store_true",
+        help="With --repeat-council, vary decision wording and reserve fact slots",
+    )
     args = parser.parse_args()
+    if args.vary_wording and not args.repeat_council:
+        parser.error("--vary-wording requires --repeat-council")
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.error("--measurements-first requires --local and --compare-arbiters")
     if (args.compare_arbiters or args.omit_limit) and (
@@ -634,7 +677,7 @@ if __name__ == "__main__":
     for selected, sweep in (
         (args.studio_depth, studio_depth),
         (args.planner_depth, planner_depth),
-        (args.repeat_council, repeated_council),
+        (args.repeat_council, lambda: repeated_council(vary_wording=args.vary_wording)),
     ):
         if selected:
             print(json.dumps(sweep(), indent=2))

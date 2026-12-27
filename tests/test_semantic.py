@@ -85,6 +85,70 @@ def test_empty_proposal_selection_does_not_recall_everything(tmp_path):
             Agent(home, recall_kinds=invalid)
 
 
+def test_reserve_only_eligible_facts_without_reinforcing_skipped_records(tmp_path):
+    def encode(batch):
+        return [[0, 1] if text == "irrelevant" else [1, 0] for text in batch]
+
+    with Agent(
+        House(tmp_path).apartment("planner"),
+        encoder=encode,
+        recall_min_facts=1,
+        recall_k=2,
+        respond=lambda stage, prompt: prompt,
+    ) as agent:
+        first = agent.learn("decision", "episode")
+        other = agent.learn("other", "note")
+        agent.learn("irrelevant")
+        fact = agent.learn("measurement")
+        assert [h["id"] for h in agent.recall("query", 2, reinforce=False)] == [first, other]
+        refs = []
+        prompt = agent.propose("query", on_recall=refs.extend)
+        assert [h["id"] for h in refs] == [first, fact]
+        assert "measurement" in prompt and "other" not in prompt
+        assert agent.brain.db.execute("SELECT energy FROM nodes ORDER BY id").fetchall() == [
+            (1.1,),
+            (1,),
+            (1,),
+            (1.1,),
+        ]
+        assert [h["id"] for h in agent.recall("query", 3, min_facts=5, reinforce=False)] == [
+            first,
+            fact,
+            other,
+        ]
+        assert [h["id"] for h in agent.recall("query", 1, min_facts=2, reinforce=False)] == [
+            fact
+        ]
+        assert [h["id"] for h in agent.recall("query", 1, kinds=("note",), min_facts=1)] == [
+            other
+        ]
+
+
+@pytest.mark.parametrize("reinforce", [True, False])
+def test_concurrent_replacement_releases_reserved_slot(tmp_path, reinforce):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home) as writer:
+        note = writer.learn("note", "note")
+        old = writer.learn("old")
+
+        def encode(batch):
+            writer.correct_fact(old, "revised")
+            return [[1]] * len(batch)
+
+        with Agent(home, encoder=encode) as reader:
+            hits = reader.recall("query", 1, min_facts=1, reinforce=reinforce)
+            assert [h["id"] for h in hits] == [note]
+
+
+@pytest.mark.parametrize("value", [-1, True, 0.5])
+def test_fact_reservation_requires_a_count(tmp_path, value):
+    home = House(tmp_path).apartment("planner")
+    with pytest.raises(ValueError):
+        Agent(home, recall_min_facts=value)
+    with Agent(home) as agent, pytest.raises(ValueError):
+        agent.recall("query", min_facts=value)
+
+
 def test_changed_text_at_same_id_replaces_vector():
     from brainhouse.semantic import SemanticIndex
 

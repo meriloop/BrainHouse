@@ -383,6 +383,7 @@ class Brain:
         *,
         reinforce: bool = True,
         distinct_episodes: bool = False,
+        min_facts: int = 0,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
@@ -390,6 +391,8 @@ class Brain:
             raise TypeError("reinforce must be a boolean")
         if type(distinct_episodes) is not bool:
             raise TypeError("distinct_episodes must be a boolean")
+        if type(min_facts) is not int or min_facts < 0:
+            raise ValueError("min_facts must be a nonnegative integer")
         k = operator.index(k)
         kinds = normalize_kinds(kinds)
         if k < 1 or kinds == () or not query.strip():
@@ -445,14 +448,35 @@ class Brain:
         hits = []
         # An inspection must not commit an existing transaction on this connection.
         with self.db if reinforce else nullcontext():
+            if (
+                (check_episodes or min_facts)
+                and reinforce
+                and scored
+                and not self.db.in_transaction
+            ):
+                self.db.execute("BEGIN IMMEDIATE")
             if check_episodes:
-                if reinforce and scored and not self.db.in_transaction:
-                    self.db.execute("BEGIN IMMEDIATE")
                 if self.db.execute(revision_sql).fetchone() != revision:
                     outdated = self._outdated_episodes()
                     scored = [item for item in scored if item[1][0] not in outdated]
+            # Reserve only for eligible facts. A writer may have corrected
+            # a candidate during encoding, so count against the current snapshot.
+            other_slots = k
+            if min_facts:
+                for _, row in scored:
+                    if (
+                        row[1] == "fact"
+                        and not self.db.execute(
+                            "SELECT 1 FROM fact_revisions WHERE previous_id=?", (row[0],)
+                        ).fetchone()
+                    ):
+                        other_slots -= 1
+                        if other_slots == max(0, k - min_facts):
+                            break
             seen_episodes = set()
             for score, (nid, kind, text, _, _) in scored:
+                if kind != "fact" and not other_slots:
+                    continue
                 # Only the strongest eligible copy uses a slot and gains energy.
                 episode = distinct_episodes and kind == "episode"
                 if episode and text in seen_episodes:
@@ -472,6 +496,8 @@ class Brain:
                 ).fetchone():
                     continue
                 hits.append({"id": nid, "kind": kind, "text": text, "score": round(score, 3)})
+                if kind != "fact":
+                    other_slots -= 1
                 if episode:
                     seen_episodes.add(text)
                 if len(hits) == k:

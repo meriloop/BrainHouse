@@ -37,6 +37,21 @@ def test_past_councils_compete_for_a_fixed_number_of_slots():
     assert policies["distinct"]["runs"][1]["rounds"][-1]["recalls"]["support"]["rank"] == 5
 
 
+def test_varied_councils_keep_room_for_measurements_and_a_decision():
+    report = repeated_council([(12, 25), (5, 5)], vary_wording=True)
+    policies = report["policies"]
+    assert report["model_requests"] == 0 and report["vary_wording"]
+    assert policies["distinct"]["correct"] == 7
+    assert policies["one_fact"]["correct"] == 10
+    assert policies["one_fact"]["runs"][1]["rounds"][2]["answer"] is None
+    assert policies["fresh"]["correct"] == policies["facts"]["correct"] == 16
+    assert policies["four_facts"]["correct"] == 16
+    for run in policies["four_facts"]["runs"]:
+        for row in run["rounds"][1:]:
+            assert row["answer"] == min(run["limits"])
+            assert all(hit["episodes"] == 1 for hit in row["recalls"].values())
+
+
 def test_planner_depth_measures_actual_search_and_insertion_order():
     report = planner_depth()
     rows = report["results"]
