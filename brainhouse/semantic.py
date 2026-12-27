@@ -66,7 +66,9 @@ class SemanticIndex:
         self._encode = encoder
         self._vectors: dict[int, tuple[bytes, tuple[float, ...]]] = {}
 
-    def similarities(self, query: str, documents: Sequence[tuple[int, str]]) -> list[float]:
+    def similarities(
+        self, query: str, documents: Sequence[tuple[int, str]], *, cache_updates: bool = True
+    ) -> list[float]:
         # Keep a fingerprint instead of retaining a second copy of every source text.
         cached = {}
         missing = []
@@ -89,8 +91,9 @@ class SemanticIndex:
             sum(a * b for a, b in zip(query_vector, cached[node_id], strict=True))
             for node_id, _ in documents
         ]
-        for node_id, fingerprint in missing:
-            self._vectors[node_id] = (fingerprint, cached[node_id])
+        if cache_updates:
+            for node_id, fingerprint in missing:
+                self._vectors[node_id] = (fingerprint, cached[node_id])
         return scores
 
     def discard(self, node_id: int) -> None:

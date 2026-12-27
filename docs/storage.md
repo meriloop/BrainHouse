@@ -41,7 +41,10 @@ with TemporaryDirectory() as root, Agent(House(root).apartment("planner")) as ag
 The two records initially tie on “Pilot opens”. The earlier ID wins the tie.
 The ordinary Friday lookup then gives the second record an advantage.
 Inspection can still call the encoder, warm its in-memory cache and change
-`last_retrieval`. Opening an agent still initializes its SQLite schema.
+`last_retrieval`. Inside a caller's open transaction it uses that snapshot
+without committing it, caching new document vectors or advancing the cursor
+for committed replacements. A rolled-back replacement ID can be reused.
+Opening an agent still initializes its SQLite schema.
 
 Set `Agent(home, lexical_floor=0.15)` to require a raw lexical cosine above
 0.15 in addition to the weighted score cutoff. A frequently recalled record
@@ -212,6 +215,11 @@ normal recall. The same applies to episodes that cite that episode, recursively.
 New similarity links skip these records. The check follows local IDs in
 insertion order and leaves the original episode and its references intact.
 Use [read_episode](council.md#inspect-the-original-recall) for historical review.
+
+Repeated inspections on one connection reuse the set of episode IDs with
+replaced sources. Local writes and commits from other connections invalidate
+that set on the next check. Open transactions bypass it. Ordinary recall can
+change weights and trigger a fresh check. Closing the connection clears it.
 
 This is conservative. Retrieving a fact does not prove it affected the decision.
 Conversely, a date copied from a peer, a skill or an untracked older episode may

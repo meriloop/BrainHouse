@@ -385,6 +385,79 @@ def test_cache_tracks_current_facts_without_losing_history(tmp_path):
         assert len(agent.fact_history(current)) == 33
 
 
+def test_rolled_back_replacement_cannot_hide_a_committed_revision(tmp_path):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home, encoder=lambda batch: [[1]] * len(batch)) as reader, Agent(home) as writer:
+        first = reader.learn("first")
+        second = reader.learn("second")
+        episode = reader.learn(
+            "earlier decision",
+            "episode",
+            meta={"proposal_sources": [{"id": second, "score": 1}]},
+        )
+        brain = reader.brain
+        reader.recall("query", reinforce=False)
+        before = brain._index._vectors.copy()
+        brain.db.execute("BEGIN")
+        tentative = brain._insert("draft", "fact", None, replaces=first)
+        assert {h["id"] for h in reader.recall("query", reinforce=False)} == {
+            second,
+            episode,
+            tentative,
+        }
+        assert brain.db.in_transaction
+        assert brain._index._vectors == before
+        brain.db.rollback()
+
+        # The other connection reuses the same ID but replaces another fact.
+        committed = writer.correct_fact(second, "final")
+        assert committed == tentative
+        assert {h["id"] for h in reader.recall("query", reinforce=False)} == {first, committed}
+        assert set(brain._index._vectors) == {first, committed}
+        assert reader.read_episode(episode)["has_replaced_source"] is True
+
+
+def test_episode_cache_tracks_local_and_external_changes_and_rollback(tmp_path, monkeypatch):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home) as reader, Agent(home) as writer:
+        fact = reader.learn("pilot Monday")
+        meta = {"proposal_sources": [{"id": fact, "score": 1}]}
+        episode = reader.learn("pilot Monday", "episode", meta=meta)
+        brain = reader.brain
+        scans = []
+        scan = brain._scan_outdated_episodes
+
+        def count_scans():
+            scans.append(1)
+            return scan()
+
+        monkeypatch.setattr(brain, "_scan_outdated_episodes", count_scans)
+        for _ in range(2):
+            assert not reader.read_episode(episode)["has_replaced_source"]
+            assert len(reader.recall("pilot", reinforce=False)) == 2
+        assert len(scans) == 1
+
+        brain.db.execute("BEGIN")
+        brain._insert("draft", "fact", None, replaces=fact)
+        assert reader.read_episode(episode)["has_replaced_source"] is True
+        brain.db.rollback()
+        assert reader.read_episode(episode)["has_replaced_source"] is False
+        brain.db.execute("BEGIN")
+        assert reader.read_episode(episode)["has_replaced_source"] is False
+        new = writer.correct_fact(fact, "pilot Friday")
+        # The open read transaction still sees the older SQLite snapshot.
+        assert reader.read_episode(episode)["has_replaced_source"] is False
+        brain.db.commit()
+        assert reader.read_episode(episode)["has_replaced_source"] is True
+        late = reader.learn("pilot Monday", "episode", meta=meta)
+        assert reader.read_episode(late)["has_replaced_source"] is True
+        count = len(scans)
+        brain.db.execute("PRAGMA query_only=ON")
+        assert [hit["id"] for hit in reader.recall("pilot", reinforce=False)] == [new]
+        assert len(scans) == count
+    assert brain._episode_cache is None
+
+
 def test_filtered_recall_evicts_only_external_replacements(tmp_path):
     home = House(tmp_path).apartment("team")
     batches = []

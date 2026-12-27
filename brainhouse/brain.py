@@ -103,13 +103,16 @@ class Brain:
             id INTEGER PRIMARY KEY, ts REAL, etype TEXT, situation TEXT,
             action TEXT, outcome TEXT, consolidated INTEGER DEFAULT 0);
         """)
+        self._episode_cache: tuple[tuple[int, int], frozenset[int]] | None = None
         if self._index is not None:
             self._revision_cursor = self.db.execute(
                 "SELECT COALESCE(MAX(next_id), 0) FROM fact_revisions"
             ).fetchone()[0]
 
     def _discard_replaced_vectors(self) -> None:
-        if self._index is None:
+        # A rollback can free a tentative replacement ID for another writer.
+        # Only advance the cursor for committed replacements.
+        if self._index is None or self.db.in_transaction:
             return
         # Replacement IDs are increasing and indexed. Include other connections'
         # corrections, even when the current query was filtered to another kind.
@@ -124,12 +127,22 @@ class Brain:
             for nid in self._outdated_episodes():
                 self._index.discard(nid)
 
-    def _outdated_episodes(self) -> set[int]:
+    def _outdated_episodes(self) -> frozenset[int]:
+        # total_changes tracks this connection. data_version tracks commits on
+        # other connections. A transaction can have a private or older snapshot.
+        if self.db.in_transaction:
+            return self._scan_outdated_episodes()
+        version = (self.db.total_changes, self.db.execute("PRAGMA data_version").fetchone()[0])
+        if self._episode_cache is None or self._episode_cache[0] != version:
+            self._episode_cache = (version, self._scan_outdated_episodes())
+        return self._episode_cache[1]
+
+    def _scan_outdated_episodes(self) -> frozenset[int]:
         """Follow recorded local references, never infer dependencies from prose."""
         outdated = {nid for (nid,) in self.db.execute("SELECT previous_id FROM fact_revisions")}
         episodes = set()
         if not outdated:
-            return episodes
+            return frozenset()
         # Valid references point backwards. One ascending pass covers chains
         # of episodes, including decisions saved after a concurrent correction.
         for nid, raw in self.db.execute(
@@ -147,7 +160,7 @@ class Brain:
             if any(ref["id"] in outdated for ref in refs):
                 episodes.add(nid)
                 outdated.add(nid)
-        return episodes
+        return frozenset(episodes)
 
     def log_event(
         self, etype: str, situation: str, action: str, outcome: str | None = None
@@ -397,7 +410,11 @@ class Brain:
         similarities = None
         if self._index is not None:
             try:
-                similarities = self._index.similarities(query, [(r[0], r[2]) for r in rows])
+                similarities = self._index.similarities(
+                    query,
+                    [(r[0], r[2]) for r in rows],
+                    cache_updates=not self.db.in_transaction,
+                )
             except Exception:
                 # A failed batch must never mix scores from different spaces.
                 self._index.clear()
@@ -467,6 +484,7 @@ class Brain:
         )
 
     def close(self) -> None:
+        self._episode_cache = None
         if self._index is not None:
             self._index.clear()
         self.db.close()
