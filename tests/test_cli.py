@@ -16,6 +16,7 @@ from brainhouse import experiment, retrieval_probe, studio
         (studio.main, ["--mode", "fixture-only"]),
         (studio.main, ["--mo", "local"]),
         (experiment.main, ["--l"]),
+        (experiment.main, ["--local", "--allow-abstention"]),
         (experiment.main, ["--unknown", "fixture-only"]),
         (experiment.main, ["--local", "--compare-arbiters", "fixture-only", "--omit-limit"]),
         (retrieval_probe.main, ["--fixture-only"]),

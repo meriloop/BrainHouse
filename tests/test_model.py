@@ -176,6 +176,28 @@ def test_reject_unstructured_model_output(endpoint, content):
     assert "discard-me" not in str(exc.value)
 
 
+def test_only_local_assessment_accepts_explicit_abstention(endpoint):
+    model = PilotModel("local", endpoint.origin, "fixture")
+    with pytest.raises(ValueError):
+        PilotModel("cloud", "https://example.invalid", "fixture").assess("pilot")
+    with pytest.raises(ValueError):
+        model.count("assess", "pilot")
+    assert not endpoint.calls
+    missing = '{"count": null}'
+    endpoint.replies = [missing, missing, '{"count":0}', None, '{"count":null,"extra":1}']
+    with pytest.raises(ProviderError):
+        model.count("synthesize", "pilot")
+    assert model.assess("pilot") is None
+    assert model.assess("pilot") == 0
+    for _ in range(2):
+        with pytest.raises(ProviderError) as exc:
+            model.assess("pilot")
+        assert exc.value.reason == "invalid"
+    instructions = [payload["messages"][0]["content"] for _, _, payload in endpoint.calls]
+    assert "null" not in instructions[0]
+    assert all("or null" in instruction for instruction in instructions[1:])
+
+
 def test_truncated_response_with_parseable_json_cannot_be_a_decision(endpoint):
     model = PilotModel("local", endpoint.origin, "fixture")
     data = json.dumps({"choices": [{"message": {"content": '{"count":7}'}}]}).encode()

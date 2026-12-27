@@ -24,16 +24,24 @@ _INSTRUCTIONS = {
     "critique": "Review the peer proposal. Return your own recommended upper bound.",
     "revise": "Reconsider your proposal after the review. Return the revised count.",
     "synthesize": "Decide the largest invitation count that respects both team limits.",
+    "assess": "Decide the largest invitation count that respects both team limits.",
 }
 
 
 def pilot_messages(stage: str, prompt: str) -> list[dict[str, str]]:
     """Build the two message bodies shared by transport and input accounting."""
+    response = "an integer from 0 to 999"
+    if stage == "assess":
+        response += (
+            " when both support and servers have a unique current reading, "
+            "or null if either current reading is missing or ambiguous"
+        )
     system = (
         "You are in a capacity planning council. "
         + _INSTRUCTIONS[stage]
         + ' Reply only with a JSON object containing one field "count", '
-        "an integer from 0 to 999. No commentary, markup or reasoning."
+        + response
+        + ". No commentary, markup or reasoning."
     )
     return [
         {"role": "system", "content": system},
@@ -138,6 +146,20 @@ class PilotModel:
 
     def count(self, stage: str, prompt: str) -> int:
         """Accept only a bounded public number. Ignore all provider metadata."""
+        if stage == "assess":
+            raise ValueError("Use assess for optional planner answers")
+        result = self._request(stage, prompt)
+        if result is None:
+            raise ProviderError("Missing count", stage, "invalid")
+        return result
+
+    def assess(self, prompt: str) -> int | None:
+        """Only the local omission experiment permits an explicit abstention."""
+        if self.mode != "local":
+            raise ValueError("Assessment requires a local provider")
+        return self._request("assess", prompt)
+
+    def _request(self, stage: str, prompt: str) -> int | None:
         origin = urlsplit(self.origin)
         connection = HTTPSConnection if self.mode == "cloud" else HTTPConnection
         headers = {"Content-Type": "application/json"}
@@ -186,6 +208,10 @@ class PilotModel:
                     raise ValueError
                 content = choice["message"]["content"]
                 if isinstance(content, str):
+                    if stage == "assess" and re.fullmatch(
+                        r'\s*\{\s*"count"\s*:\s*null\s*\}\s*', content
+                    ):
+                        return None
                     match = re.fullmatch(
                         r'\s*\{\s*"count"\s*:\s*(0|[1-9][0-9]{0,2})\s*\}\s*', content
                     )

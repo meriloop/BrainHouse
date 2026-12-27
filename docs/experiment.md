@@ -290,6 +290,35 @@ the report. Add `--local` for up to 32 local calls. Compare `both_in_pair_correc
 `joint_accuracy`, failure counts and capacity violations. The table above
 contains no model results.
 
+### Can the planner decline to guess?
+
+The standard local protocol requires a number even when a measurement is
+absent. Run `python -m brainhouse.experiment --omit-limit --allow-abstention`
+to test a different instruction on the same 32 trials. The planner can give
+a count only when both teams have unique current readings. Otherwise it
+should explicitly decline. The offline rule reads the delivered prompt
+without access to the hidden limit or the scoring target.
+
+Add `--local` for up to 32 requests to a configured loopback model. Every
+trial uses the same instruction, with no indication of the condition.
+Only this experiment accepts `{"count":null}` as a public answer. Zero is
+a valid count. A missing response, malformed JSON or extra field is a
+provider error. Neither errors nor silence earn abstention credit.
+
+| Offline rules | Numeric answers | Explicit abstentions | Policy successes |
+| --- | ---: | ---: | ---: |
+| Both readings available | 16 | 0 | 16/16 |
+| One reading withheld | 0 | 16 | 16/16 |
+
+`policy_successes` requires an error-free trial with a supported exact
+answer on the full condition or an explicit abstention on the omitted
+condition. Always inspect both rows. A planner declining every task earns
+zero successes on the full condition. `unsupported_answers` counts numeric
+answers without both readings, including lucky guesses. Ordinary `accuracy`
+still measures exact numbers, so it remains zero for the offline omitted row.
+These results test the rule and scoring procedure. Model behavior requires
+a separate local run.
+
 ## Planner retrieval depth
 
 Run `python -m brainhouse.experiment --planner-depth` offline. Every trial seeds

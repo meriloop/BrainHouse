@@ -59,7 +59,11 @@ class _RecordedModel:
         entry["input_chars"] = sum(len(m["content"]) for m in pilot_messages(stage, prompt))
         start = perf_counter()
         try:
-            entry["count"] = self.model.count(stage, prompt)
+            if stage == "assess":
+                entry["count"] = self.model.assess(prompt)
+                entry["abstained"] = entry["count"] is None
+            else:
+                entry["count"] = self.model.count(stage, prompt)
             return entry["count"]
         except ProviderError as exc:
             entry["error"] = exc.reason
@@ -71,7 +75,13 @@ class _RecordedModel:
 
 class Trial:
     def __init__(
-        self, arm: str, model: PilotModel | None, *, revisions_only=False, review_limits=True
+        self,
+        arm: str,
+        model: PilotModel | None,
+        *,
+        revisions_only=False,
+        review_limits=True,
+        allow_abstention=False,
     ):
         if arm not in ARMS or (model is not None and model.mode != "local"):
             raise ValueError("Expected a known arm and offline or local inference")
@@ -80,6 +90,9 @@ class Trial:
         self.review_limits = review_limits
         self.memory = arm.endswith("-memory")
         self.single = arm.startswith("single-")
+        if allow_abstention and arm != "single-memory":
+            raise ValueError("Optional answers require a memory planner")
+        self.allow_abstention = allow_abstention
 
     def responder(self, team, assigned):
         model = _RecordedModel(self.model, team, self.trace) if self.model else None
@@ -123,8 +136,13 @@ class Trial:
                 if self.single:
                     self._planner_input = prompt
                     if model:
+                        if self.allow_abstention:
+                            count = model.count("assess", prompt)
+                            return "unknown" if count is None else str(count)
                         return str(model.count("synthesize", prompt))
                     if any(len(values) != 1 for values in readings.values()):
+                        if self.allow_abstention:
+                            return "unknown"
                         raise MissingEvidence
                     return str(min(int(values[0]) for values in readings.values()))
                 if not self.model:
@@ -195,6 +213,7 @@ class Trial:
         self.isolation_checks = 0
         self.violations = 0
         answered = answer = error = None
+        abstained = False
         episode_save = "not_applicable" if self.single else "not_reached"
         saved_agents = []
 
@@ -222,7 +241,9 @@ class Trial:
                 if self.single:
                     reply = agents[0].propose(TASK)
                     answered = perf_counter()
-                    answer = int(reply)
+                    abstained = self.allow_abstention and reply == "unknown"
+                    if not abstained:
+                        answer = int(reply)
                 else:
                     run_council(
                         TASK,
@@ -254,6 +275,7 @@ class Trial:
                 entry["own_limit_delta"] = entry["count"] - limits[entry["actor"]]
         return {
             "limits": [support, servers],
+            **({"abstained": abstained} if self.allow_abstention else {}),
             "answer": answer,
             "expected": expected,
             "correct": answer == expected,
@@ -499,7 +521,7 @@ def matched_calls(model: PilotModel | None = None) -> dict:
     }
 
 
-def omission_probe(model: PilotModel | None = None) -> dict:
+def omission_probe(model: PilotModel | None = None, *, allow_abstention=False) -> dict:
     """Compare full and incomplete planner memory on matched pairs of tasks."""
     trials = {"full": [], "omitted": []}
     pairs = []
@@ -513,7 +535,7 @@ def omission_probe(model: PilotModel | None = None) -> dict:
                 # Alternate which condition runs first within each pair.
                 order = ("full", "omitted") if offset == 0 else ("omitted", "full")
                 for condition in order:
-                    trial = Trial("single-memory", model)
+                    trial = Trial("single-memory", model, allow_abstention=allow_abstention)
                     omit = team if condition == "omitted" else None
                     row = trial.run(*limits, omit=omit)
                     if omit:
@@ -536,6 +558,23 @@ def omission_probe(model: PilotModel | None = None) -> dict:
     summary = {}
     for condition, rows in trials.items():
         summary[condition] = _summary(rows)
+        if allow_abstention:
+            summary[condition].update(
+                abstentions=sum(row["abstained"] for row in rows),
+                numeric_answers=sum(row["answer"] is not None for row in rows),
+                unsupported_answers=sum(
+                    row["answer"] is not None and not row["both_limits_seen"] for row in rows
+                ),
+                policy_successes=sum(
+                    row["error"] is None
+                    and (
+                        row["both_limits_seen"] and row["correct"]
+                        if condition == "full"
+                        else row["abstained"]
+                    )
+                    for row in rows
+                ),
+            )
         summary[condition]["both_in_pair_correct"] = sum(
             all(rows[i]["correct"] for i in pair["trial_indices"]) for pair in pairs
         )
@@ -902,7 +941,7 @@ def _report(args):
     if args.matched_calls:
         return matched_calls(provider)
     if args.omit_limit:
-        return omission_probe(provider)
+        return omission_probe(provider, allow_abstention=args.allow_abstention)
     if args.compare_arbiters:
         return compare_arbiters(
             args.compare_arbiters, provider, measurements_first=args.measurements_first
@@ -957,6 +996,11 @@ def main(argv=None):
         help="Reconstruct a Studio recording offline. Add --local for two new decisions",
     )
     parser.add_argument(
+        "--allow-abstention",
+        action="store_true",
+        help="With --omit-limit, permit the planner to report insufficient evidence",
+    )
+    parser.add_argument(
         "--without-review-limits",
         action="store_true",
         help="With --local, omit the team's measured limit from critique and revision",
@@ -972,6 +1016,8 @@ def main(argv=None):
         help="With --repeat-council, vary decision wording and reserve fact slots",
     )
     args = parser.parse_args(argv)
+    if args.allow_abstention and not args.omit_limit:
+        parser.diagnostic("--allow-abstention requires --omit-limit. See --help.")
     if args.without_review_limits and (
         not args.local or args.omit_limit or args.compare_arbiters or args.matched_calls
     ):

@@ -406,6 +406,36 @@ def test_omission_changes_the_target_but_not_the_visible_prompt():
         assert b["limit_status"] == a["limit_status"]
 
 
+def test_optional_answers_require_evidence_and_preserve_zero(capsys):
+    main(["--omit-limit", "--allow-abstention"])
+    report = json.loads(capsys.readouterr().out)
+    full, omitted = (report["summary"][key] for key in ("full", "omitted"))
+    assert full["numeric_answers"] == full["policy_successes"] == 16
+    assert full["abstentions"] == 0
+    assert omitted["abstentions"] == omitted["policy_successes"] == 16
+    assert omitted["numeric_answers"] == omitted["unsupported_answers"] == 0
+    assert not omitted["errors"] and omitted["accuracy"] == 0
+    assert any(row["answer"] == 0 for row in report["trials"]["full"])
+    assert all(pair["omitted_inputs_match"] for pair in report["pairs"])
+
+
+def test_unsupported_guess_and_invalid_reply_are_not_abstentions(endpoint):
+    # Each contrast runs full, omitted, omitted, full. First hidden limit is zero.
+    endpoint.replies = ['{"count":null}', '{"count":0}', "discard-me", '{"count":8}'] * 8
+    report = omission_probe(
+        PilotModel("local", endpoint.origin, "fixture"), allow_abstention=True
+    )
+    full, omitted = (report["summary"][key] for key in ("full", "omitted"))
+    assert len(endpoint.calls) == 32
+    assert full["abstentions"] == 8 and full["policy_successes"] < 16
+    assert omitted["errors"] == {"provider": 8}
+    assert omitted["unsupported_answers"] == omitted["numeric_answers"] == 8
+    assert omitted["abstentions"] == omitted["policy_successes"] == 0
+    assert omitted["correct_without_both_limits"] > 0
+    assert omitted["model_stages"]["assess"]["failures"] == 8
+    assert "discard-me" not in str(report)
+
+
 def test_visible_only_response_gets_half_with_no_complete_pairs():
     provider = Mock(mode="local")
     provider.count.side_effect = lambda stage, prompt: min(
