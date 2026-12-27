@@ -4,10 +4,13 @@ import argparse
 import json
 import os
 from collections import Counter
+from contextlib import closing
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from . import Agent, House, LocalEncoder
+from .brain import Brain, _WORD
 from .semantic import Encoder
 
 FACTS = {
@@ -38,6 +41,102 @@ RELATED_MISSING = (
     ("Why was the release date changed?", None),
     ("How much do bicycle repairs cost at the workshop?", None),
 )
+
+
+# Record, direct question, paraphrase, missing detail, unrelated question.
+OVERLAP_CASES = (
+    (
+        "The observatory closes at midnight.",
+        "When does the observatory close?",
+        "When does stargazing end?",
+        "How old is the observatory?",
+        "Who painted the sunset?",
+    ),
+    (
+        "Fresh towels are in the blue cabinet.",
+        "Where are fresh towels stored?",
+        "Where can I find clean linens?",
+        "How many fresh towels are available?",
+        "How far is the coast?",
+    ),
+    (
+        "The north bridge reopens on Friday.",
+        "When will the north bridge reopen?",
+        "When can traffic cross the river again?",
+        "Who designed the north bridge?",
+        "Who hosts the music festival?",
+    ),
+    (
+        "Museum entry costs eight credits.",
+        "How much does museum entry cost?",
+        "What is the admission fee for the gallery?",
+        "What time does the museum open?",
+        "When does it rain?",
+    ),
+    (
+        "The bakery sells rye bread on Sundays.",
+        "Which days does the bakery sell rye bread?",
+        "When are dark loaves available?",
+        "Where is the bakery?",
+        "What are the rules for voting?",
+    ),
+    (
+        "Store spare batteries in drawer six.",
+        "Which drawer holds spare batteries?",
+        "Where are the replacement cells kept?",
+        "How long do spare batteries last?",
+        "How big is the moon?",
+    ),
+)
+
+
+def _compare_overlap(facts, queries):
+    cases = []
+    for query, expected in queries:
+        with closing(Brain(Path(":memory:"))) as brain:
+            labels = {brain.add(text, "fact"): label for label, text in facts.items()}
+            hits = brain.recall(query, k=len(labels))
+        words = {w.lower() for w in _WORD.findall(query)}
+        filtered = [
+            hit for hit in hits if any(w.lower() in words for w in _WORD.findall(hit["text"]))
+        ]
+        cases.append(
+            {
+                "query": query,
+                "expected": expected,
+                "baseline": [labels[h["id"]] for h in hits[:3]],
+                "overlap": [labels[h["id"]] for h in filtered[:3]],
+            }
+        )
+    summary = {}
+    for key in ("baseline", "overlap"):
+        summary[key] = sum(
+            not case[key] if case["expected"] is None else case["expected"] in case[key]
+            for case in cases
+        )
+    return {
+        "successes": summary,
+        "returned": {key: sum(len(case[key]) for case in cases) for key in summary},
+        "cases": cases,
+    }
+
+
+def word_overlap() -> dict:
+    """Paired top-three retrieval or empty-list counts, without running an encoder."""
+    facts = {str(i): row[0] for i, row in enumerate(OVERLAP_CASES)}
+    groups = {
+        "original": _compare_overlap(FACTS, [q for q in QUERIES if q[1] is not None]),
+        "original_missing": _compare_overlap(
+            FACTS, [q for q in QUERIES + RELATED_MISSING if q[1] is None]
+        ),
+    }
+    for column, name in enumerate(("direct", "paraphrase", "related_missing", "unrelated"), 1):
+        queries = [
+            (row[column], str(i) if column <= 2 else None)
+            for i, row in enumerate(OVERLAP_CASES)
+        ]
+        groups[name] = _compare_overlap(facts, queries)
+    return {"facts": facts, "original_facts": FACTS, "groups": groups}
 
 
 def probe(
@@ -133,7 +232,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Compare lexical floors only, ignoring encoder settings",
     )
+    parser.add_argument(
+        "--word-overlap",
+        action="store_true",
+        help="Compare lexical results with and without a shared-word requirement",
+    )
     args = parser.parse_args()
+    if args.word_overlap:
+        if args.corrections or args.lexical_sweep:
+            parser.error("Run --word-overlap as a standalone comparison")
+        print(json.dumps(word_overlap(), indent=2))
+        raise SystemExit
     if args.lexical_sweep:
         print(json.dumps(lexical_sweep(corrections=args.corrections), indent=2))
         raise SystemExit

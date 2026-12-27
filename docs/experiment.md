@@ -179,6 +179,30 @@ An empty search measures retrieval behavior. It does not establish whether
 an answering model would abstain. Test on independent questions before
 changing a deployment's default.
 
+## Shared-word control
+
+Run `python -m brainhouse.retrieval_probe --word-overlap` on its own.
+Each question gets a fresh in-memory store. Both columns use the same
+lexical ranking. The second keeps only records sharing at least one
+lowercased word with the question, including common words such as “the”.
+Both lists are truncated to three **after** filtering. No model runs.
+
+| Question group | Measure | Default | Shared word required |
+| --- | --- | ---: | ---: |
+| Original answerable | Target in top three | 4/6 | 3/6 |
+| Original missing, both groups | Empty list | 0/8 | 0/8 |
+| New direct questions | Target in top three | 6/6 | 6/6 |
+| New paraphrases | Target in top three | 1/6 | 1/6 |
+| New missing detail on a familiar topic | Empty list | 0/6 | 0/6 |
+| New unrelated questions | Empty list | 1/6 | 1/6 |
+
+The new set has six different records and four questions per record.
+The filter reduced returned records from 62 to 50 across the 24 questions.
+It did not improve the number of correct retrievals or empty lists.
+On the original set it lost the library record for the borrowing question.
+This small English comparison leaves the default search unchanged. The JSON
+includes both rankings for every question so individual changes are visible.
+
 ## Control for explicit corrections
 
 Run `python -m brainhouse.retrieval_probe --corrections` to compare the original

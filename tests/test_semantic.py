@@ -211,3 +211,28 @@ def test_sweep_keeps_missing_answer_groups_separate():
     assert rows[2]["original"]["scores"]["lexical"]["hit_at_3"] == 2 / 6
     assert rows[2]["original"]["scores"]["lexical"]["empty_at_3"] == 1
     assert rows[2]["related_missing"]["scores"]["lexical"]["empty_at_3"] == 1 / 6
+
+
+def test_shared_word_control_preserves_paired_questions_and_rank_order():
+    from brainhouse.retrieval_probe import word_overlap
+
+    report = word_overlap()
+    groups = report["groups"]
+    assert groups["original"]["successes"] == {"baseline": 4, "overlap": 3}
+    assert groups["original_missing"]["successes"] == {"baseline": 0, "overlap": 0}
+    for name, count in {
+        "direct": 6,
+        "paraphrase": 1,
+        "related_missing": 0,
+        "unrelated": 1,
+    }.items():
+        assert len(groups[name]["cases"]) == 6
+        assert groups[name]["successes"] == {"baseline": count, "overlap": count}
+    for name, group in groups.items():
+        facts = report["original_facts" if name.startswith("original") else "facts"]
+        for case in group["cases"]:
+            words = set(case["query"].lower().rstrip("?").split())
+            for label in case["overlap"]:
+                assert words.intersection(facts[label].lower().rstrip(".").split())
+            retained = [label for label in case["baseline"] if label in case["overlap"]]
+            assert retained == case["overlap"][: len(retained)]
