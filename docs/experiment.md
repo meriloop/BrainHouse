@@ -413,6 +413,32 @@ They do not establish an optimal depth for other tasks or semantic encoders.
 If an old fact has actually been superseded, use
 [`correct_fact`](storage.md) to exclude it from future recall.
 
+### Two records across the entire council
+
+The same command includes a `two_record_budget` control on the eight original
+pairs in both insertion orders. The single planner can retrieve two records
+from one store. Each council member can retrieve one from its own store.
+Both arms start with the same four facts in total and use hashed search.
+
+| Search | Planner correct | Council correct | Planner calls | Council calls |
+| --- | ---: | ---: | ---: | ---: |
+| Full task | 0/16 | 2/16 | 16 | 41 |
+| Objective only | 15/16 | 15/16 | 16 | 106 |
+| Full task, exclude archived records | 16/16 | 16/16 | 16 | 112 |
+
+Every unsuccessful trial stopped with `missing_evidence` before a numeric
+answer. A failed first proposal skips the second agent, so `skipped` cannot
+tell us what that agent would have found. With the shorter query both arms
+missed the same case, Support 25 and Servers 12 in reverse insertion order.
+No wrong numbers or isolation violations were observed.
+
+The third condition rejects records whose text begins with `Archived `
+before ranking. It uses a known label and never reads the expected count.
+This assumes reliable labels. The small difference on the full task arises
+before debate, when the stores are searched separately. Only the maximum
+number of retrieved records is matched. Calls count offline responses,
+including failed attempts. No model requests are made.
+
 ## Studio retrieval depth
 
 Run `python -m brainhouse.experiment --studio-depth` offline. The paired

@@ -210,7 +210,15 @@ class Trial:
         return agents
 
     def run(
-        self, support, servers, *, omit=None, recall_k=None, recall_query=None, reverse=False
+        self,
+        support,
+        servers,
+        *,
+        omit=None,
+        recall_k=None,
+        recall_query=None,
+        reverse=False,
+        recall_policy=None,
     ):
         if omit is not None and not (self.single and self.memory and omit in ARCHIVE):
             raise ValueError("Omission requires a team and the single-memory arm")
@@ -251,7 +259,7 @@ class Trial:
             start = perf_counter()
             try:
                 if self.single:
-                    reply = agents[0].propose(TASK)
+                    reply = agents[0].propose(TASK, recall_policy=recall_policy)
                     answered = perf_counter()
                     abstained = self.allow_abstention and reply == "unknown"
                     if not abstained:
@@ -261,6 +269,7 @@ class Trial:
                         TASK,
                         agents,
                         arbitrate=timed_arbiter,
+                        recall_policy=recall_policy,
                         on_episode=lambda name, _: saved_agents.append(name),
                     )
                     episode_save = "confirmed"
@@ -671,6 +680,36 @@ def _depth_cell(suite, cases, reverse, query, k, mode):
     }
 
 
+def _two_record_budget():
+    """Match total proposal slots, not response calls or store partitioning."""
+    current = RecallPolicy(accept=lambda kind, text: not text.startswith("Archived "))
+    report = {}
+    for name, transform, policy in (
+        ("task", None, None),
+        ("objective", lambda _: OBJECTIVE, None),
+        ("exclude_archive", None, current),
+    ):
+        groups = {}
+        for arm, k in (("single-memory", 2), ("council-memory", 1)):
+            rows = []
+            for reverse in (False, True):
+                for pair in CASES:
+                    row = Trial(arm, None).run(
+                        *pair,
+                        recall_k=k,
+                        reverse=reverse,
+                        recall_query=transform,
+                        recall_policy=policy,
+                    )
+                    if row["cleanup_failed"] or row["error"] in ("storage", "storage_setup"):
+                        raise OSError("Trial storage unavailable")
+                    row["reverse"] = reverse
+                    rows.append(row)
+            groups[arm] = {"k": k, "summary": _summary(rows), "rows": rows}
+        report[name] = groups
+    return report
+
+
 def planner_depth():
     """Run fully seeded planners with different search budgets and insertion orders."""
     boundaries = [(n, n + step) for n in (1, 7, 16, 24, 33, 64, 127, 998) for step in (-1, 1)]
@@ -681,7 +720,13 @@ def planner_depth():
                 for k in range(1, 5):
                     results.append(_depth_cell(suite, cases, reverse, query, k, "hashed"))
                 words.append(_depth_cell(suite, cases, reverse, query, 2, "words"))
-    return {"mode": "rules", "seeded_per_trial": 4, "results": results, "two_slot_words": words}
+    return {
+        "mode": "rules",
+        "seeded_per_trial": 4,
+        "results": results,
+        "two_slot_words": words,
+        "two_record_budget": _two_record_budget(),
+    }
 
 
 def _same_recording(actual, expected):

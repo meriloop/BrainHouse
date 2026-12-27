@@ -149,6 +149,7 @@ def test_varied_councils_keep_room_for_measurements_and_a_decision():
 
 def test_planner_depth_measures_actual_search_and_insertion_order():
     report = planner_depth()
+    check_two_record_budget(report["two_record_budget"])
     rows = report["results"]
     assert sum(row["trials"] for row in rows) == 384
     assert report["seeded_per_trial"] == 4
@@ -179,6 +180,38 @@ def test_planner_depth_measures_actual_search_and_insertion_order():
         else:
             assert word["correct"] == word["trials"]
             assert word["abstentions"] == word["archives_seen"] == 0
+
+
+def check_two_record_budget(report):
+    cases = [(list(pair), reverse) for reverse in (False, True) for pair in CASES]
+    for method, single, council, calls in (
+        ("task", 0, 2, 41),
+        ("objective", 15, 15, 106),
+        ("exclude_archive", 16, 16, 112),
+    ):
+        for arm, k, correct in (("single-memory", 2, single), ("council-memory", 1, council)):
+            group = report[method][arm]
+            assert group["k"] == k
+            rows, summary = group["rows"], group["summary"]
+            assert [(r["limits"], r["reverse"]) for r in rows] == cases
+            assert summary["calls"] == (16 if k == 2 else calls)
+            assert summary["model_requests"] == summary["violations"] == 0
+            assert summary["wrong_answers"] == 0
+            assert sum(r["correct"] for r in rows) == correct
+            for row in rows:
+                assert row["facts_seen"] <= 2
+                if row["both_limits_seen"]:
+                    assert row["answer"] == min(row["limits"])
+                    assert row["error"] is None
+                else:
+                    assert row["answer"] is None and row["error"] == "missing_evidence"
+                if k == 1:
+                    assert row["isolation_checks"] == row["facts_seen"]
+                    assert len(row["positions"]["revise"]) == (2 if row["correct"] else 0)
+            if method == "objective":
+                assert [(r["limits"], r["reverse"]) for r in rows if not r["correct"]] == [
+                    ([25, 12], True)
+                ]
 
 
 def test_two_slots_can_drop_a_stored_limit_even_when_copying_would_be_exact():
