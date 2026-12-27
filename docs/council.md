@@ -547,6 +547,28 @@ after inspecting the copies. A detected write, even to an unrelated record,
 can cause a conservative refusal. The check gives no lock across stores.
 Serialize decisions with writes if the result must remain valid during use.
 
+### Check the history behind a decision
+
+If the same agents worked together over several rounds, use
+`read_round_decision(key, members, expected_task=task, verify_history=True)`
+before reusing a result. The default checks the selected round and each
+participant's local dependencies. The extra check follows every cited
+episode to its round and checks **all participants** in that round too.
+Each earlier round may have its own task, but its copies must agree on the
+task and a nonblank decision. The reader visits each linked round once.
+
+For example, after Support corrects 12 to 3, Servers might still recall
+the original vote for 12. A new decision for 3 can have two locally current
+copies. With history verification, the reader declines that new decision
+because the first vote has an outdated Support copy. If neither agent
+recalled the old vote, the same correction does not block the new decision.
+
+Use this option with a known, stable roster and a round key for every cited
+episode. An unkeyed episode, missing copy, conflicting record or dependency
+cycle returns `None`. The check follows recorded references only. It cannot
+tell whether a recalled source changed the answer or identify participants
+omitted by the caller. It does not retire records or change future searches.
+
 ## Observe a live session
 
 Pass `observe=events.append` to `run_council` to collect event dictionaries.

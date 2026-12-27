@@ -423,6 +423,23 @@ class Brain:
         ).fetchone()
         return row[0] if row else None
 
+    def _source_rounds(self, ids: tuple[int, ...]) -> set[UUID]:
+        """Resolve local episode references without exposing keys in reports."""
+        keys = set()
+        for (raw,) in self.db.execute(
+            """SELECT r.round_id FROM json_each(?) AS refs
+               JOIN nodes AS n ON n.id=refs.value
+               LEFT JOIN council_rounds AS r ON r.episode_id=n.id
+               WHERE n.kind='episode'""",
+            (json.dumps(ids),),
+        ):
+            if not isinstance(raw, bytes) or len(raw) != 16:
+                raise ValueError("Missing or invalid source round")
+            key = UUID(bytes=raw)
+            _round_key(key)
+            keys.add(key)
+        return keys
+
     def episode_sources(self, episode_id: int) -> list[dict] | None:
         """Read ranked proposal references without reinforcement. None means unrecorded."""
         if type(episode_id) is not int or not 0 < episode_id < 2**63:

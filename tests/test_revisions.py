@@ -263,6 +263,14 @@ def test_inspect_round_after_delayed_peer_retirement(tmp_path, facts_only):
             require_current_sources=True,
         )
         assert result["synthesis"] == "Invite 3 users."
+        assert (
+            read_round_decision(second, [owner, peer], expected_task="Pilot capacity")
+            == result["synthesis"]
+        )
+        strict = read_round_decision(
+            second, [owner, peer], expected_task="Pilot capacity", verify_history=True
+        )
+        assert strict == (result["synthesis"] if facts_only else None)
 
     with Agent(owner.home) as east, Agent(peer.home) as west:
         west.retire_episode(west.episode_for_round(first))
@@ -1196,3 +1204,68 @@ def test_correction_probe_keeps_original_control():
         if after["expected"] == "update":
             assert before["ranked"][:2] == ["launch", "update"]
             assert after["ranked"][0] == "update"
+
+
+def _save_reference(agent, key, task, source):
+    return agent.learn(
+        json.dumps({"task": task, "synthesis": task + " decision"}),
+        "episode",
+        round_id=key,
+        meta={"proposal_sources": [{"id": source, "score": 1}]},
+    )
+
+
+def test_verify_history_follows_alternating_peer_dependencies(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, second, last = uuid4(), uuid4(), uuid4()
+    with Agent(house.apartment("east")) as east, Agent(house.apartment("west")) as west:
+        a, b = east.learn("east"), west.learn("west")
+        west.learn("offset")
+        _save_reference(east, first, "first", a)
+        earlier = _save_reference(west, first, "first", b)
+        middle = _save_reference(east, second, "second", a)
+        _save_reference(west, second, "second", earlier)
+        _save_reference(east, last, "last", middle)
+        _save_reference(west, last, "last", b)
+
+    with Agent(east.home) as east, Agent(west.home) as west:
+        members = [east, west]
+        for agent in members:
+            agent.brain.db.execute("PRAGMA query_only=ON")
+        assert (
+            read_round_decision(last, members, expected_task="last", verify_history=True)
+            == "last decision"
+        )
+        with Agent(east.home) as writer:
+            writer.retire_episode(writer.episode_for_round(first))
+        assert read_round_decision(last, members, expected_task="last") == "last decision"
+        assert (
+            read_round_decision(last, members, expected_task="last", verify_history=True)
+            is None
+        )
+        with pytest.raises(TypeError, match="verify_history"):
+            read_round_decision(last, members, expected_task="last", verify_history=1)
+
+
+@pytest.mark.parametrize("defect", ["unkeyed", "missing", "cycle", "conflict"])
+def test_verify_history_rejects_unconfirmed_dependencies(tmp_path, defect):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    parent, last = uuid4(), uuid4()
+    with Agent(house.apartment("east")) as east, Agent(house.apartment("west")) as west:
+        a, b = east.learn("east"), west.learn("west")
+        old = _save_reference(east, None if defect == "unkeyed" else parent, "first", a)
+        _save_reference(east, last, "last", old)
+        latest = _save_reference(west, last, "last", b)
+        if defect == "cycle":
+            _save_reference(west, parent, "first", latest)
+        elif defect == "conflict":
+            _save_reference(west, parent, "different", b)
+        assert read_round_decision(last, [east, west], expected_task="last") == "last decision"
+        assert (
+            read_round_decision(last, [east, west], expected_task="last", verify_history=True)
+            is None
+        )

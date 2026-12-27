@@ -3,6 +3,7 @@
 import inspect
 import json
 from collections.abc import Callable
+from graphlib import CycleError, TopologicalSorter
 from uuid import UUID
 
 from ._json import parse_wire_json
@@ -38,21 +39,43 @@ def _store_versions(members):
 
 
 def read_round_decision(
-    round_id: UUID, agents: list[Agent], *, expected_task: str
+    round_id: UUID, agents: list[Agent], *, expected_task: str, verify_history: bool = False
 ) -> str | None:
-    """Read the agreed synthesis for one externally selected round, or decline reuse."""
+    """Optionally require every cited round to be current across the same roster."""
+    if type(verify_history) is not bool:
+        raise TypeError("verify_history must be a boolean")
     task = _plain_text(expected_task, "expected task")
     members = _members(agents)
     before = _store_versions(members)
-    report, saved_task, synthesis = _inspect_round(round_id, members)
-    if saved_task != task or not synthesis or not synthesis.strip():
-        return None
-    if not all(row["status"] == "current" for row in report["participants"].values()):
-        return None
-    return synthesis if before == _store_versions(members) else None
+    _round_key(round_id)
+    pending = {round_id}
+    graph = {}
+    decision = None
+    while pending:
+        key = pending.pop()
+        parents = set() if verify_history else None
+        report, saved_task, synthesis = _inspect_round(key, members, parents)
+        if saved_task is None or not synthesis or not synthesis.strip():
+            return None
+        if not all(row["status"] == "current" for row in report["participants"].values()):
+            return None
+        if key == round_id:
+            if saved_task != task:
+                return None
+            decision = synthesis
+        if parents is not None:
+            graph[key] = parents
+            pending.update(parents - graph.keys())
+    if graph:
+        # Opposite local save orders can form a cycle across apartments.
+        try:
+            TopologicalSorter(graph).prepare()
+        except CycleError:
+            return None
+    return decision if before == _store_versions(members) else None
 
 
-def _inspect_round(round_id, members):
+def _inspect_round(round_id, members, parents=None):
     _round_key(round_id)
     participants = {}
     tasks, decisions = [], []
@@ -84,10 +107,17 @@ def _inspect_round(round_id, members):
             row["status"] = "untracked"
         elif not sources:
             row["status"] = "no_sources"
-        elif not agent.brain.sources_current(tuple(ref["id"] for ref in sources)):
-            row["status"] = "outdated"
         else:
+            ids = tuple(ref["id"] for ref in sources)
+            if not agent.brain.sources_current(ids):
+                row["status"] = "outdated"
+                continue
             row["status"] = "current"
+            if parents is not None:
+                try:
+                    parents.update(agent.brain._source_rounds(ids))
+                except ValueError:
+                    row["status"] = "invalid"
     complete = len(tasks) == len(members)
     report = {
         "participants": participants,
