@@ -24,6 +24,7 @@ SAMPLE = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.jso
         ("setup", "Temporary storage unavailable"),
         ("sources", "Cannot verify saved proposal sources"),
         ("cleanup", "Temporary replay files may remain"),
+        ("sources_cleanup", "Cannot verify saved proposal sources"),
     ],
 )
 def test_replay_failure_stops_before_requests(failure, message, tmp_path, monkeypatch, capsys):
@@ -41,15 +42,16 @@ def test_replay_failure_stops_before_requests(failure, message, tmp_path, monkey
         monkeypatch.setattr(
             "brainhouse.session.TemporaryDirectory", Mock(side_effect=OSError("discard-me"))
         )
-    if failure == "sources":
+    if failure in ("sources", "sources_cleanup"):
         monkeypatch.setattr("brainhouse.Agent.episode_sources", Mock(return_value=[]))
-    if failure == "cleanup":
+    if failure in ("cleanup", "sources_cleanup"):
         monkeypatch.setattr("brainhouse.session.TemporaryDirectory", FailingCleanup)
     with pytest.raises(SystemExit) as exc:
         main(["--local", "--compare-arbiters", str(path)])
     output = capsys.readouterr()
     assert exc.value.code == 2 and not output.out
     assert message in output.err
+    assert ("Temporary replay files may remain" in output.err) == failure.endswith("cleanup")
     assert "discard-me" not in output.err
     assert not model.mock_calls
 

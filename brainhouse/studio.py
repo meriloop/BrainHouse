@@ -19,6 +19,7 @@ from .session import (
     SourceMismatch,
     StorageCleanupError,
     StorageSetupError,
+    cleanup_failed,
     session,
 )
 
@@ -192,30 +193,33 @@ class Handler(BaseHTTPRequestHandler):
                 if model is not None:
                     model = replace(model, cancelled=self.disconnected)
                 session(**body, publish=self.publish, model=model)
-        except StorageCleanupError:
+        except (
+            StorageCleanupError,
+            SourceMismatch,
+            StorageSetupError,
+            sqlite3.Error,
+            ProviderError,
+        ) as exc:
+            cleanup = isinstance(exc, StorageCleanupError) or cleanup_failed(exc)
             if self.path == "/reference":
-                self.send_response(500)
-                self.send_header("X-BrainHouse-Cleanup", "failed")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+                if cleanup:
+                    self.send_response(500)
+                    self.send_header("X-BrainHouse-Cleanup", "failed")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    self.send_error(500)
             elif not self.disconnected():
-                self.publish({"stage": "error", "code": "cleanup"})
-        except (SourceMismatch, StorageSetupError, sqlite3.Error) as exc:
-            if self.path == "/reference":
-                self.send_error(500)
-            elif not self.disconnected():
-                code = "sources" if isinstance(exc, SourceMismatch) else "storage"
-                self.publish({"stage": "error", "code": code})
-        except ProviderError as exc:
-            if not self.disconnected():
-                self.publish(
-                    {
-                        "stage": "error",
-                        "code": "provider",
-                        "operation": exc.stage,
-                        "reason": exc.reason,
-                    }
-                )
+                error = {"stage": "error", "code": "storage"}
+                if isinstance(exc, StorageCleanupError):
+                    error["code"] = "cleanup"
+                elif isinstance(exc, SourceMismatch):
+                    error["code"] = "sources"
+                elif isinstance(exc, ProviderError):
+                    error.update(code="provider", operation=exc.stage, reason=exc.reason)
+                if cleanup_failed(exc):
+                    error["cleanup_failed"] = True
+                self.publish(error)
         except OSError:
             return
         except Exception:

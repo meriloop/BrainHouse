@@ -125,8 +125,10 @@ operating system reported an error removing the temporary house. Synthetic
 databases may remain on disk. Export still includes the full timeline.
 The warning stays out of the JSON. If cleanup fails while opening a file,
 Studio keeps the previous timeline and reports an import failure. You can
-retry without restarting Studio. An earlier failure during a run takes
-precedence over any subsequent cleanup error.
+retry without restarting Studio. If a model, storage or source check fails first,
+the live view keeps that error and adds **Temporary files may remain** when
+cleanup also fails. Neither error becomes a timeline event. After a disconnect,
+the server can no longer deliver a cleanup warning to that browser.
 
 **Stop** disconnects the live stream. **Replay** starts the captured sequence
 from the beginning. The button beside the slider changes to **Pause** during

@@ -371,13 +371,14 @@ $("controls").onsubmit=async e=>{
           $("notice").textContent="The save was verified, but temporary files may remain. Export JSON keeps the full timeline.";
           return state("Cleanup warning");
         }
+        const warning = frame.cleanup_failed === true ? " Temporary files may remain." : "";
         if(frame.code==="storage") {
           $("notice").textContent="Temporary memory failed."+
-            (started ? " Export JSON keeps the events received so far." : " No new timeline was created.");
+            (started ? " Export JSON keeps the events received so far." : " No new timeline was created.")+warning;
           return state("Storage error");
         }
         if(frame.code==="sources") {
-          $("notice").textContent="Saved decision or sources could not be verified. Export JSON keeps the discussion and decision.";
+          $("notice").textContent="Saved decision or sources could not be verified. Export JSON keeps the discussion and decision."+warning;
           return state("Source mismatch");
         }
         if(frame.code==="provider") {
@@ -385,7 +386,7 @@ $("controls").onsubmit=async e=>{
             frame.reason==="rejected" ? "Provider rejected the request." : "Model unavailable.";
           const stage = labels[frame.operation] || "Model";
           $("notice").textContent=stage+" · "+reason+
-            (started ? " Export JSON saves the events received before the error." : "");
+            (started ? " Export JSON saves the events received before the error." : "")+warning;
           return state("Model error");
         }
         if(!started) {

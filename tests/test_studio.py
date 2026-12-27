@@ -73,8 +73,9 @@ def test_cleanup_does_not_replace_stream_failure(monkeypatch):
         raise ConnectionAbortedError
 
     monkeypatch.setattr("brainhouse.session.TemporaryDirectory", FailingCleanup)
-    with pytest.raises(ConnectionAbortedError):
+    with pytest.raises(ConnectionAbortedError) as error:
         session(12, 25, disconnect)
+    assert error.value.__notes__ == ["Temporary house cleanup also failed."]
     assert cleanups == [True]
 
 

@@ -32,6 +32,7 @@ from .session import (
     SourceMismatch,
     StorageCleanupError,
     StorageSetupError,
+    cleanup_failed,
     seed_memory,
     session,
 )
@@ -1158,10 +1159,15 @@ def main(argv=None):
         report = _report(args)
     except StorageCleanupError:
         parser.diagnostic("Temporary replay files may remain after cleanup failed")
-    except SourceMismatch:
-        parser.diagnostic("Cannot verify saved proposal sources during replay")
-    except (OSError, sqlite3.DatabaseError, StorageSetupError):
-        parser.diagnostic("Temporary storage unavailable or cleanup failed")
+    except (SourceMismatch, OSError, sqlite3.DatabaseError, StorageSetupError) as exc:
+        reason = (
+            "Cannot verify saved proposal sources during replay"
+            if isinstance(exc, SourceMismatch)
+            else "Temporary storage unavailable or cleanup failed"
+        )
+        if cleanup_failed(exc):
+            reason += ". Temporary replay files may remain"
+        parser.diagnostic(reason)
     except ValueError as exc:
         parser.diagnostic(str(exc))
     print(json.dumps(report, indent=2))

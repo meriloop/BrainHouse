@@ -77,10 +77,9 @@ def test_failed_storage_setup_keeps_previous_export(studio_page, monkeypatch):
     expect(page.locator("#decision")).to_have_text("25")
 
 
-def test_cleanup_warning_keeps_verified_export_and_allows_retry(studio_page, monkeypatch):
+@pytest.fixture
+def failing_cleanup():
     from tempfile import TemporaryDirectory
-
-    from playwright.sync_api import expect
 
     class FailingCleanup(TemporaryDirectory):
         def cleanup(self):
@@ -88,11 +87,19 @@ def test_cleanup_warning_keeps_verified_export_and_allows_retry(studio_page, mon
             super().cleanup()
             raise PermissionError("discard-me")
 
+    return FailingCleanup
+
+
+def test_cleanup_warning_keeps_verified_export_and_allows_retry(
+    studio_page, monkeypatch, failing_cleanup
+):
+    from playwright.sync_api import expect
+
     page = studio_page
     source = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
     frames = json.loads(source.read_bytes())
     with monkeypatch.context() as patch:
-        patch.setattr("brainhouse.session.TemporaryDirectory", FailingCleanup)
+        patch.setattr("brainhouse.session.TemporaryDirectory", failing_cleanup)
         page.click("#run")
         expect(page.locator("#status")).to_have_text("Cleanup warning")
         expect(page.locator("#notice")).to_contain_text("temporary files may remain")
@@ -127,6 +134,40 @@ def test_cleanup_warning_keeps_verified_export_and_allows_retry(studio_page, mon
     page.click("#run")
     expect(page.locator("#status")).to_have_text("Complete")
     expect(page.locator("#decision")).to_have_text("25")
+
+
+def test_cleanup_warning_with_storage_error(studio_page, monkeypatch, failing_cleanup):
+    import sqlite3
+    from playwright.sync_api import expect
+    from brainhouse import Agent
+
+    def fail_write(*args, **kwargs):
+        raise sqlite3.OperationalError("synthetic-write-error")
+
+    page = studio_page
+    with monkeypatch.context() as patch:
+        patch.setattr("brainhouse.session.TemporaryDirectory", failing_cleanup)
+        patch.setattr(Agent, "learn", fail_write)
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Storage error")
+        expect(page.locator("#notice")).to_contain_text("Temporary files may remain")
+        expect(page.locator("#partial")).to_contain_text("Save unconfirmed")
+        with page.expect_download() as export:
+            page.click("#save")
+        recording = export.value.path()
+        assert len(json.loads(recording.read_bytes())) == 10
+        for marker in ("discard-me", "synthetic-write-error", "cleanup_failed"):
+            assert (
+                marker not in page.content() and marker.encode() not in recording.read_bytes()
+            )
+        with page.expect_response("**/reference") as response:
+            page.click("#example")
+        assert response.value.status == 500 and response.value.body() == b""
+        expect(page.locator("#notice")).to_contain_text("Temporary files may remain")
+        expect(page.locator("#decision")).to_have_text("12")
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Verified · partial")
+    expect(page.locator("#notice")).not_to_contain_text("Temporary files may remain")
 
 
 def test_partial_replay_does_not_repeat_failed_episode_write(studio_page, monkeypatch):
@@ -321,15 +362,20 @@ def test_example_failure_preserves_current_run(studio_page):
     assert kept[0]["limits"]["support"] == 40 and kept[0]["mode"] == "offline"
 
 
-def test_model_error_preserves_public_prefix(endpoint):
+@pytest.mark.parametrize("secondary", [False, True])
+def test_model_error_preserves_public_prefix(endpoint, monkeypatch, failing_cleanup, secondary):
     model = PilotModel("local", endpoint.origin, "synthetic-provider")
     endpoint.replies = ['{"count":15}', '{"count":25}', "invalid-test-output"]
     with open_studio(model) as page:
         from playwright.sync_api import expect
 
         status = page.locator("#status")
-        page.click("#run")
-        expect(status).to_have_text("Model error")
+        with monkeypatch.context() as patch:
+            if secondary:
+                patch.setattr("brainhouse.session.TemporaryDirectory", failing_cleanup)
+            page.click("#run")
+            expect(status).to_have_text("Model error")
+            assert ("Temporary files may remain" in page.inner_text("#notice")) == secondary
         expect(page.locator("#origin")).to_have_text("This session · Local model")
         expect(page.locator("#notice")).to_contain_text(
             "Review · Model returned an invalid count."

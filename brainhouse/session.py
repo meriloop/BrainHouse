@@ -46,6 +46,14 @@ class StorageCleanupError(OSError):
     """The disposable house could not be removed after closing its agents."""
 
 
+_CLEANUP_NOTE = "Temporary house cleanup also failed."
+
+
+def cleanup_failed(exc: BaseException) -> bool:
+    """Report a secondary failure without revealing OS error details."""
+    return _CLEANUP_NOTE in getattr(exc, "__notes__", ())
+
+
 def _temporary_house(stack: ExitStack) -> House:
     directory = TemporaryDirectory()
 
@@ -57,6 +65,7 @@ def _temporary_house(stack: ExitStack) -> House:
             # EndOfRecording is a successful short replay, not a failure.
             if exc is None or isinstance(exc, EndOfRecording):
                 raise StorageCleanupError("Temporary cleanup failed") from None
+            exc.add_note(_CLEANUP_NOTE)
         return False
 
     stack.push(remove_house)
