@@ -111,6 +111,19 @@ Record kinds are assigned by the application. An archived statement stored as
 a fact remains eligible until explicitly corrected. The selection only limits
 memory retrieval. It cannot filter the task, skill results or peer messages.
 
+## Repeated decisions
+
+By default, `Agent.recall()` and proposals return only the highest-ranked
+eligible episode for each exact stored text. A tie goes to the earlier local
+ID. Other copies receive no reinforcement and leave room for the next match.
+This also applies to custom episodes. Identical facts remain separate.
+
+The underlying decisions, IDs and source lists remain available through
+`read_episode()`. If identical text from different sources should count as
+separate evidence, set `distinct_episodes=False` on the agent. The lower-level
+`Brain.recall()` returns individual records unless explicitly passed
+`distinct_episodes=True`. See the [repeated council experiment](experiment.md#repeated-councils).
+
 ## Inspect the original recall
 
 Keep the agent name and episode ID together. The same ID in another apartment

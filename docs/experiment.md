@@ -204,6 +204,38 @@ Try setting both limits to **5** in [Studio](studio.md). The numeric record
 appears fourth for Support and third for Servers. The default five results
 include both. These ranks depend on the lexical encoder, wording and weights.
 
+## Repeated councils
+
+Run `python -m brainhouse.experiment --repeat-council` offline. For each of
+the eight original cases, run eight councils on the same question and limits.
+The experiment uses Studio's six records per agent, its question and the
+command-line pilot's numeric reviewers. Studio itself starts fresh each run.
+Connections reopen and reviewers restart every round. Persistent conditions
+keep their SQLite records and reinforcement between rounds, with no decay.
+
+| Policy | Correct | Missing capacity |
+| --- | ---: | ---: |
+| Fresh databases every round | 64/64 | 0 |
+| Retain history and return all copies | 40/64 | 24 |
+| Retain history and return distinct episodes | 64/64 | 0 |
+| Retain history and retrieve facts only | 64/64 | 0 |
+| Retain all copies with the shorter CLI task | 64/64 | 0 |
+
+In the all-copies condition the first five decisions were identical in each
+case. By round six those five episodes occupied every slot in Support's recall.
+The reviewer stopped without a numeric measurement. No new episode was saved.
+Rounds seven and eight still count toward the denominator. A null rank marks
+a missing measurement. An absent team in `recalls` means its turn never ran.
+
+With [distinct episodes](council.md#repeated-decisions), one past decision
+remained visible alongside the measurement. The facts-only control excluded
+all episodes. Both matched the fresh baseline. The final control used
+“Pilot capacity” throughout, changing both the search query and the task
+stored in every episode. The all-copies failure disappeared in these cases.
+This result concerns identical
+text. Different wording can still fill the available slots. The 64 rounds
+reuse eight tasks and do not measure independent model accuracy.
+
 ## Local model comparison
 
 After configuring a compatible [local provider](studio.md), use

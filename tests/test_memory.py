@@ -41,6 +41,35 @@ def test_paths(house):
         apt._path("../bob/brain.db")
 
 
+@pytest.mark.parametrize("semantic", [False, True])
+def test_repeated_episode_text_uses_one_slot_without_merging_sources(house, semantic):
+    home = house.apartment("planner")
+    encoder = (lambda batch: [[1]] * len(batch)) if semantic else None
+    with Agent(home, encoder=encoder) as agent:
+        fact = agent.learn("pilot")
+        older = agent.learn("pilot", "episode", meta={"proposal_sources": []})
+        refs = [{"id": fact, "score": 1.0}]
+        newer = agent.learn("pilot", "episode", meta={"proposal_sources": refs})
+        other = agent.learn("pilot")
+        assert [h["id"] for h in agent.recall("pilot", 3, reinforce=False)] == [
+            fact,
+            older,
+            other,
+        ]
+        db = agent.brain.db
+        with db:
+            db.execute("UPDATE nodes SET energy=1.5 WHERE id=?", (newer,))
+        assert [h["id"] for h in agent.recall("pilot", 3)] == [newer, fact, other]
+        assert db.execute("SELECT energy FROM nodes WHERE id=?", (older,)).fetchone() == (1,)
+        assert agent.episode_sources(newer) == refs
+        assert agent.episode_sources(older) == []
+    with Agent(home, distinct_episodes=False) as agent:
+        assert {h["id"] for h in agent.recall("pilot", kinds=("episode",))} == {older, newer}
+    with Agent(home) as agent:
+        agent.correct_fact(fact, "updated pilot")
+        assert [h["id"] for h in agent.recall("pilot", kinds=("episode",))] == [older]
+
+
 def test_reopen(house):
     with Agent(house.apartment("alice")) as alice, Agent(house.apartment("bob")) as bob:
         alice.learn("Kestrel launches on Tuesday.")

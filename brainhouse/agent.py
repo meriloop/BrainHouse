@@ -19,6 +19,7 @@ class Agent:
         recall_query: Callable[[str], str] | None = None,
         recall_k: int | None = None,
         recall_kinds: tuple[str, ...] | list[str] | None = None,
+        distinct_episodes: bool = True,
         encoder: Encoder | None = None,
         semantic_floor: float = 0.3,
         lexical_floor: float = 0.0,
@@ -27,6 +28,9 @@ class Agent:
             raise TypeError("recall_query must be callable")
         if recall_k is not None and (type(recall_k) is not int or recall_k < 0):
             raise ValueError("recall_k must be a nonnegative integer")
+        if type(distinct_episodes) is not bool:
+            raise TypeError("distinct_episodes must be a boolean")
+        self.distinct_episodes = distinct_episodes
         self.recall_query = recall_query
         self.recall_k = recall_k
         self.recall_kinds = normalize_kinds(recall_kinds)
@@ -66,7 +70,9 @@ class Agent:
         reinforce: bool = True,
     ) -> list[dict]:
         """Filter records before ranking. Use reinforce=False for inspection."""
-        return self.brain.recall(query, k, kinds=kinds, reinforce=reinforce)
+        return self.brain.recall(
+            query, k, kinds=kinds, reinforce=reinforce, distinct_episodes=self.distinct_episodes
+        )
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
         """Register a trusted function to run once during each proposal."""

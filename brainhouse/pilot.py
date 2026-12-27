@@ -11,6 +11,10 @@ from tempfile import TemporaryDirectory
 from . import Agent, House, run_council
 
 
+class MissingCapacity(ValueError):
+    """The proposal did not receive a numeric measurement."""
+
+
 class Reviewer:
     """Keep each responder's capacity private until its first proposal."""
 
@@ -21,7 +25,7 @@ class Reviewer:
         if stage == "propose":
             fact = re.search(r"^Pilot capacity: (\d+)$", prompt, re.MULTILINE)
             if not fact:
-                raise ValueError("Missing capacity measurement")
+                raise MissingCapacity("Missing capacity measurement")
             self.limit = int(fact[1])
             return f"cap={self.limit}"
         if stage == "critique":

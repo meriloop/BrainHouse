@@ -382,11 +382,14 @@ class Brain:
         kinds: tuple[str, ...] | list[str] | None = None,
         *,
         reinforce: bool = True,
+        distinct_episodes: bool = False,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
+        if type(distinct_episodes) is not bool:
+            raise TypeError("distinct_episodes must be a boolean")
         k = operator.index(k)
         kinds = normalize_kinds(kinds)
         if k < 1 or kinds == () or not query.strip():
@@ -448,7 +451,12 @@ class Brain:
                 if self.db.execute(revision_sql).fetchone() != revision:
                     outdated = self._outdated_episodes()
                     scored = [item for item in scored if item[1][0] not in outdated]
+            seen_episodes = set()
             for score, (nid, kind, text, _, _) in scored:
+                # Only the strongest eligible copy uses a slot and gains energy.
+                episode = distinct_episodes and kind == "episode"
+                if episode and text in seen_episodes:
+                    continue
                 # Another connection can replace a fact while the encoder runs.
                 if reinforce:
                     updated = self.db.execute(
@@ -464,6 +472,8 @@ class Brain:
                 ).fetchone():
                     continue
                 hits.append({"id": nid, "kind": kind, "text": text, "score": round(score, 3)})
+                if episode:
+                    seen_episodes.add(text)
                 if len(hits) == k:
                     break
         self._discard_replaced_vectors()

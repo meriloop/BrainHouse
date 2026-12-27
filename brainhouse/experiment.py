@@ -14,7 +14,7 @@ from time import perf_counter
 from . import Agent, House, run_council
 from .brain import Brain
 from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt, parse_wire_json
-from .pilot import Reviewer, decide
+from .pilot import MissingCapacity, Reviewer, decide
 from .session import TASK as STUDIO_TASK, RecordedModel, seed_memory, session
 
 CASES = ((12, 25), (25, 12), (20, 20), (0, 8), (61, 0), (999, 999), (4, 65), (88, 32))
@@ -506,10 +506,92 @@ def studio_depth(limits=range(1000)) -> dict:
     }
 
 
+def _repeat_case(pair, policy, rounds):
+    limits = dict(zip(("support", "servers"), pair, strict=True))
+    task = "Pilot capacity" if policy == "short_task" else STUDIO_TASK
+    rows = []
+    with TemporaryDirectory() as root:
+        targets = {}
+        saved = {team: set() for team in limits}
+        for turn in range(1, rounds + 1):
+            # Reopen both connections and recreate the responders every round.
+            fresh = policy == "fresh"
+            house = House(Path(root) / (str(turn) if fresh else "shared"))
+            with ExitStack() as stack:
+                agents = []
+                for name, limit in limits.items():
+                    agent = stack.enter_context(
+                        Agent(
+                            house.apartment(name),
+                            respond=Reviewer(),
+                            distinct_episodes=policy not in ("all", "short_task"),
+                            recall_kinds=("fact",) if policy == "facts" else None,
+                        )
+                    )
+                    if turn == 1 or fresh:
+                        seed_memory(agent.brain, name, limit)
+                        targets[name] = agent.brain.db.execute(
+                            "SELECT id FROM nodes WHERE kind='fact' AND text=?",
+                            (f"Pilot capacity: {limit}",),
+                        ).fetchone()[0]
+                        saved[name].clear()
+                    agents.append(agent)
+                events = []
+                try:
+                    result = run_council(task, agents, arbitrate=decide, observe=events.append)
+                except MissingCapacity:
+                    result = None
+                recalls = {}
+                for event in events:
+                    if event["stage"] == "recall":
+                        name = event["agent"]
+                        ids = [hit["id"] for hit in event["hits"]]
+                        target = targets[name]
+                        recalls[name] = {
+                            "rank": ids.index(target) + 1 if target in ids else None,
+                            "episodes": sum(nid in saved[name] for nid in ids),
+                        }
+                answer = None
+                if result is not None:
+                    answer = int(result["synthesis"].split()[1])
+                    for name, nid in result["episodes"].items():
+                        saved[name].add(nid)
+                rows.append(
+                    {
+                        "round": turn,
+                        "recalls": recalls,
+                        "answer": answer,
+                        "correct": answer == min(pair),
+                    }
+                )
+    return rows
+
+
+def repeated_council(cases=CASES, rounds=8):
+    """Measure how prior episodes compete with a fixed current measurement."""
+    cases = tuple(cases)
+    report = {"mode": "rules", "model_requests": 0, "policies": {}}
+    for policy in ("fresh", "all", "distinct", "facts", "short_task"):
+        runs = [
+            {"limits": pair, "rounds": _repeat_case(pair, policy, rounds)} for pair in cases
+        ]
+        rows = [row for run in runs for row in run["rounds"]]
+        report["policies"][policy] = {
+            "scheduled": len(rows),
+            "correct": sum(row["correct"] for row in rows),
+            "missing_capacity": sum(row["answer"] is None for row in rows),
+            "runs": runs,
+        }
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--local", action="store_true", help="Use up to 128 local model calls")
+    group.add_argument(
+        "--repeat-council", action="store_true", help="Test repeated councils offline"
+    )
     group.add_argument(
         "--studio-depth", action="store_true", help="Sweep studio recall offline"
     )
@@ -543,13 +625,20 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.error("--measurements-first requires --local and --compare-arbiters")
-    if (args.compare_arbiters or args.omit_limit) and (args.studio_depth or args.planner_depth):
-        parser.error("Depth sweeps run on their own")
+    if (args.compare_arbiters or args.omit_limit) and (
+        args.studio_depth or args.planner_depth or args.repeat_council
+    ):
+        parser.error("Offline sweeps run on their own")
     if args.revisions_only and not args.local:
         parser.error("--revisions-only requires --local")
-    if args.studio_depth or args.planner_depth:
-        print(json.dumps(studio_depth() if args.studio_depth else planner_depth(), indent=2))
-        raise SystemExit
+    for selected, sweep in (
+        (args.studio_depth, studio_depth),
+        (args.planner_depth, planner_depth),
+        (args.repeat_council, repeated_council),
+    ):
+        if selected:
+            print(json.dumps(sweep(), indent=2))
+            raise SystemExit
     try:
         provider = PilotModel.configured("local" if args.local else "offline")
         if args.omit_limit:

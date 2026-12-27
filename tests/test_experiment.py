@@ -12,10 +12,29 @@ from brainhouse.experiment import (
     evaluate,
     omission_probe,
     planner_depth,
+    repeated_council,
     studio_depth,
 )
 from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import session
+
+
+def test_past_councils_compete_for_a_fixed_number_of_slots():
+    report = repeated_council([(12, 25), (5, 5)])
+    assert report["model_requests"] == 0
+    policies = report["policies"]
+    for policy in ("fresh", "facts", "distinct"):
+        assert policies[policy]["correct"] == policies[policy]["scheduled"] == 16
+        assert policies[policy]["missing_capacity"] == 0
+    for run in policies["distinct"]["runs"]:
+        for row in run["rounds"][1:]:
+            assert all(hit["episodes"] == 1 for hit in row["recalls"].values())
+    normal, boundary = policies["all"]["runs"]
+    assert all(row["correct"] for row in policies["short_task"]["runs"][0]["rounds"])
+    assert policies["all"]["missing_capacity"] == 9
+    assert normal["rounds"][5]["recalls"] == {"support": {"rank": None, "episodes": 5}}
+    assert boundary["rounds"][2]["answer"] is None
+    assert policies["distinct"]["runs"][1]["rounds"][-1]["recalls"]["support"]["rank"] == 5
 
 
 def test_planner_depth_measures_actual_search_and_insertion_order():
