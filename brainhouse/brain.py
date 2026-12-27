@@ -112,10 +112,15 @@ class Brain:
         self, etype: str, situation: str, action: str, outcome: str | None = None
     ) -> None:
         """Record an event without calling a model."""
+        if len(action) > 120:
+            # Keep the existing text limit. The suffix also puts these labels
+            # outside the range of literal short actions and legacy prefixes.
+            digest = hashlib.blake2b(action.encode(), digest_size=16).hexdigest()
+            action = f"{action[:120]}…{digest}"
         with self.db:
             self.db.execute(
                 "INSERT INTO events(ts, etype, situation, action, outcome) VALUES(?,?,?,?,?)",
-                (time.time(), etype, situation[:200], action[:120], outcome),
+                (time.time(), etype, situation[:200], action, outcome),
             )
 
     def consolidate(self) -> int:

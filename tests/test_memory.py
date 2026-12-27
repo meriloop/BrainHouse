@@ -147,6 +147,28 @@ def test_patterns(house):
         assert {m["outcome"]: m["evidence_n"] for m in metadata} == {"ok": 2, "fail": 1}
 
 
+def test_long_actions_keep_separate_evidence_after_reopen(house):
+    home = house.apartment("planner")
+    prefix = "check " * 20
+    with Agent(home) as agent:
+        for label in ("", "north", "south"):
+            agent.brain.log_event("skill", "route", prefix + label, "ok")
+        assert agent.brain.consolidate() == 3
+
+    with Agent(home) as agent:
+        agent.brain.log_event("skill", "route", prefix + "north", "ok")
+        assert agent.brain.consolidate() == 0
+        db = agent.brain.db
+        actions = [row[0] for row in db.execute("SELECT action FROM events ORDER BY id")]
+        assert actions[0] == prefix
+        assert actions[1] == actions[3] != actions[2]
+        for action in actions:
+            assert "north" not in action and "south" not in action
+        rows = db.execute("SELECT text, meta FROM nodes ORDER BY id").fetchall()
+        assert [json.loads(meta)["evidence_n"] for _, meta in rows] == [1, 2, 1]
+        assert len({text for text, _ in rows}) == 3
+
+
 def test_council(house):
     calls = []
 

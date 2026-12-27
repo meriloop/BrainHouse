@@ -69,7 +69,15 @@ with TemporaryDirectory() as root, Agent(House(root).apartment("reviewer")) as a
     assert agent.brain.consolidate() == 0
 ```
 
-Consolidation groups events by action and outcome, retaining the first situation as an example. Repeated evidence strengthens that pattern. Only `ok` and `fail` generate patterns. Other events are marked processed.
+Consolidation groups events by action and outcome, retaining the first situation
+as an example (up to 200 characters). Repeated evidence strengthens that pattern.
+Only `ok` and `fail` generate patterns. Other events are marked processed.
+
+For actions longer than 120 characters, the event and pattern show the first
+120 characters followed by an ellipsis and a fingerprint of the full action.
+This keeps actions with the same prefix separate. Earlier versions discarded
+the suffix, so existing counts cannot be split retroactively. Use short,
+non-sensitive action names. Fingerprints do not protect confidential inputs.
 
 Call `sleep()` explicitly to consolidate and then multiply node energy by 0.98.
 It commits event processing, pattern updates, energy changes and link promotions
