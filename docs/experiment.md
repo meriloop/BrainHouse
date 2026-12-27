@@ -147,6 +147,37 @@ the report. Add `--local` for up to 32 local calls. Compare `both_in_pair_correc
 `joint_accuracy`, failure counts and capacity violations. The table above
 contains no model results.
 
+## Planner retrieval depth
+
+Run `python -m brainhouse.experiment --planner-depth` offline. Every trial seeds
+a fresh planner with all four records. The responder always receives the full
+task, including “Ignore archived limits.” Only the **search query** varies.
+`task` uses the whole instruction. `objective` drops the last sentence.
+The [agent options](council.md#separate-the-search-query-from-the-task)
+control query wording and the maximum number of retrieved records.
+
+The sweep uses the original eight cases and 16 additional cases where the two
+limits differ by one. It repeats each case with reversed insertion order.
+Each table cell counts correct rule decisions across those 48 runs.
+
+| Search query | Top 1 | Top 2 | Top 3 | Top 4 |
+| --- | ---: | ---: | ---: | ---: |
+| Full task | 0 | 0 | 47 | 48 |
+| Objective only | 0 | 47 | 47 | 48 |
+
+With two slots, the full query always retrieved one archive and one current
+record. The lexical encoder matches words and adjacent pairs, including words
+in negative instructions. Shortening the query freed a slot in 47 runs.
+The remaining failure occurred with Support 25 and Servers 12 in reverse
+order. The Support reading tied with both archives. Earlier IDs win ties.
+Inspect `misses` to see which team was missing at each depth. The planner
+declines to answer without both readings.
+
+These are repeated observations on synthetic data with fixed distractors.
+They do not establish an optimal depth for other tasks or semantic encoders.
+If an old fact has actually been superseded, use
+[`correct_fact`](storage.md) to exclude it from future recall.
+
 ## Studio retrieval depth
 
 Run `python -m brainhouse.experiment --studio-depth` offline. The paired

@@ -8,6 +8,47 @@ import pytest
 from brainhouse import Agent, House, run_council
 
 
+def test_proposal_search_preserves_task_and_only_cites_delivered_hits(tmp_path):
+    task = "Plan next week. Ignore archived limits."
+    queries, skills, prompts, events = [], [], [], []
+    house = House(tmp_path)
+
+    def search(text):
+        queries.append(text)
+        return "shift roster"
+
+    def respond(stage, prompt):
+        if stage == "propose":
+            prompts.append(prompt)
+        return stage
+
+    with (
+        Agent(
+            house.apartment("east"), respond=respond, recall_query=search, recall_k=1
+        ) as east,
+        Agent(house.apartment("west"), respond=respond, recall_k=0) as west,
+    ):
+        east.learn("shift roster from yesterday")
+        chosen = east.learn("shift roster")
+        east.add_skill("check", lambda text: skills.append(text) or "ok")
+        west.learn(task)
+        result = run_council(task, [east, west], arbitrate=respond, observe=events.append)
+        assert queries == skills == [task]
+        assert all(task in prompt for prompt in prompts)
+        assert "shift roster" in prompts[0] and "yesterday" not in prompts[0]
+        assert prompts[1].count(task) == 1
+        assert "shift roster" not in str(events)
+        assert [r["id"] for r in east.episode_sources(result["episodes"]["east"])] == [chosen]
+        assert west.episode_sources(result["episodes"]["west"]) == []
+        assert len(east.recall("shift roster", reinforce=False)) == 2
+
+
+@pytest.mark.parametrize("bad", [-1, True, 1.5])
+def test_invalid_proposal_depth(tmp_path, bad):
+    with pytest.raises(ValueError):
+        Agent(House(tmp_path).apartment("planner"), recall_k=bad)
+
+
 def test_event_order_and_sources(tmp_path):
     house = House(tmp_path)
     events = []

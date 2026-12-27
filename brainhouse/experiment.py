@@ -22,7 +22,8 @@ CASES = ((12, 25), (25, 12), (20, 20), (0, 8), (61, 0), (999, 999), (4, 65), (88
 CONTRASTS = ((0, 8, 61), (4, 12, 25), (20, 32, 65), (25, 88, 999))
 ARCHIVE = {"support": 17, "servers": 43}
 ARMS = ("single-context", "single-memory", "council-context", "council-memory")
-TASK = "Pilot capacity: maximize invitations subject to current limits. Ignore archived limits."
+OBJECTIVE = "Pilot capacity: maximize invitations subject to current limits."
+TASK = OBJECTIVE + " Ignore archived limits."
 CURRENT = re.compile(r"^Pilot capacity for (support|servers): ([0-9]+)$", re.MULTILINE)
 
 
@@ -129,7 +130,9 @@ class Trial:
             return str(_RecordedModel(self.model, "arbiter", self.trace).count(stage, prompt))
         return decide(stage, prompt).split()[1]
 
-    def run(self, support, servers, *, omit=None):
+    def run(
+        self, support, servers, *, omit=None, recall_k=None, recall_query=None, reverse=False
+    ):
         if omit is not None and not (self.single and self.memory and omit in ARCHIVE):
             raise ValueError("Omission requires a team and the single-memory arm")
         self._planner_input = None
@@ -153,11 +156,14 @@ class Trial:
                 ]
                 agent = stack.enter_context(
                     Agent(
-                        house.apartment(name), respond=self.responder(name, assigned, excluded)
+                        house.apartment(name),
+                        respond=self.responder(name, assigned, excluded),
+                        recall_k=recall_k,
+                        recall_query=recall_query,
                     )
                 )
                 if self.memory:
-                    for line in assigned:
+                    for line in reversed(assigned) if reverse else assigned:
                         # Withhold the record before retrieval. Keep it in the
                         # expected set so coverage still counts its absence.
                         if omit and line == facts[omit][0]:
@@ -342,6 +348,42 @@ def omission_probe(model: PilotModel | None = None) -> dict:
     }
 
 
+def planner_depth():
+    """Run fully seeded planners with different search budgets and insertion orders."""
+    boundaries = [(n, n + step) for n in (1, 7, 16, 24, 33, 64, 127, 998) for step in (-1, 1)]
+    results = []
+    for suite, cases in (("original", CASES), ("one_apart", boundaries)):
+        for reverse in (False, True):
+            for query, transform in (("task", None), ("objective", lambda _: OBJECTIVE)):
+                for k in range(1, 5):
+                    rows = [
+                        Trial("single-memory", None).run(
+                            *pair, recall_k=k, recall_query=transform, reverse=reverse
+                        )
+                        for pair in cases
+                    ]
+                    results.append(
+                        {
+                            "suite": suite,
+                            "reverse": reverse,
+                            "query": query,
+                            "k": k,
+                            "trials": len(rows),
+                            "correct": sum(row["correct"] for row in rows),
+                            "current_seen": sum(row["current_seen"] for row in rows),
+                            "archives_seen": sum(
+                                row["facts_seen"] - row["current_seen"] for row in rows
+                            ),
+                            "misses": [
+                                {"limits": row["limits"], "status": row["limit_status"]}
+                                for row in rows
+                                if not row["both_limits_seen"]
+                            ],
+                        }
+                    )
+    return {"mode": "rules", "seeded_per_trial": 4, "results": results}
+
+
 def _same_recording(actual, expected):
     # Browser exports serialize whole-valued floats as integers. Booleans must
     # never stand in for a number, even though Python compares True equal to 1.
@@ -471,6 +513,11 @@ if __name__ == "__main__":
     group.add_argument(
         "--studio-depth", action="store_true", help="Sweep studio recall offline"
     )
+    group.add_argument(
+        "--planner-depth",
+        action="store_true",
+        help="Compare planner search queries and depths offline",
+    )
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
         "--omit-limit",
@@ -496,12 +543,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.error("--measurements-first requires --local and --compare-arbiters")
-    if (args.compare_arbiters or args.omit_limit) and args.studio_depth:
-        parser.error("The Studio depth sweep runs on its own")
+    if (args.compare_arbiters or args.omit_limit) and (args.studio_depth or args.planner_depth):
+        parser.error("Depth sweeps run on their own")
     if args.revisions_only and not args.local:
         parser.error("--revisions-only requires --local")
-    if args.studio_depth:
-        print(json.dumps(studio_depth(), indent=2))
+    if args.studio_depth or args.planner_depth:
+        print(json.dumps(studio_depth() if args.studio_depth else planner_depth(), indent=2))
         raise SystemExit
     try:
         provider = PilotModel.configured("local" if args.local else "offline")

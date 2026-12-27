@@ -43,6 +43,34 @@ with TemporaryDirectory() as root:
 - The caller receives `proposals`, `critiques`, `finals`, `synthesis` and a mapping of agent names to local `episodes` IDs. Each agent records the task, its own revision, incoming critiques and the common synthesis. Future recall can include these episodes.
 - An agent runs all registered skills on the task during proposal generation. Register trusted functions only. Their output goes to that agent’s responder and may reach the other participants through the proposal.
 
+## Separate the search query from the task
+
+By default each proposal searches for the full task and retrieves up to five
+records. If the task includes instructions that can attract irrelevant records,
+pass a trusted local function as `recall_query` and set a proposal budget with
+`recall_k`. The function receives the task once per proposal. The responder and
+skills still receive the original task. Explicit `agent.recall()` calls retain
+their own query and depth.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House
+
+with TemporaryDirectory() as root, Agent(
+    House(root).apartment("planner"),
+    recall_query=lambda task: task.removesuffix(" Ignore archived limits."),
+    recall_k=2,
+    respond=lambda stage, prompt: prompt,
+) as planner:
+    planner.learn("Pilot capacity for support: 12")
+    task = "Pilot capacity. Ignore archived limits."
+    assert task in planner.propose(task)
+```
+
+A zero budget returns no memory records. An empty query also returns no hits.
+Check the [planner depth experiment](experiment.md#planner-retrieval-depth)
+before choosing a short query. Removing a phrase can also remove useful context.
+
 ## Inspect the original recall
 
 Keep the agent name and episode ID together. The same ID in another apartment

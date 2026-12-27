@@ -16,10 +16,18 @@ class Agent:
         persona: str = "",
         *,
         respond: Respond | None = None,
+        recall_query: Callable[[str], str] | None = None,
+        recall_k: int | None = None,
         encoder: Encoder | None = None,
         semantic_floor: float = 0.3,
         lexical_floor: float = 0.0,
     ):
+        if recall_query is not None and not callable(recall_query):
+            raise TypeError("recall_query must be callable")
+        if recall_k is not None and (type(recall_k) is not int or recall_k < 0):
+            raise ValueError("recall_k must be a nonnegative integer")
+        self.recall_query = recall_query
+        self.recall_k = recall_k
         self.home = apartment
         self.name = apartment.tenant_id
         self.persona = persona
@@ -53,7 +61,13 @@ class Agent:
         self.skills[name] = fn
 
     def propose(self, task: str, *, on_recall: Callable[[list], None] | None = None) -> str:
-        hits = self.recall(task)
+        """Search with the optional query transform but keep the original task intact."""
+        query = task if self.recall_query is None else self.recall_query(task)
+        if not isinstance(query, str):
+            raise TypeError("Expected a text search query")
+        hits = (
+            self.recall(query) if self.recall_k is None else self.recall(query, self.recall_k)
+        )
         notes = [hit["text"] for hit in hits]
         if on_recall:
             on_recall(proposal_references(hits))

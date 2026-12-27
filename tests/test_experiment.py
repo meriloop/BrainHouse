@@ -11,10 +11,31 @@ from brainhouse.experiment import (
     _summary,
     evaluate,
     omission_probe,
+    planner_depth,
     studio_depth,
 )
 from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import session
+
+
+def test_planner_depth_measures_actual_search_and_insertion_order():
+    report = planner_depth()
+    rows = report["results"]
+    assert sum(row["trials"] for row in rows) == 384
+    assert report["seeded_per_trial"] == 4
+    for row in rows:
+        assert row["current_seen"] + row["archives_seen"] == row["k"] * row["trials"]
+        assert row["correct"] == row["trials"] - len(row["misses"])
+        if row["k"] == 1:
+            assert row["correct"] == 0
+        if row["k"] == 4:
+            assert row["misses"] == []
+    two = [row for row in rows if row["k"] == 2]
+    assert sum(row["correct"] for row in two if row["query"] == "task") == 0
+    assert sum(row["correct"] for row in two if row["query"] == "objective") == 47
+    assert [row["misses"] for row in two if row["query"] == "objective" and row["misses"]] == [
+        [{"limits": [25, 12], "status": {"support": "missing", "servers": "present"}}]
+    ]
 
 
 def test_depth_matches_live_recall_and_counts_cross_pairs():
