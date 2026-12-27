@@ -546,6 +546,27 @@ def test_revisions_only_changes_just_the_final_council_request():
             assert row["answer"] == 14
 
 
+@pytest.mark.parametrize("include", [False, True])
+def test_untagged_reading_never_substitutes_for_a_team_record(monkeypatch, include):
+    recall = Agent.recall
+
+    def mixed(agent, query):
+        hits = recall(agent, query)
+        if agent.name == "servers":
+            return hits
+        return (hits if include else []) + [{"id": 8, "text": "Pilot capacity: 7", "score": 1}]
+
+    monkeypatch.setattr(Agent, "recall", mixed)
+    provider = Mock(mode="local")
+    provider.count.return_value = 12
+    row = Trial("council-memory", provider).run(12, 25)
+    assert row["both_limits_seen"] is include
+    assert row["arbiter_measurements"].get("support") == (12 if include else None)
+    expected = "12" if include else "unavailable"
+    for i in (2, 4):
+        assert f"measured capacity: {expected}." in provider.count.call_args_list[i].args[1]
+
+
 def test_ambiguous_or_missing_readings_are_not_guessed(monkeypatch):
     provider = Mock(mode="local")
     provider.count.return_value = 8

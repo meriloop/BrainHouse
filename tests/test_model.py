@@ -6,8 +6,23 @@ from threading import Event, Thread
 
 import pytest
 
-from brainhouse.model import PilotModel, ProviderError
+from brainhouse.model import ModelReviewer, PilotModel, ProviderError
 from brainhouse.studio import Studio
+
+
+def test_studio_only_carries_the_untagged_measurement():
+    from unittest.mock import Mock
+
+    model = Mock()
+    model.count.return_value = 22
+    reviewer = ModelReviewer(model, "support")
+    tagged = "Pilot capacity for support: 9"
+    reviewer("propose", "Pilot capacity: 0\n" + tagged)
+    assert reviewer.measurement == 0
+    reviewer("propose", tagged)
+    assert reviewer.measurement is None
+    reviewer("revise", "Review the proposal")
+    assert "measured capacity: unavailable." in model.count.call_args.args[1]
 
 
 def test_offline_ignores_environment(monkeypatch):

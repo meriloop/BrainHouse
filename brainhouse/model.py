@@ -15,6 +15,10 @@ from urllib.parse import urlsplit
 _LOCAL = re.compile(r"http://127[.]0[.]0[.]1(?::[0-9]{1,5})?/?")
 _CLOUD = re.compile(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/?")
 _MAX_BYTES = 65536
+TAGGED_CAPACITY = re.compile(
+    r"^Pilot capacity for (support|servers): ([0-9]{1,3})$", re.MULTILINE
+)
+STUDIO_CAPACITY = re.compile(r"^Pilot capacity: ([0-9]{1,3})$", re.MULTILINE)
 _INSTRUCTIONS = {
     "propose": "Return your team's measured capacity.",
     "critique": "Review the peer proposal. Return your own recommended upper bound.",
@@ -210,23 +214,32 @@ def decision_prompt(prompt: str, measurements: dict[str, int]) -> str:
 class ModelReviewer:
     """Keep peer review separate from the numeric evidence sent to arbitration."""
 
-    def __init__(self, model: CountProvider, team: str, *, review_limits: bool = True):
+    def __init__(
+        self,
+        model: CountProvider,
+        team: str,
+        *,
+        review_limits: bool = True,
+        tagged: bool = False,
+    ):
         self.model = model
         self.team = team
         self.review_limits = review_limits
+        self.tagged = tagged
         self.proposal = None
         self.measurement = None
 
     def __call__(self, stage: str, prompt: str) -> str:
         if stage == "propose":
             self.proposal = None
-            # Studio uses an untagged capacity line. Experiments tag the team
-            # and add archived distractors. Never infer a limit from the answer.
-            readings = re.findall(
-                rf"^Pilot capacity(?: for {re.escape(self.team)})?: ([0-9]{{1,3}})$",
-                prompt,
-                re.MULTILINE,
-            )
+            # Each caller has a distinct record format. Never fall back to the
+            # other format when the expected measurement is absent.
+            if self.tagged:
+                readings = [
+                    n for name, n in TAGGED_CAPACITY.findall(prompt) if name == self.team
+                ]
+            else:
+                readings = STUDIO_CAPACITY.findall(prompt)
             self.measurement = int(readings[0]) if len(readings) == 1 else None
         if stage == "critique":
             prompt = f"Your earlier proposal: {self.proposal} users.\n{prompt}"

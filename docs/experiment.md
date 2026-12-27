@@ -399,6 +399,11 @@ the team receives its original measured capacity and an instruction to
 stay within it. Only a single current reading in that team's proposal
 input qualifies. Missing or ambiguous evidence is marked unavailable.
 No peer memory or archived record is copied into this reminder.
+The paired experiment accepts only a numeric line tagged with the
+reviewer's own team, such as `Pilot capacity for support: 12`. Studio
+uses `Pilot capacity: 12` in separate team stores. The handoff reads
+only the format of the active protocol. A line in the other format cannot
+supply a missing measurement or invalidate a valid one.
 
 Compare the default local run with
 `python -m brainhouse.experiment --local --without-review-limits` (up to

@@ -15,6 +15,7 @@ from uuid import uuid4
 from . import Agent, House, RecallPolicy, run_council
 from ._cli import CommandParser
 from .brain import Brain
+from .model import TAGGED_CAPACITY as CURRENT
 from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt, parse_wire_json
 from .pilot import MissingCapacity, Reviewer, decide
 from .session import TASK as STUDIO_TASK, RecordedModel, StorageSetupError, seed_memory, session
@@ -26,7 +27,6 @@ ARCHIVE = {"support": 17, "servers": 43}
 ARMS = ("single-context", "single-memory", "council-context", "council-memory")
 OBJECTIVE = "Pilot capacity: maximize invitations subject to current limits."
 TASK = OBJECTIVE + " Ignore archived limits."
-CURRENT = re.compile(r"^Pilot capacity for (support|servers): ([0-9]{1,3})$", re.MULTILINE)
 TEAM_RECORD = re.compile(r"^(?:Archived )?pilot capacity for (support|servers):", re.I)
 
 
@@ -76,7 +76,7 @@ class Trial:
     def responder(self, team, assigned):
         model = _RecordedModel(self.model, team, self.trace) if self.model else None
         reviewer = (
-            ModelReviewer(model, team, review_limits=self.review_limits)
+            ModelReviewer(model, team, review_limits=self.review_limits, tagged=True)
             if model
             else Reviewer()
         )
