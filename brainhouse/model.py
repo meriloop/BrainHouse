@@ -130,8 +130,13 @@ class PilotModel:
         reason = "unavailable"
         try:
             with closing(connection(origin.hostname, origin.port, timeout=30)) as client:
-                if self.cancelled is not None and self.cancelled():
-                    raise ProviderError("Session stopped", stage)
+                if self.cancelled is not None:
+                    if self.cancelled():
+                        raise ProviderError("Session stopped", stage)
+                    # A connection or TLS handshake can outlast the browser session.
+                    client.connect()
+                    if self.cancelled():
+                        raise ProviderError("Session stopped", stage)
                 client.request("POST", "/v1/chat/completions", payload, headers)
                 with _interruptible(client.sock, self.cancelled):
                     with closing(client.getresponse()) as response:

@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
 from .model import PilotModel, ProviderError, parse_wire_json
-from .session import EndOfRecording, RecordedModel, SourceMismatch, session
+from .session import EndOfRecording, RecordedModel, SourceMismatch, StorageSetupError, session
 
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -138,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
                 if model is not None:
                     model = replace(model, cancelled=self.disconnected)
                 session(**body, publish=self.publish, model=model)
-        except (SourceMismatch, sqlite3.Error) as exc:
+        except (SourceMismatch, StorageSetupError, sqlite3.Error) as exc:
             if self.path == "/reference":
                 self.send_error(500)
             elif not self.disconnected():

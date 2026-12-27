@@ -189,6 +189,23 @@ def test_cloud_transport_is_explicit_and_redirect_is_not_followed(monkeypatch):
     transport.return_value.close.assert_called_once()
 
 
+def test_stop_during_connection_prevents_sending_prompt(endpoint, monkeypatch):
+    stopped = Event()
+    connect = HTTPConnection.connect
+
+    def stop_after_connect(client):
+        connect(client)
+        stopped.set()
+
+    monkeypatch.setattr(HTTPConnection, "connect", stop_after_connect)
+    endpoint.replies = ['{"count":12}']
+    model = PilotModel("local", endpoint.origin, "fixture", cancelled=stopped.is_set)
+    with pytest.raises(ProviderError, match="Session stopped"):
+        model.count("propose", "pilot")
+    assert stopped.is_set()
+    assert not endpoint.calls
+
+
 @pytest.mark.parametrize("stall", ["headers", "body"])
 def test_stop_interrupts_stalled_model_and_allows_next_session(endpoint, stall):
     endpoint.stall = stall

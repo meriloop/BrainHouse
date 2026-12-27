@@ -74,9 +74,11 @@ establish which agents finished writing, so the graph shows no decision node.
 This distinction survives reopening the file. Even a complete run uses
 temporary databases. Export the JSON to keep a copy after the session ends.
 
-If SQLite reports a **Storage error**, export the events already received
-before starting another run. A failure before the first event leaves the
-previous timeline in place. Studio omits database error text from the file.
+If Studio reports a **Storage error**, export the events already received
+before starting another run. If the temporary folder or database could not
+be created, no new timeline exists. **Export JSON** still refers to the
+previous timeline, if any. Check the displayed limits before exporting.
+Studio omits local paths and database error text from the file.
 
 **Stop** disconnects the live stream or pauses playback. The slider shows the graph
 as of the selected event. **Export JSON** saves the entire captured sequence, including
@@ -136,10 +138,12 @@ Each reply must contain a single JSON object such as `{"count":17}` in the assis
 content field. Only integers from 0 through 999 are accepted. The studio renders the
 numbers using fixed phrases. It preserves suboptimal answers and stops on malformed
 output without substituting a rule-based decision. The response limit is 64 KiB.
-The socket timeout is 30 seconds per blocking operation. Stop disconnects the browser.
-Studio interrupts a pending response read and prevents subsequent requests once
-it observes the disconnect. A provider may continue work on a request already
-received. A busy server leaves the previous timeline available for export. Recorded counts can be replayed and reopened offline.
+The socket timeout is 30 seconds per blocking operation. **Stop** disconnects
+the browser. A connection attempt already in progress may take time to finish.
+Studio checks for a disconnect both before connecting and again before sending
+the prompt. It also interrupts a pending response read. A provider may continue
+work on a request already received. A busy server leaves the previous timeline
+available for export. Recorded counts can be replayed and reopened offline.
 
 If **Model error** appears, check the stage and message below the timeline.
 A rejected request can indicate a configuration problem. An unavailable model

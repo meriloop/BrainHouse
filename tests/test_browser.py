@@ -47,6 +47,33 @@ def open_studio(model=None):
             thread.join()
 
 
+def test_failed_storage_setup_keeps_previous_export(studio_page, monkeypatch):
+    from playwright.sync_api import expect
+
+    def unavailable():
+        raise PermissionError("discard-me")
+
+    page = studio_page
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    page.fill("#support", "40")
+    with monkeypatch.context() as patch:
+        patch.setattr("brainhouse.session.TemporaryDirectory", unavailable)
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Storage error")
+        expect(page.locator("#notice")).to_contain_text("No new timeline")
+        expect(page.locator("#limits")).to_have_text("Support 12 · Servers 25")
+        expect(page.locator("#decision")).to_have_text("14")
+        expect(page.locator("body")).not_to_contain_text("discard-me")
+        with page.expect_download() as event:
+            page.click("#save")
+        assert json.loads(event.value.path().read_bytes()) == json.loads(recording.read_bytes())
+    page.click("#run")
+    expect(page.locator("#status")).to_have_text("Complete")
+    expect(page.locator("#decision")).to_have_text("25")
+
+
 def test_partial_replay_does_not_repeat_failed_episode_write(studio_page, monkeypatch):
     from playwright.sync_api import expect
 

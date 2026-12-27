@@ -37,6 +37,10 @@ class EndOfRecording(Exception):
     """A stopped pilot may contain fewer than seven public decisions."""
 
 
+class StorageSetupError(Exception):
+    """The temporary house could not be created before the first event."""
+
+
 class SourceMismatch(ValueError):
     """Stored proposal references could not be confirmed."""
 
@@ -123,16 +127,20 @@ def session(
     if any(type(n) is not int or not 0 <= n <= 999 for n in limits.values()):
         raise ValueError("Use whole numbers from 0 to 999")
     with ExitStack() as stack:
-        house = House(stack.enter_context(TemporaryDirectory()))
-        agents = [
-            stack.enter_context(
-                Agent(
-                    house.apartment(name),
-                    respond=ModelReviewer(model, name) if model else PilotReviewer(name),
+        try:
+            house = House(stack.enter_context(TemporaryDirectory()))
+            agents = [
+                stack.enter_context(
+                    Agent(
+                        house.apartment(name),
+                        respond=ModelReviewer(model, name) if model else PilotReviewer(name),
+                    )
                 )
-            )
-            for name in limits
-        ]
+                for name in limits
+            ]
+        except OSError:
+            # Socket errors from publish must still stop the stream immediately.
+            raise StorageSetupError("Temporary storage unavailable") from None
         sources = {a.name: seed_memory(a.brain, a.name, limits[a.name]) for a in agents}
         recalled = {}
 
