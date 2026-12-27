@@ -1,0 +1,4 @@
+include CONTRIBUTING.md README*.md
+include docs/*.md docs/house.png docs/studio.mp4
+include tests/test_*.py tools/release.py
+include brainhouse/web/*.css brainhouse/web/*.js brainhouse/web/*.html
