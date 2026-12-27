@@ -29,8 +29,11 @@ class Agent:
         """Register a trusted function to run once during each proposal."""
         self.skills[name] = fn
 
-    def propose(self, task: str) -> str:
-        notes = [hit["text"] for hit in self.recall(task)]
+    def propose(self, task: str, *, on_recall: Callable[[list], None] | None = None) -> str:
+        hits = self.recall(task)
+        notes = [hit["text"] for hit in hits]
+        if on_recall:
+            on_recall([{"id": h["id"], "score": h["score"]} for h in hits])
         for name, fn in self.skills.items():
             try:
                 notes.append(f"{name}: {fn(task)}")

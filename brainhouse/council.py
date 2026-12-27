@@ -1,17 +1,42 @@
 """A synchronous council with explicit handoffs between stages."""
 
 import json
+from collections.abc import Callable
 from .agent import Agent, Respond
 
 
-def run_council(task: str, agents: list[Agent], *, arbitrate: Respond) -> dict:
+def run_council(
+    task: str,
+    agents: list[Agent],
+    *,
+    arbitrate: Respond,
+    observe: Callable[[dict], None] | None = None,
+) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
     if len(agents) < 2 or len({a.name for a in agents}) != len(agents):
         raise ValueError("provide at least two agents with distinct names")
     if any(a.respond is None for a in agents):
         raise ValueError("all council members need response functions")
 
-    proposals = {a.name: a.propose(task) for a in agents}
+    sequence = 0
+
+    def emit(stage, **fields):
+        nonlocal sequence
+        if observe is not None:
+            sequence += 1
+            observe({"seq": sequence, "stage": stage, **fields})
+
+    emit("task", text=task)
+    proposals = {}
+    for a in agents:
+        if observe is None:
+            answer = a.propose(task)
+        else:
+            answer = a.propose(
+                task, on_recall=lambda hits, name=a.name: emit("recall", agent=name, hits=hits)
+            )
+        proposals[a.name] = answer
+        emit("propose", agent=a.name, text=answer)
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
     for critic in agents:
         for author, proposal in proposals.items():
@@ -20,20 +45,23 @@ def run_council(task: str, agents: list[Agent], *, arbitrate: Respond) -> dict:
                     "critique", task, f"Identify a weakness in {author}'s proposal.", proposal
                 )
                 critiques[author].append(f"{critic.name}: {review}")
+                emit("critique", agent=critic.name, target=author, text=review)
 
-    finals = {
-        a.name: a.ask(
+    finals = {}
+    for a in agents:
+        finals[a.name] = a.ask(
             "revise",
             task,
             "Revise your proposal and explain what changed.",
             proposals[a.name],
             *critiques[a.name],
         )
-        for a in agents
-    }
+        emit("revise", agent=a.name, text=finals[a.name])
     synthesis = arbitrate(
         "synthesize", f"{task}\nGive a decision and preserve dissent.\n" + json.dumps(finals)
     )
+    emit("synthesize", text=synthesis)
+    saved = {}
     for a in agents:
         episode = {
             "task": task,
@@ -41,7 +69,8 @@ def run_council(task: str, agents: list[Agent], *, arbitrate: Respond) -> dict:
             "critiques_received": critiques[a.name],
             "synthesis": synthesis,
         }
-        a.learn(json.dumps(episode, ensure_ascii=False), kind="episode")
+        saved[a.name] = a.learn(json.dumps(episode, ensure_ascii=False), kind="episode")
+    emit("saved", episodes=saved)
     return {
         "proposals": proposals,
         "critiques": critiques,
