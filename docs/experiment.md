@@ -485,17 +485,27 @@ fixture. It is not an estimate of the best setting on unseen data. See
 Run `python -m brainhouse.experiment --changing-limits` offline. One team
 keeps a limit of 5 or 25 for eight rounds. The other reports 0, 1, 2, 3, 4,
 5, 8, 12 against 5 or 0, 4, 8, 12, 20, 25, 32, 40 against 25. Swap the
-teams and run each sequence in both directions. All five policies use the
+teams and run each sequence in both directions. All six policies use the
 same eight sequences, Studio records, five retrieval slots and rule-based
 reviewers. No model runs.
 
-| Policy | Correct | Missing measurement | Rounds with conflicting history | Correct among those |
-| --- | ---: | ---: | ---: | ---: |
-| Fresh databases | 64 | 0 | 0 | 0 |
-| Distinct episodes | 30 | 34 | 48 | 15 |
-| Reserve four fact slots | 64 | 0 | 48 | 48 |
-| Retire the peer copy | 64 | 0 | 0 | 0 |
-| Facts only | 64 | 0 | 0 | 0 |
+| Policy | Correct | Missing measurement | History seen | Conflicting history | Correct with conflict |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh databases | 64 | 0 | 0 | 0 | 0 |
+| Distinct episodes | 30 | 34 | 56 | 48 | 15 |
+| Reserve four fact slots | 64 | 0 | 56 | 48 | 48 |
+| Retire the peer copy | 64 | 0 | 0 | 0 | 0 |
+| Facts only | 64 | 0 | 0 | 0 | 0 |
+| Short search query | 64 | 0 | 0 | 0 | 0 |
+
+The `short_query` comparison changes only the search text relative to
+`distinct`. Both reviewers still receive the full Studio task, and the
+original task stays in each saved decision. For this fixed template,
+`Agent(..., recall_query=lambda _: "Pilot capacity")` brought the
+measurement into view in all 64 rounds. Episodes were eligible but never
+reached the top five. A task that needs a previous decision could suffer
+from that tradeoff. Reserving four fact slots kept the same accuracy and
+exposed history in all 56 rounds after the first round of each sequence.
 
 Persistent policies correct the changing team's own measurement. Its prior
 decision cites the old fact and leaves recall. The other team has no such
@@ -504,7 +514,11 @@ the [previous round](council.md#recover-after-a-restart) in the unchanged
 team's store. This happens even when the optimal invitation count stays the
 same. The notification includes no new measurement.
 
-The report lists recalled decisions in `prior_answers`. A round counts once
+The report lists recalled decisions in `prior_answers`. The `history_seen`
+count includes rounds where at least one agent recalled any previous count.
+A wrong numeric decision matching a retrieved count contributes to
+`wrong_matches_history`. This was zero for all six policies. A match alone
+cannot show that a reviewer copied a past answer. A round counts once
 toward `conflicting_history` if any retrieved count differs from the current
 optimum. Scoring happens after the search. For example, with Support fixed
 at 5 and Servers moving from 0 to 1 to 2, Support retrieved both earlier

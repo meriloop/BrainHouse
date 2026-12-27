@@ -13,6 +13,7 @@ from brainhouse.experiment import (
     Trial,
     _paired_accuracy,
     _paired_latency,
+    _repeat_case,
     _summary,
     evaluate,
     main,
@@ -35,10 +36,13 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
     report = json.loads(capsys.readouterr().out)
     assert report["model_requests"] == 0
     policies = report["policies"]
+    assert "short_query" in policies
     baseline = policies["fresh"]["runs"]
     assert len(baseline) == 8
     for name, arm in policies.items():
         assert arm["scheduled"] == 64
+        assert arm["history_seen"] == (56 if name in ("distinct", "four_facts") else 0)
+        assert arm["wrong_matches_history"] == 0
         assert arm["correct"] == (30 if name == "distinct" else 64)
         assert arm["missing_capacity"] == (34 if name == "distinct" else 0)
         assert arm["conflicting_history"] == (48 if name in ("distinct", "four_facts") else 0)
@@ -53,6 +57,10 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
                 assert row["limits"] == fresh["limits"]
                 expected = min(row["limits"])
                 assert row["correct"] == (row["answer"] == expected)
+                assert row["history_seen"] == any(
+                    h["prior_answers"] for h in row["recalls"].values()
+                )
+                assert not row["wrong_matches_history"]
                 for agent, hit in row["recalls"].items():
                     assert set(hit["prior_answers"]) <= history
                     if agent == team or name in ("retire_peer", "fresh", "facts"):
@@ -66,6 +74,37 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
         "support": {"rank": None, "episodes": 2, "prior_answers": [0, 1]}
     }
     assert policies["four_facts"]["runs"][1]["rounds"][2]["answer"] == 2
+
+
+def test_short_query_preserves_task_and_does_not_filter_episodes(monkeypatch):
+    from brainhouse.session import TASK
+
+    search, propose = Agent.recall, Agent.propose
+    calls = []
+
+    def check_query(agent, query, **options):
+        assert query == "Pilot capacity" and not options
+        calls.append(agent.name)
+        return search(agent, query, **options)
+
+    def check_task(agent, task, **options):
+        assert task == TASK
+        return propose(agent, task, **options)
+
+    monkeypatch.setattr(Agent, "recall", check_query)
+    monkeypatch.setattr(Agent, "propose", check_task)
+    rows = _repeat_case([(5, 0), (5, 1)], "short_query", changing=True)
+    assert calls == ["support", "servers"] * 2
+    assert [row["answer"] for row in rows] == [0, 1]
+
+
+def test_wrong_answer_must_match_a_retrieved_prior_count(monkeypatch):
+    monkeypatch.setattr("brainhouse.experiment.decide", lambda *_: "Invite 0 users.")
+    for policy in ("four_facts", "facts"):
+        first, second = _repeat_case([(5, 0), (5, 1)], policy, changing=True)
+        assert first["correct"] and not first["wrong_matches_history"]
+        assert not second["correct"] and second["answer"] == 0
+        assert second["wrong_matches_history"] is (policy == "four_facts")
 
 
 @pytest.mark.parametrize("flag", ["--local", "--vary-wording", "--omit-limit"])

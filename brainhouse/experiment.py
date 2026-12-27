@@ -834,6 +834,7 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
     previous = {}
     previous_round = None
     task = "Pilot capacity" if policy == "short_task" else STUDIO_TASK
+    query = (lambda _: "Pilot capacity") if policy == "short_query" else None
     selection = {
         "facts": RecallPolicy(kinds=("fact",)),
         "one_fact": RecallPolicy(min_facts=1),
@@ -856,6 +857,7 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
                         Agent(
                             house.apartment(name),
                             respond=Reviewer(),
+                            recall_query=query,
                             distinct_episodes=policy not in ("all", "short_task"),
                         )
                     )
@@ -926,10 +928,13 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
                 )
                 if changing:
                     rows[-1]["limits"] = pair
-                    rows[-1]["conflicting_history"] = any(
-                        count != min(pair)
-                        for hit in recalls.values()
-                        for count in hit["prior_answers"]
+                    prior_counts = {
+                        count for hit in recalls.values() for count in hit["prior_answers"]
+                    }
+                    rows[-1]["history_seen"] = bool(prior_counts)
+                    rows[-1]["conflicting_history"] = any(n != min(pair) for n in prior_counts)
+                    rows[-1]["wrong_matches_history"] = (
+                        answer != min(pair) and answer in prior_counts
                     )
     return rows
 
@@ -937,7 +942,7 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
 def changing_limits():
     """Change one team at a time. Score exposure separately from the final decision."""
     report = {"mode": "rules", "model_requests": 0, "policies": {}}
-    for policy in ("fresh", "distinct", "four_facts", "retire_peer", "facts"):
+    for policy in ("fresh", "distinct", "four_facts", "retire_peer", "facts", "short_query"):
         runs = []
         for fixed, values in (
             (5, (0, 1, 2, 3, 4, 5, 8, 12)),
@@ -953,6 +958,8 @@ def changing_limits():
             "scheduled": len(rows),
             "correct": sum(row["correct"] for row in rows),
             "missing_capacity": sum(row["answer"] is None for row in rows),
+            "history_seen": sum(row["history_seen"] for row in rows),
+            "wrong_matches_history": sum(row["wrong_matches_history"] for row in rows),
             "conflicting_history": sum(row["conflicting_history"] for row in rows),
             "correct_with_conflict": sum(
                 row["correct"] and row["conflicting_history"] for row in rows
