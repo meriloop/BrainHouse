@@ -106,6 +106,18 @@ model, runtime and sampling. Keep the model version fixed when comparing runs.
 The two protocols have different call budgets. This comparison cannot isolate
 the effect of debate from extra inference or the split of evidence.
 
+Read each trial's `model_trace` in request order. Each entry gives the actor,
+provider stage, public count or failure category, and elapsed milliseconds.
+For successful team proposals, `proposal_delta` subtracts the team's measured
+limit from its proposal. Check evidence coverage before interpreting a mismatch.
+Later recommendations can differ from the team's limit by design.
+
+The arm summary groups attempts by provider stage in `model_stages`. Median
+time includes failed attempts. The single planner makes a `synthesize` request
+inside its `propose` callback, so the stage names can differ from `calls`.
+Rules leave both trace and stage summary empty. The report omits prompts,
+raw responses, endpoint details and exception messages.
+
 The comparison is inspired by [multiagent debate](https://arxiv.org/abs/2305.14325)
 and its [reference implementation](https://github.com/composable-models/llm_multiagent_debate).
 The synthetic inputs and four-stage protocol are specific to BrainHouse.
@@ -130,6 +142,11 @@ the support limit by two. The revised positions still differed by three.
 Studio shows that the decision matched Support's revision while also warning
 that it exceeded measured capacity. A match is a numerical comparison. It
 cannot tell us why the arbiter chose that answer. No invitations are sent.
+
+A regression test feeds these seven numbers into the experiment runner.
+It checks a Servers proposal delta of −5 and a final capacity delta of +2.
+This checks the report only. Studio and the experiment use different prompts,
+and the test provides no new model measurements.
 
 Download the [reconstructed pilot](pilot-over-capacity.json) and choose **Open JSON**
 in [Studio](studio.md). The file rebuilds the event stream from the synthetic

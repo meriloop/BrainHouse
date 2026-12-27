@@ -40,6 +40,8 @@ def test_paired_controls():
         rows = report["trials"][arm]
         assert [tuple(row["limits"]) for row in rows] == list(CASES)
         summary = report["summary"][arm]
+        assert summary["model_stages"] == {}
+        assert all(row["model_trace"] == [] for row in rows)
         council = arm.startswith("council")
         assert summary["accuracy"] == summary["all_fact_coverage"] == 1
         assert summary["current_coverage"] == 1
@@ -128,11 +130,50 @@ def test_isolation_failure_stops_before_inference(monkeypatch):
     provider.count.assert_not_called()
 
 
+def test_public_counts_locate_first_proposal_mismatch():
+    provider = Mock(mode="local")
+    counts = [12, 20, 14, 16, 14, 17, 14]
+    provider.count.side_effect = counts
+    row = Trial("council-memory", provider).run(12, 25)
+    trace = row["model_trace"]
+    assert [e["count"] for e in trace] == counts
+    assert [e["actor"] for e in trace] == ["support", "servers"] * 3 + ["arbiter"]
+    assert [e["proposal_delta"] for e in trace[:2]] == [0, -5]
+    assert all("proposal_delta" not in e for e in trace[2:])
+    assert row["capacity_delta"] == 2
+
+
+def test_failed_review_preserves_attempts_only():
+    provider = Mock(mode="local")
+    provider.count.side_effect = [12, 25, ProviderError("discard", reason="invalid"), 4]
+    trial = Trial("council-context", provider)
+    row = trial.run(12, 25)
+    assert row["model_requests"] == provider.count.call_count == 3
+    assert "discard" not in str(row)
+    failure = row["model_trace"][-1]
+    assert failure["latency_ms"] >= 0
+    assert failure == dict(
+        actor="support",
+        stage="critique",
+        count=None,
+        error="invalid",
+        latency_ms=failure["latency_ms"],
+    )
+    provider.count.side_effect = [4] * 7
+    assert trial.run(4, 4)["model_requests"] == 7
+    assert len(row["model_trace"]) == 3
+
+
 def test_provider_errors_remain_in_denominator():
     provider = Mock(mode="local")
     provider.count.side_effect = ProviderError("not reported")
     summary = evaluate(provider)["summary"]
-    for metrics in summary.values():
+    for arm, metrics in summary.items():
+        stage = "synthesize" if arm.startswith("single") else "propose"
+        assert list(metrics["model_stages"]) == [stage]
+        stats = metrics["model_stages"][stage]
+        assert stats["requests"] == stats["failures"] == len(CASES)
+        assert stats["median_ms"] >= 0
         assert metrics["accuracy"] == metrics["wrong_answers"] == 0
         assert metrics["joint_accuracy"] == 0
         assert metrics["over_capacity"] == metrics["under_capacity"] == 0

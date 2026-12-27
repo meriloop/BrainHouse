@@ -5,6 +5,7 @@ import json
 import re
 from collections import Counter
 from contextlib import ExitStack, closing
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -33,6 +34,26 @@ class MissingEvidence(Exception):
     pass
 
 
+@dataclass
+class _RecordedModel:
+    model: PilotModel
+    actor: str
+    trace: list
+
+    def count(self, stage, prompt):
+        entry = {"actor": self.actor, "stage": stage, "count": None, "error": None}
+        start = perf_counter()
+        try:
+            entry["count"] = self.model.count(stage, prompt)
+            return entry["count"]
+        except ProviderError as exc:
+            entry["error"] = exc.reason
+            raise
+        finally:
+            entry["latency_ms"] = round((perf_counter() - start) * 1000, 3)
+            self.trace.append(entry)
+
+
 class Trial:
     def __init__(self, arm: str, model: PilotModel | None):
         if arm not in ARMS or (model is not None and model.mode != "local"):
@@ -41,12 +62,9 @@ class Trial:
         self.memory = arm.endswith("-memory")
         self.single = arm.startswith("single-")
 
-    def count(self, stage, prompt):
-        self.model_requests += 1
-        return self.model.count(stage, prompt)
-
     def responder(self, team, assigned, excluded):
-        reviewer = ModelReviewer(self, team) if self.model else Reviewer()
+        model = _RecordedModel(self.model, team, self.trace) if self.model else None
+        reviewer = ModelReviewer(model, team) if model else Reviewer()
 
         def respond(stage, prompt):
             self.calls[stage] += 1
@@ -70,8 +88,8 @@ class Trial:
                     + sorted(records)
                 )
                 if self.single:
-                    if self.model:
-                        return str(self.count("synthesize", prompt))
+                    if model:
+                        return str(model.count("synthesize", prompt))
                     values = [int(n) for _, n in CURRENT.findall(prompt)]
                     if len(values) != 2:
                         raise MissingEvidence
@@ -89,12 +107,12 @@ class Trial:
     def arbitrate(self, stage, prompt):
         self.calls[stage] += 1
         if self.model:
-            return str(self.count(stage, prompt))
+            return str(_RecordedModel(self.model, "arbiter", self.trace).count(stage, prompt))
         return decide(stage, prompt).split()[1]
 
     def run(self, support, servers):
         self.calls = Counter()
-        self.model_requests = 0
+        self.trace = []
         self.facts_seen = 0
         self.current_seen = 0
         self.isolation_checks = 0
@@ -131,6 +149,10 @@ class Trial:
                 error = "provider"
             elapsed = perf_counter() - start
         expected = min(support, servers)
+        limits = {"support": support, "servers": servers}
+        for entry in self.trace:
+            if entry["stage"] == "propose" and entry["count"] is not None:
+                entry["proposal_delta"] = entry["count"] - limits[entry["actor"]]
         return {
             "limits": [support, servers],
             "answer": answer,
@@ -140,7 +162,8 @@ class Trial:
             "capacity_delta": None if answer is None else answer - expected,
             "error": error,
             "calls": dict(self.calls),
-            "model_requests": self.model_requests,
+            "model_requests": len(self.trace),
+            "model_trace": self.trace,
             "latency_ms": round(elapsed * 1000, 3),
             "current_seen": self.current_seen,
             "facts_seen": self.facts_seen,
@@ -150,6 +173,10 @@ class Trial:
 
 
 def _summary(rows):
+    stages = {}
+    for row in rows:
+        for entry in row["model_trace"]:
+            stages.setdefault(entry["stage"], []).append(entry)
     correct_with_both = sum(row["correct"] and row["both_limits_seen"] for row in rows)
     deltas = [row["capacity_delta"] for row in rows if row["capacity_delta"] is not None]
     return {
@@ -164,6 +191,14 @@ def _summary(rows):
         "errors": dict(Counter(row["error"] for row in rows if row["error"])),
         "calls": sum(sum(row["calls"].values()) for row in rows),
         "model_requests": sum(row["model_requests"] for row in rows),
+        "model_stages": {
+            stage: {
+                "requests": len(entries),
+                "failures": sum(e["error"] is not None for e in entries),
+                "median_ms": median(e["latency_ms"] for e in entries),
+            }
+            for stage, entries in stages.items()
+        },
         "wrong_answers": sum(not row["correct"] and not row["error"] for row in rows),
         "median_ms": median(row["latency_ms"] for row in rows),
         "current_coverage": sum(row["current_seen"] for row in rows) / (2 * len(rows)),
