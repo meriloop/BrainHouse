@@ -1,5 +1,7 @@
 # Council studio
 
+[Watch the 36-second offline demo](studio.mp4). Two runs show how changing the support limit from 12 to 40 moves the decision to the server ceiling of 25. The recording uses synthetic data and the built-in rules.
+
 Run `python -m brainhouse.studio` and open [the loopback studio](http://127.0.0.1:8765).
 Close the server with Ctrl+C. All assets ship with the package. The server binds only
 to the IPv4 loopback address and accepts one pilot at a time.
