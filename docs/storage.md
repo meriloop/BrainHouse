@@ -441,6 +441,13 @@ surface an unrelated note. Checking three records uses more context. This
 exact template reader only measures evidence selection on these schedules.
 It does not estimate language model accuracy or change default recall.
 
+A separate proposal on each trial uses the [record filter](council.md#filtering-records-for-a-specific-task)
+with a one-note budget. It checks the route prefix before ranking and copies
+the first returned time. In each search mode, `filtered_first` gave 32 correct
+times on scheduled routes and 64 abstentions on missing routes. Inspect
+`filtered_hits` for the actual notes selected. This approach scans eligible
+records and depends on a known format with one time per direction.
+
 ## Correct a fact without erasing its source
 
 A later note about the same topic may describe a different event. BrainHouse

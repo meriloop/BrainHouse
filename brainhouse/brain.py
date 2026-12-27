@@ -564,9 +564,12 @@ class Brain:
         reinforce: bool = True,
         distinct_episodes: bool = False,
         min_facts: int = 0,
+        accept: Callable[[str, str], bool] | None = None,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
+        if accept is not None and not callable(accept):
+            raise TypeError("accept must be callable")
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
         if type(distinct_episodes) is not bool:
@@ -589,6 +592,16 @@ class Brain:
         if check_episodes:
             outdated = self._outdated_episodes()
             rows = [row for row in rows if row[0] not in outdated]
+        if accept is not None:
+            # Apply trusted constraints before encoding, slot allocation or writes.
+            eligible = []
+            for row in rows:
+                keep = accept(row[1], row[2])
+                if type(keep) is not bool:
+                    raise TypeError("accept must return a boolean")
+                if keep:
+                    eligible.append(row)
+            rows = eligible
         if not rows:
             self._discard_replaced_vectors()
             return []

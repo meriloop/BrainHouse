@@ -356,8 +356,23 @@ def _route_evidence():
                                 answers = json.loads(
                                     agent.propose(task, reinforce=False, on_recall=hits.extend)
                                 )
+                                prefix = f"Cargo {_route_query(task)} departs at "
+                                policy = RecallPolicy(
+                                    k=1, accept=lambda kind, text, p=prefix: text.startswith(p)
+                                )
+                                selected = []
+                                filtered = json.loads(
+                                    agent.propose(
+                                        task,
+                                        reinforce=False,
+                                        on_recall=selected.extend,
+                                        recall_policy=policy,
+                                    )
+                                )["copy_first"]
                                 cases.append(
                                     {
+                                        "filtered_first": filtered,
+                                        "filtered_hits": [records[h["id"]] for h in selected],
                                         "mode": mode,
                                         "group": group,
                                         "task": task,
@@ -372,10 +387,14 @@ def _route_evidence():
         for group in ("scheduled", "unlisted_pair", "unseen_places"):
             rows = [r for r in cases if r["mode"] == mode and r["group"] == group]
             result = {"mode": mode, "group": group, "trials": len(rows)}
-            for reader in rows[0]["answers"]:
+            for reader in (*rows[0]["answers"], "filtered_first"):
                 counts = {"correct": 0, "wrong": 0, "unknown": 0}
                 for row in rows:
-                    answer = row["answers"][reader]
+                    answer = (
+                        row["filtered_first"]
+                        if reader == "filtered_first"
+                        else row["answers"][reader]
+                    )
                     if answer == "unknown":
                         counts["unknown"] += 1
                     elif answer == row["expected"]:

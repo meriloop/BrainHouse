@@ -25,9 +25,12 @@ class RecallPolicy:
     kinds: tuple[str, ...] | list[str] | None = None
     k: int | None = None
     min_facts: int | None = None
+    accept: Callable[[str, str], bool] | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "kinds", normalize_kinds(self.kinds))
+        if self.accept is not None and not callable(self.accept):
+            raise TypeError("accept must be callable")
         for field in ("k", "min_facts"):
             value = getattr(self, field)
             if value is not None and (type(value) is not int or value < 0):
@@ -117,6 +120,7 @@ class Agent:
         kinds: tuple[str, ...] | list[str] | None = None,
         reinforce: bool = True,
         min_facts: int = 0,
+        accept: Callable[[str, str], bool] | None = None,
     ) -> list[dict]:
         """Filter records before ranking. Use reinforce=False for inspection."""
         return self.brain.recall(
@@ -126,6 +130,7 @@ class Agent:
             reinforce=reinforce,
             distinct_episodes=self.distinct_episodes,
             min_facts=min_facts,
+            accept=accept,
         )
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
@@ -166,6 +171,8 @@ class Agent:
             raise TypeError("Expected a text search query")
         # Keep the one-argument call for existing recall overrides by default.
         options = {} if kinds is None else {"kinds": kinds}
+        if recall_policy is not None and recall_policy.accept is not None:
+            options["accept"] = recall_policy.accept
         if not reinforce:
             options["reinforce"] = False
         if minimum:

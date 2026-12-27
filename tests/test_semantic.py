@@ -782,6 +782,9 @@ def test_opposite_routes_use_actual_proposal_evidence():
         for k, key in ((1, "check_first"), (3, "check_three")):
             matches = [t for a, b, t in hits[:k] if (a, b) == (origin, destination)]
             assert row["answers"][key] == (matches[0] if matches else "unknown")
+        assert row["filtered_first"] == (row["expected"] or "unknown")
+        expected_hits = [[origin, destination, row["expected"]]] if row["expected"] else []
+        assert row["filtered_hits"] == expected_hits
         assert row["answers"]["check_three"] == (row["expected"] or "unknown")
     assert len(evidence["summary"]) == 6
     for result in evidence["summary"]:
@@ -800,3 +803,29 @@ def test_route_reader_rejects_conflicting_times():
     assert _checked_departure(task, []) == "unknown"
     assert _checked_departure(task, [note, note]) == "dawn"
     assert _checked_departure(task, [note, note.replace("dawn", "noon")]) == "unknown"
+
+
+def test_accept_before_encoding_and_fallback(tmp_path):
+    calls = []
+
+    def broken(batch):
+        calls.append(batch)
+        raise RuntimeError
+
+    with Agent(House(tmp_path).apartment("reader"), encoder=broken) as agent:
+        agent.learn("cargo west")
+        agent.learn("cargo east")
+        agent.learn("cargo east history", "episode")
+        seen = []
+
+        def east(kind, text):
+            seen.append((kind, text))
+            return text.endswith("east")
+
+        hits = agent.recall("cargo", kinds=("fact",), accept=east)
+        assert seen == [("fact", "cargo west"), ("fact", "cargo east")]
+        assert calls == [["cargo", "cargo east"]]
+        assert [h["id"] for h in hits] == [2]
+        assert agent.brain.last_retrieval == "lexical-fallback"
+        assert agent.recall("cargo", accept=lambda *_: False) == []
+        assert len(calls) == 1

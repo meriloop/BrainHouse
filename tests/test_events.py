@@ -795,3 +795,54 @@ def test_task_policy_validation_precedes_side_effects(tmp_path):
                 observe=unexpected,
                 recall_policy=RecallPolicy(kinds=("fact",)),
             )
+
+
+def test_direction_filter_before_reinforcement_and_episode_sources(tmp_path):
+    task = "Which shipment leaves orchard for pier?"
+    home = House(tmp_path).apartment("dispatch")
+    reverse = "Cargo from pier to orchard departs at dawn."
+    forward = "Cargo from orchard to pier departs at noon."
+
+    def reply(stage, prompt):
+        assert reverse not in prompt
+        if stage == "propose":
+            assert forward in prompt
+        return "noon"
+
+    with Agent(home, lexical_mode="words", recall_k=1, respond=reply) as agent:
+        agent.learn(reverse)
+        agent.learn(forward)
+        assert agent.recall(task, k=1, reinforce=False)[0]["id"] == 1
+        policy = RecallPolicy(
+            accept=lambda kind, text: text.startswith("Cargo from orchard to pier ")
+        )
+        for _ in range(2):
+            agent.propose(task, recall_policy=policy)
+        with Agent(House(tmp_path).apartment("porter"), respond=reply) as peer:
+            peer.learn(forward)
+            peer.learn(reverse)
+            result = run_council(task, [agent, peer], arbitrate=reply, recall_policy=policy)
+            peer_sources = peer.episode_sources(result["episodes"][peer.name])
+            assert [h["id"] for h in peer_sources] == [1]
+        sources = agent.episode_sources(result["episodes"][agent.name])
+        assert [h["id"] for h in sources] == [2]
+        energies = dict(agent.brain.db.execute("SELECT id, energy FROM nodes"))
+        assert energies[1] == 1
+        assert energies[2] == pytest.approx(1.3)
+
+
+def test_invalid_record_filter_cannot_partially_reinforce(tmp_path):
+    with pytest.raises(TypeError, match="accept"):
+        RecallPolicy(accept=True)
+    with Agent(House(tmp_path).apartment("dispatch")) as agent:
+        agent.learn("cargo west")
+        agent.learn("cargo east")
+        before = agent.brain.db.total_changes
+        with pytest.raises(TypeError, match="boolean"):
+            agent.propose(
+                "cargo",
+                recall_policy=RecallPolicy(
+                    accept=lambda kind, text: True if text.endswith("west") else 1
+                ),
+            )
+        assert agent.brain.db.total_changes == before

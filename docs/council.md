@@ -258,6 +258,27 @@ Only actual hits appear in the recorded proposal sources. Restricting kinds
 cannot distinguish obsolete decisions from current ones. See the
 [updated decision experiment](storage.md#answering-from-revised-decisions).
 
+### Filtering records for a specific task
+
+When an application already knows the requested direction, it can narrow the
+candidate set before ranking. For records with a fixed directional prefix,
+use a policy such as `RecallPolicy(accept=lambda kind, text: kind == "fact" and
+text.startswith("Cargo from orchard to pier departs at "))`.
+
+The built-in agent calls `accept(kind, text)` on each current record of an
+allowed kind before encoding or scoring it. Rejected records consume no
+slots, gain no recall energy and never appear in the proposal sources.
+Pass the same predicate directly to `agent.recall(..., accept=...)` for a
+standalone lookup. This filter cannot make a low-scoring record pass a
+similarity threshold.
+
+Use a pure, trusted local function returning a bool. It can see eligible
+text across all participating agents, including records outside the final
+top k. Avoid logging or retaining that text. Exceptions stop that lookup
+before reinforcement. Earlier participants may already have finished.
+The filter cannot resolve conflicting times on its own or force a responder
+to abstain when no notes remain.
+
 ## Repeated decisions
 
 By default, `Agent.recall()` and proposals return only the highest-ranked
