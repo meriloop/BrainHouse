@@ -110,6 +110,84 @@ def test_reopened_episode_preserves_ranked_local_sources(tmp_path, observed):
         assert west.episode_sources(result["episodes"]["west"]) == []
 
 
+def test_custom_agent_can_report_full_records_then_reuse_its_buffer(tmp_path):
+    class Custom(Agent):
+        def propose(self, task, *, on_recall):
+            hits = self.recall(task)
+            hits[0]["extra"] = {"note": "fixture-only"}
+            on_recall(hits)
+            hits[0]["score"] = 0
+            hits.clear()
+            return "public"
+
+    def respond(stage, prompt):
+        return stage
+
+    house = House(tmp_path)
+    events = []
+    with (
+        Custom(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        source = east.learn("pilot fixture-only")
+        result = run_council("pilot", [east, west], arbitrate=respond, observe=events.append)
+        episode = result["episodes"]["east"]
+        refs = events[1]["hits"]
+        assert len(refs) == 1 and refs[0]["id"] == source and refs[0]["score"] > 0
+        assert set(refs[0]) == {"id", "score"}
+        assert "fixture-only" not in json.dumps(events)
+        meta = east.brain.db.execute("SELECT meta FROM nodes WHERE id=?", (episode,)).fetchone()
+        assert json.loads(meta[0]) == {"proposal_sources": refs}
+        assert east.episode_sources(episode) == refs
+
+
+@pytest.mark.parametrize(
+    "hit",
+    [
+        {"id": "fixture-only", "score": 1},
+        {"id": True, "score": 1},
+        {"id": 1, "score": "fixture-only"},
+        {"id": 1, "score": float("nan")},
+        {"id": 1, "score": float("inf")},
+        {"id": 1, "score": 2},
+    ],
+)
+def test_invalid_custom_recall_is_rejected_before_emission(tmp_path, hit):
+    class Custom(Agent):
+        def propose(self, task, *, on_recall):
+            on_recall([{"id": 1, "score": 1}, hit])
+            pytest.fail("invalid recall was accepted")
+
+    events = []
+    house = House(tmp_path)
+    with (
+        Custom(house.apartment("east"), respond=lambda *_: "ok") as east,
+        Agent(house.apartment("west"), respond=lambda *_: "ok") as west,
+    ):
+        east.learn("pilot")
+        with pytest.raises(ValueError, match="^Invalid episode references$"):
+            run_council("pilot", [east, west], arbitrate=lambda *_: "ok", observe=events.append)
+        assert [event["stage"] for event in events] == ["task"]
+        assert east.brain.stats()["nodes"] == 1
+
+
+def test_custom_storage_cannot_publish_raw_receipts(tmp_path):
+    class Custom(Agent):
+        def learn(self, text, kind="fact"):
+            return {"detail": "fixture-only"}
+
+    events = []
+    house = House(tmp_path)
+    with (
+        Custom(house.apartment("east"), respond=lambda *_: "ok") as east,
+        Agent(house.apartment("west"), respond=lambda *_: "ok") as west,
+    ):
+        with pytest.raises(ValueError, match="^Expected a local episode ID from storage$"):
+            run_council("pilot", [east, west], arbitrate=lambda *_: "ok", observe=events.append)
+        assert events[-1]["stage"] == "synthesize"
+        assert "fixture-only" not in json.dumps(events)
+
+
 def test_legacy_agent_overrides_keep_old_call_contract(tmp_path):
     class OldProposal(Agent):
         def propose(self, task):

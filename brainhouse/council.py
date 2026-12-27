@@ -3,7 +3,10 @@
 import inspect
 import json
 from collections.abc import Callable
+from functools import partial
+
 from .agent import Agent, Respond
+from .brain import proposal_references
 
 
 def _accepts_keyword(method, name: str) -> bool:
@@ -45,15 +48,14 @@ def run_council(
     sources = {}
 
     def record_recall(name, hits):
-        # Preserve the original ranking even if the observer edits its event.
-        sources[name] = [hit.copy() for hit in hits]
-        emit("recall", agent=name, hits=hits)
+        # Custom agents may supply full records or reuse their list after returning.
+        refs = proposal_references(hits)
+        sources[name] = refs
+        emit("recall", agent=name, hits=[ref.copy() for ref in refs])
 
     for a in agents:
         if _accepts_keyword(a.propose, "on_recall"):
-            answer = a.propose(
-                task, on_recall=lambda hits, name=a.name: record_recall(name, hits)
-            )
+            answer = a.propose(task, on_recall=partial(record_recall, a.name))
         else:
             answer = a.propose(task)
         proposals[a.name] = answer
@@ -97,6 +99,8 @@ def run_council(
             )
         else:
             saved[a.name] = a.learn(text, kind="episode")
+        if type(saved[a.name]) is not int or not 0 < saved[a.name] < 2**63:
+            raise ValueError("Expected a local episode ID from storage")
     emit("saved", episodes=saved.copy())
     return {
         "proposals": proposals,

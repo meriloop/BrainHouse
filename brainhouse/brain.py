@@ -35,6 +35,26 @@ def cos(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
+    """Copy only public numeric fields, including for custom proposal callbacks."""
+    if not isinstance(hits, list):
+        raise ValueError("Invalid episode references")
+    references = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            raise ValueError("Invalid episode references")
+        node_id, score = hit.get("id"), hit.get("score")
+        if (
+            type(node_id) is not int
+            or not 0 < node_id < before
+            or type(score) not in (int, float)
+            or not 0 <= score <= 1.5
+        ):
+            raise ValueError("Invalid episode references")
+        references.append({"id": node_id, "score": score})
+    return references
+
+
 class Brain:
     def __init__(
         self, db_path: Path, *, encoder: Encoder | None = None, semantic_floor: float = 0.3
@@ -154,16 +174,7 @@ class Brain:
         sources = metadata.get("proposal_sources")
         if sources is None:
             return None
-        if not isinstance(sources, list) or any(
-            not isinstance(hit, dict)
-            or type(hit.get("id")) is not int
-            or not 0 < hit["id"] < episode_id
-            or type(hit.get("score")) not in (int, float)
-            or not 0 <= hit["score"] <= 1.5
-            for hit in sources
-        ):
-            raise ValueError("Invalid episode references")
-        return [{"id": hit["id"], "score": hit["score"]} for hit in sources]
+        return proposal_references(sources, before=episode_id)
 
     def correct_fact(self, previous_id: int, text: str) -> int:
         """Append a replacement only if the supplied fact is still current."""

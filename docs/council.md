@@ -66,6 +66,15 @@ can still participate. A proposal without the `on_recall` callback emits no
 recall event. Recording references requires both a proposal that reports its
 hits and a storage method that accepts and saves the `meta` keyword.
 
+A custom proposal can call `on_recall(hits)` with the list from
+`agent.recall(task)`. The council copies only the positive integer `id`
+and finite `score` from 0 through 1.5 for each hit. It checks the entire
+list before emitting an event. Other fields stay out of the event and
+episode metadata. The caller remains responsible for reporting genuine
+hits from that agent and keeping private data out of public replies.
+Custom storage must return a positive SQLite row ID. An invalid return
+value stops the round before the `saved` event.
+
 ## Cost and failures
 
 For n agents the round makes n proposals, n × (n − 1) critiques, n revisions and one synthesis. Work grows quadratically. The library does not retry calls. A failed responder stops the round and propagates its exception. Side effects such as skill calls and recall updates can remain. Final episode writes commit independently across SQLite files.

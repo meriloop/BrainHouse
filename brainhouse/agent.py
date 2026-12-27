@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from collections.abc import Callable
-from .brain import Brain
+from .brain import Brain, proposal_references
 from .house import Apartment
 from .semantic import Encoder
 
@@ -49,7 +49,7 @@ class Agent:
         hits = self.recall(task)
         notes = [hit["text"] for hit in hits]
         if on_recall:
-            on_recall([{"id": h["id"], "score": h["score"]} for h in hits])
+            on_recall(proposal_references(hits))
         for name, fn in self.skills.items():
             try:
                 notes.append(f"{name}: {fn(task)}")
