@@ -75,8 +75,37 @@ together rather than grading either team's initial limit as a final decision.
   callback count. Accuracy includes failures in the denominator. Wrong numeric
   decisions and aborted runs have separate counters. Coverage counts delivered
   evidence over all scheduled evidence, including skipped proposals after errors.
-  Median latency runs from proposal start through the final result and includes
-  retrieval and episode writes. It excludes seeding, setup and cleanup.
+  Total latency includes retrieval and any episode writes. It excludes seeding,
+  setup and cleanup.
+
+## Compare time to an answer
+
+The planner returns a number directly. A council also saves two episodes.
+To measure the delay before a number is available, start with
+`paired_latency.council-memory_minus_single-memory.time_to_answer_ms`.
+A positive value means the council took longer. The report also compares
+the same two processes with direct context and compares memory against
+direct context within each process.
+
+Each trial starts its timer immediately before calling the planner or
+council. The report splits the elapsed time into two intervals.
+
+- `time_to_answer_ms` ends when the planner or arbiter returns its reply.
+  It includes retrieval, proposal work and any reviews, revisions and model
+  calls. It measures the local experiment, without Studio animation delays.
+- `post_answer_ms` covers the remaining work through conversion to a number.
+  For the council this includes saving the episodes and building the result.
+  It is not a separate measurement of SQLite performance.
+
+`latency_ms` covers the full attempt, including failures. An aborted trial
+has null values for both intervals. The arm summary's `median_ms` uses all
+attempts. Each paired comparison instead subtracts times for the same limits
+first, then takes the median of those differences. `matched` counts pairs with
+two numeric answers, including wrong answers and zero. `excluded` counts
+pairs with a missing answer. With no matches the differences are null.
+Check those counts alongside accuracy and errors since slow failures can
+drop out of the paired comparison. Medians of intervals need not add up to
+the median total. Eight pairs on one machine provide a small timing sample.
 
 ## Check the answer and its inputs
 

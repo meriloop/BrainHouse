@@ -170,19 +170,29 @@ class Trial:
                             continue
                         agent.learn(line)
                 agents.append(agent)
-            start = perf_counter()
+            answered = None
+
+            def timed_arbiter(stage, prompt):
+                nonlocal answered
+                reply = self.arbitrate(stage, prompt)
+                answered = perf_counter()
+                return reply
+
             answer, error = None, None
+            start = perf_counter()
             try:
                 if self.single:
-                    answer = int(agents[0].propose(TASK))
+                    reply = agents[0].propose(TASK)
+                    answered = perf_counter()
                 else:
-                    result = run_council(TASK, agents, arbitrate=self.arbitrate)
-                    answer = int(result["synthesis"])
+                    result = run_council(TASK, agents, arbitrate=timed_arbiter)
+                    reply = result["synthesis"]
+                answer = int(reply)
             except MissingEvidence:
                 error = "isolation" if self.violations else "missing_evidence"
             except ProviderError:
                 error = "provider"
-            elapsed = perf_counter() - start
+            finished = perf_counter()
         expected = min(support, servers)
         current_seen = sum(status == "present" for status in self.limit_status.values())
         limits = {"support": support, "servers": servers}
@@ -202,7 +212,13 @@ class Trial:
             "model_trace": self.trace,
             "positions": None if self.single else self.positions,
             "arbiter_measurements": self.arbiter_measurements,
-            "latency_ms": round(elapsed * 1000, 3),
+            "latency_ms": round((finished - start) * 1000, 3),
+            "time_to_answer_ms": None
+            if answered is None
+            else round((answered - start) * 1000, 3),
+            "post_answer_ms": None
+            if answered is None
+            else round((finished - answered) * 1000, 3),
             "limit_status": self.limit_status,
             "current_seen": current_seen,
             "facts_seen": self.facts_seen,
@@ -284,6 +300,34 @@ def _summary(rows):
     }
 
 
+def _paired_latency(trials):
+    """Compare the same inputs, excluding attempts with no numeric decision."""
+    comparisons = {}
+    for left, right in (
+        ("single-context", "council-context"),
+        ("single-memory", "council-memory"),
+        ("single-context", "single-memory"),
+        ("council-context", "council-memory"),
+    ):
+        pairs = []
+        for a, b in zip(trials[left], trials[right], strict=True):
+            if a["limits"] != b["limits"]:
+                raise ValueError("Latency comparison requires matching inputs")
+            if a["answer"] is not None and b["answer"] is not None:
+                pairs.append((a, b))
+        comparisons[f"{right}_minus_{left}"] = {
+            "matched": len(pairs),
+            "excluded": len(trials[left]) - len(pairs),
+            **{
+                field: round(median(b[field] - a[field] for a, b in pairs), 3)
+                if pairs
+                else None
+                for field in ("time_to_answer_ms", "post_answer_ms", "latency_ms")
+            },
+        }
+    return comparisons
+
+
 def evaluate(model: PilotModel | None = None, *, revisions_only=False) -> dict:
     trials = {arm: [] for arm in ARMS}
     for index, pair in enumerate(CASES):
@@ -296,6 +340,7 @@ def evaluate(model: PilotModel | None = None, *, revisions_only=False) -> dict:
         if model
         else None,
         "summary": {arm: _summary(rows) for arm, rows in trials.items()},
+        "paired_latency": _paired_latency(trials),
         "trials": trials,
     }
 

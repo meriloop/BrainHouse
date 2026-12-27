@@ -8,6 +8,7 @@ from brainhouse.experiment import (
     CASES,
     CURRENT,
     Trial,
+    _paired_latency,
     _summary,
     evaluate,
     omission_probe,
@@ -126,6 +127,73 @@ def test_paired_controls():
         assert summary["median_ms"] >= 0
 
 
+@pytest.mark.parametrize("role", ["single", "council"])
+def test_answer_timer_includes_recall_but_excludes_episode_writes(monkeypatch, role):
+    now = 0
+    recall, learn = Agent.recall, Agent.learn
+
+    def timed_recall(*args, **kwargs):
+        nonlocal now
+        now += 2
+        return recall(*args, **kwargs)
+
+    def timed_learn(self, text, kind="fact", **kwargs):
+        nonlocal now
+        now += 3 if kind == "episode" else 100
+        return learn(self, text, kind, **kwargs)
+
+    def respond(stage, prompt):
+        nonlocal now
+        now += 1
+        return 12
+
+    provider = Mock(mode="local")
+    provider.count.side_effect = respond
+    monkeypatch.setattr("brainhouse.experiment.perf_counter", lambda: now)
+    monkeypatch.setattr(Agent, "learn", timed_learn)
+    monkeypatch.setattr(Agent, "recall", timed_recall)
+    row = Trial(role + "-memory", provider).run(12, 25)
+    calls = 1 if role == "single" else 7
+    members = 1 if role == "single" else 2
+    assert row["time_to_answer_ms"] == (2 * members + calls) * 1000
+    assert row["post_answer_ms"] == (0 if role == "single" else 6000)
+    assert row["latency_ms"] == row["time_to_answer_ms"] + row["post_answer_ms"]
+    assert sum(step["latency_ms"] for step in row["model_trace"]) == calls * 1000
+
+
+def test_latency_pairs_match_inputs_and_keep_wrong_numeric_answers():
+    def series(times):
+        return [
+            dict(
+                limits=[i, 20],
+                answer=0 if t is not None else None,
+                time_to_answer_ms=t,
+                post_answer_ms=0 if t is not None else None,
+                latency_ms=t or 1,
+            )
+            for i, t in enumerate(times)
+        ]
+
+    trials = {arm: series([10, 90, 100, 1]) for arm in ARMS}
+    trials["council-context"] = series([80, 100, 60, None])
+    trials["council-memory"] = series([None] * 4)
+    result = _paired_latency(trials)
+    # Median of differences [70, 10, -40] differs from subtracting the two medians.
+    assert result["council-context_minus_single-context"] == {
+        "matched": 3,
+        "excluded": 1,
+        "time_to_answer_ms": 10,
+        "post_answer_ms": 0,
+        "latency_ms": 10,
+    }
+    empty = result["council-memory_minus_single-memory"]
+    assert empty["matched"] == 0 and empty["excluded"] == 4
+    assert empty["time_to_answer_ms"] is None and empty["latency_ms"] is None
+    trials["single-memory"].reverse()
+    with pytest.raises(ValueError, match="matching inputs"):
+        _paired_latency(trials)
+
+
 def test_omission_changes_the_target_but_not_the_visible_prompt():
     report = omission_probe()
     full, missing = (report["summary"][key] for key in ("full", "omitted"))
@@ -183,6 +251,39 @@ def test_same_prompts_and_uncorrected_wrong_answer(role):
         assert "for support:" not in prompts[0][1].args[1]
 
 
+def test_direct_and_memory_requests_match_on_the_wire(endpoint):
+    provider = PilotModel("local", endpoint.origin, "fixture")
+    requests = {}
+    for arm in ARMS:
+        start = len(endpoint.calls)
+        count = 1 if arm.startswith("single") else 7
+        endpoint.replies = ['{"count":19}'] * count
+        trial = Trial(arm, provider).run(0, 25)
+        assert trial["answer"] == 19 and not trial["correct"]
+        assert trial["model_requests"] == count
+        requests[arm] = endpoint.calls[start:]
+        assert len(requests[arm]) == count
+        assert all(not auth for _, auth, _ in requests[arm])
+    for role in ("single", "council"):
+        assert requests[role + "-memory"] == requests[role + "-context"]
+
+    def records(role, index):
+        payload = requests[role + "-memory"][index][2]
+        prompt = payload["messages"][1]["content"]
+        return {line for line in prompt.splitlines() if "capacity for " in line}
+
+    support, servers = records("council", 0), records("council", 1)
+    assert support == {
+        "Pilot capacity for support: 0",
+        "Archived pilot capacity for support: 17",
+    }
+    assert servers == {
+        "Pilot capacity for servers: 25",
+        "Archived pilot capacity for servers: 43",
+    }
+    assert records("single", 0) == support | servers
+
+
 def test_missing_recall_is_not_repaired(monkeypatch):
     monkeypatch.setattr(Agent, "recall", lambda *args: [])
     missing = Trial("single-memory", None).run(13, 18)
@@ -238,6 +339,7 @@ def test_reusing_trial_does_not_carry_evidence_or_cost(monkeypatch):
     assert trial.run(12, 25)["both_limits_seen"]
     monkeypatch.setattr(Agent, "recall", lambda *args: [])
     failed = trial.run(12, 25)
+    assert failed["time_to_answer_ms"] is None and failed["post_answer_ms"] is None
     assert not failed["both_limits_seen"]
     assert failed["calls"] == {"propose": 1}
     assert failed["capacity_delta"] is None
@@ -360,6 +462,8 @@ def test_failed_review_preserves_attempts_only():
     trial = Trial("council-context", provider)
     row = trial.run(12, 25)
     assert row["model_requests"] == provider.count.call_count == 3
+    assert row["time_to_answer_ms"] is None and row["post_answer_ms"] is None
+    assert row["latency_ms"] >= 0
     assert row["arbiter_measurements"] is None
     assert row["limit_status"] == {"support": "present", "servers": "present"}
     assert "discard" not in str(row)
