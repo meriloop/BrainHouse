@@ -62,3 +62,42 @@ and its [reference implementation](https://github.com/composable-models/llm_mult
 The synthetic inputs and four-stage protocol are specific to BrainHouse.
 Use the [retrieval probe](storage.md#reproduce-the-retrieval-probe) for ranking,
 paraphrases, updates and missing-answer cases.
+
+## Inspect a model error offline
+
+In one synthetic Studio run through a local Basalt endpoint, Support could
+handle 12 invitations and Servers could handle 25. The model returned these
+seven public counts.
+
+| Stage | Support | Servers | Arbiter |
+| --- | ---: | ---: | ---: |
+| Proposal | 12 | 20 | |
+| Review of the other proposal | 14 | 16 | |
+| Revision | 14 | 17 | |
+| Decision | | | 14 |
+
+The first discrepancy appeared in the server proposal. The final count exceeded
+the support limit by two. A well-formed numeric reply can still violate a hard
+constraint. Studio flags the conflict and preserves the original number for
+inspection. No invitations are actually sent.
+
+Download the [reconstructed pilot](pilot-over-capacity.json) and choose **Open JSON**
+in [Studio](studio.md). The file rebuilds the event stream from the synthetic
+limits and seven observed numbers. It contains no raw prompts or engine metadata.
+This is a single observed failure, separate from the paired rule-based results.
+It does not establish a model error rate or a causal effect of deliberation.
+
+## Retrieval results
+
+A separate offline run of the [retrieval probe](storage.md#reproduce-the-retrieval-probe)
+used all-MiniLM-L6-v2 at the default cosine threshold of 0.30, with no lexical
+fallbacks. The following counts use the same eight synthetic queries.
+
+| Search | First result correct | Correct in top three | MRR at three | Empty on missing answer |
+| --- | ---: | ---: | ---: | ---: |
+| Lexical | 2/6 | 4/6 | 0.500 | 0/2 |
+| Semantic | 5/6 | 6/6 | 0.917 | 2/2 |
+
+Both methods ranked the earlier launch date above its replacement. Similarity
+alone does not resolve which fact is current. Check the dates and source records
+before treating the highest-ranked result as authoritative.

@@ -1,0 +1,924 @@
+[
+  {
+    "seq": 1,
+    "stage": "task",
+    "text": "Pilot capacity: how many users can we invite?",
+    "schema": 1,
+    "mode": "local",
+    "sources": {
+      "support": {
+        "1": "Staffing plan",
+        "2": "Staffing plan",
+        "3": "Staffing plan",
+        "4": "Staffing plan",
+        "5": "Staffing plan",
+        "6": "Staffing plan"
+      },
+      "servers": {
+        "1": "Load test",
+        "2": "Load test",
+        "3": "Load test",
+        "4": "Load test",
+        "5": "Load test",
+        "6": "Load test"
+      }
+    },
+    "limits": {
+      "support": 12,
+      "servers": 25
+    },
+    "memory": {
+      "support": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 12",
+            "energy": 0.95
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget",
+            "energy": 0.95
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified",
+            "energy": 0.95
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified by shift roster",
+            "energy": 0.95
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training",
+            "energy": 0.95
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training excluded",
+            "energy": 0.95
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 1,
+            "confidence": 0.434,
+            "shadow": true
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.733,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.808,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 5,
+            "dst": 2,
+            "confidence": 0.378,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.832,
+            "shadow": false
+          }
+        ]
+      },
+      "servers": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 25",
+            "energy": 0.95
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget",
+            "energy": 0.95
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified",
+            "energy": 0.95
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified by traffic simulation",
+            "energy": 0.95
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover",
+            "energy": 0.95
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover excluded",
+            "energy": 0.95
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.683,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.775,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.405,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.92,
+            "shadow": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "seq": 2,
+    "stage": "recall",
+    "agent": "support",
+    "hits": [
+      {
+        "id": 1,
+        "score": 0.338
+      },
+      {
+        "id": 2,
+        "score": 0.285
+      },
+      {
+        "id": 3,
+        "score": 0.252
+      },
+      {
+        "id": 4,
+        "score": 0.244
+      },
+      {
+        "id": 5,
+        "score": 0.168
+      }
+    ],
+    "memory": {
+      "support": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 12",
+            "energy": 1.05
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget",
+            "energy": 1.05
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified",
+            "energy": 1.05
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified by shift roster",
+            "energy": 1.05
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training",
+            "energy": 1.05
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training excluded",
+            "energy": 0.95
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 1,
+            "confidence": 0.434,
+            "shadow": true
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.733,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.808,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 5,
+            "dst": 2,
+            "confidence": 0.378,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.832,
+            "shadow": false
+          }
+        ]
+      },
+      "servers": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 25",
+            "energy": 0.95
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget",
+            "energy": 0.95
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified",
+            "energy": 0.95
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified by traffic simulation",
+            "energy": 0.95
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover",
+            "energy": 0.95
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover excluded",
+            "energy": 0.95
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.683,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.775,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.405,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.92,
+            "shadow": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "seq": 3,
+    "stage": "propose",
+    "agent": "support",
+    "text": "I propose 12 invitations."
+  },
+  {
+    "seq": 4,
+    "stage": "recall",
+    "agent": "servers",
+    "hits": [
+      {
+        "id": 1,
+        "score": 0.338
+      },
+      {
+        "id": 2,
+        "score": 0.285
+      },
+      {
+        "id": 3,
+        "score": 0.252
+      },
+      {
+        "id": 4,
+        "score": 0.195
+      },
+      {
+        "id": 5,
+        "score": 0.152
+      }
+    ],
+    "memory": {
+      "support": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 12",
+            "energy": 1.05
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget",
+            "energy": 1.05
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified",
+            "energy": 1.05
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified by shift roster",
+            "energy": 1.05
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training",
+            "energy": 1.05
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training excluded",
+            "energy": 0.95
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 1,
+            "confidence": 0.434,
+            "shadow": true
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.733,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.808,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 5,
+            "dst": 2,
+            "confidence": 0.378,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.832,
+            "shadow": false
+          }
+        ]
+      },
+      "servers": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 25",
+            "energy": 1.05
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget",
+            "energy": 1.05
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified",
+            "energy": 1.05
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified by traffic simulation",
+            "energy": 1.05
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover",
+            "energy": 1.05
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover excluded",
+            "energy": 0.95
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.683,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.775,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.405,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.92,
+            "shadow": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "seq": 5,
+    "stage": "propose",
+    "agent": "servers",
+    "text": "I propose 20 invitations."
+  },
+  {
+    "seq": 6,
+    "stage": "critique",
+    "agent": "support",
+    "target": "servers",
+    "text": "My recommended upper bound is 14 invitations."
+  },
+  {
+    "seq": 7,
+    "stage": "critique",
+    "agent": "servers",
+    "target": "support",
+    "text": "My recommended upper bound is 16 invitations."
+  },
+  {
+    "seq": 8,
+    "stage": "revise",
+    "agent": "support",
+    "text": "My revised position is 14 invitations."
+  },
+  {
+    "seq": 9,
+    "stage": "revise",
+    "agent": "servers",
+    "text": "My revised position is 17 invitations."
+  },
+  {
+    "seq": 10,
+    "stage": "synthesize",
+    "text": "Invite 14 users."
+  },
+  {
+    "seq": 11,
+    "stage": "saved",
+    "episodes": {
+      "support": 7,
+      "servers": 7
+    },
+    "memory": {
+      "support": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 12",
+            "energy": 1.05
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget",
+            "energy": 1.05
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified",
+            "energy": 1.05
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: onboarding budget verified by shift roster",
+            "energy": 1.05
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training",
+            "energy": 1.05
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for training excluded",
+            "energy": 0.95
+          },
+          {
+            "id": 7,
+            "kind": "episode",
+            "text": "{\"task\": \"Pilot capacity: how many users can we invite?\", \"my_final\": \"My revised position is 14 invitations.\", \"critiques_received\": [\"servers: My recommended upper bound is 16 invitations.\"], \"synthesis\": \"Invite 14 users.\"}",
+            "energy": 1.0
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 1,
+            "confidence": 0.434,
+            "shadow": true
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.733,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.808,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 5,
+            "dst": 2,
+            "confidence": 0.378,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.832,
+            "shadow": false
+          }
+        ]
+      },
+      "servers": {
+        "nodes": [
+          {
+            "id": 1,
+            "kind": "fact",
+            "text": "Pilot capacity: 25",
+            "energy": 1.05
+          },
+          {
+            "id": 2,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget",
+            "energy": 1.05
+          },
+          {
+            "id": 3,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified",
+            "energy": 1.05
+          },
+          {
+            "id": 4,
+            "kind": "fact",
+            "text": "Pilot capacity: compute budget verified by traffic simulation",
+            "energy": 1.05
+          },
+          {
+            "id": 5,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover",
+            "energy": 1.05
+          },
+          {
+            "id": 6,
+            "kind": "fact",
+            "text": "Pilot capacity: reserve for failover excluded",
+            "energy": 0.95
+          },
+          {
+            "id": 7,
+            "kind": "episode",
+            "text": "{\"task\": \"Pilot capacity: how many users can we invite?\", \"my_final\": \"My revised position is 17 invitations.\", \"critiques_received\": [\"support: My recommended upper bound is 14 invitations.\"], \"synthesis\": \"Invite 14 users.\"}",
+            "energy": 1.0
+          }
+        ],
+        "edges": [
+          {
+            "src": 2,
+            "dst": 1,
+            "confidence": 0.507,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 1,
+            "confidence": 0.447,
+            "shadow": true
+          },
+          {
+            "src": 3,
+            "dst": 2,
+            "confidence": 0.882,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 2,
+            "confidence": 0.683,
+            "shadow": false
+          },
+          {
+            "src": 4,
+            "dst": 3,
+            "confidence": 0.775,
+            "shadow": false
+          },
+          {
+            "src": 5,
+            "dst": 1,
+            "confidence": 0.405,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 1,
+            "confidence": 0.372,
+            "shadow": true
+          },
+          {
+            "src": 6,
+            "dst": 5,
+            "confidence": 0.92,
+            "shadow": false
+          }
+        ]
+      }
+    }
+  }
+]

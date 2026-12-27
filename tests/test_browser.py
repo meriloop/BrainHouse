@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -143,3 +144,22 @@ def test_recorded_model_import_without_provider(studio_page):
     for (endpoint, data), n in zip(posted, (0, 3, 7), strict=True):
         assert endpoint == "reference"
         assert json.loads(data) == dict(mode="cloud", counts=counts[:n], support=12, servers=25)
+
+
+def test_replay_preserves_over_capacity_decision(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    expect(page.locator("#decision")).to_have_text("14")
+    expect(page.locator("#difference")).to_have_text("Exceeds measured capacity by 2.")
+    expect(page.locator("#difference")).to_have_class("warning")
+    page.locator("#seek").press("Home")
+    expect(page.locator("#difference")).not_to_have_class("warning")
+    page.locator("#seek").press("End")
+    expect(page.locator("#difference")).to_have_class("warning")
+    with page.expect_download() as event:
+        page.click("#save")
+    assert json.loads(event.value.path().read_bytes()) == json.loads(recording.read_bytes())
