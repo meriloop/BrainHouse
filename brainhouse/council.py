@@ -8,6 +8,13 @@ from .agent import Agent, Respond
 from .brain import proposal_references
 
 
+def _public_text(value: str, stage: str) -> str:
+    """Never forward a provider envelope or attributes attached to a string."""
+    if not isinstance(value, str):
+        raise TypeError(f"Expected text for council {stage}")
+    return str.__str__(value)
+
+
 def _accepts_keyword(method, name: str) -> bool:
     """Check legacy overrides before invoking callbacks that may have side effects."""
     try:
@@ -29,7 +36,8 @@ def run_council(
     observe: Callable[[dict], None] | None = None,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
-    members = tuple((a.name, a) for a in agents)
+    task = _public_text(task, "task")
+    members = tuple((_public_text(a.name, "participant"), a) for a in agents)
     if len(members) < 2 or len({name for name, _ in members}) != len(members):
         raise ValueError("provide at least two agents with distinct names")
     if any(a.respond is None for _, a in members):
@@ -65,7 +73,7 @@ def run_council(
             active = False
 
     for name, agent in members:
-        proposals[name] = collect_proposal(name, agent)
+        proposals[name] = _public_text(collect_proposal(name, agent), "propose")
         emit("propose", agent=name, text=proposals[name])
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
     for name, critic in members:
@@ -74,22 +82,25 @@ def run_council(
                 review = critic.ask(
                     "critique", task, f"Identify a weakness in {author}'s proposal.", proposal
                 )
+                review = _public_text(review, "critique")
                 critiques[author].append(f"{name}: {review}")
                 emit("critique", agent=name, target=author, text=review)
 
     finals = {}
     for name, agent in members:
-        finals[name] = agent.ask(
+        revision = agent.ask(
             "revise",
             task,
             "Revise your proposal and explain what changed.",
             proposals[name],
             *critiques[name],
         )
+        finals[name] = _public_text(revision, "revise")
         emit("revise", agent=name, text=finals[name])
-    synthesis = arbitrate(
+    decision = arbitrate(
         "synthesize", f"{task}\nGive a decision and preserve dissent.\n" + json.dumps(finals)
     )
+    synthesis = _public_text(decision, "synthesize")
     emit("synthesize", text=synthesis)
     saved = {}
     for name, agent in members:

@@ -2,6 +2,12 @@
 
 A council is a synchronous call. Each responder accepts two positional strings, `stage` and `prompt`, and returns a string. You decide whether those strings ever leave the process.
 
+Extract the intended public text inside each adapter. Returning a provider
+response object raises `TypeError` before the council publishes that reply,
+forwards it to another participant or saves an episode. String subclasses
+contribute only their underlying text. BrainHouse cannot remove sensitive
+details already embedded in the text itself.
+
 The following example uses a fixed reply for each stage. Replace the callbacks with your own model adapter to generate replies. Give each agent a separate session if your adapter keeps conversation history.
 
 ```python

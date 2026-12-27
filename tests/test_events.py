@@ -304,6 +304,53 @@ def test_invalid_custom_recall_is_rejected_before_emission(tmp_path, hit):
         assert east.brain.stats()["nodes"] == 1
 
 
+@pytest.mark.parametrize("stage", ["task", "propose", "critique", "revise", "synthesize"])
+def test_reply_envelopes_stay_out_of_events_and_storage(tmp_path, stage):
+    house = House(tmp_path)
+    events = []
+    envelope = {"detail": "fixture-only"}
+
+    def respond(current, prompt):
+        assert "fixture-only" not in prompt
+        return envelope if current == stage else "public"
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        task = envelope if stage == "task" else "pilot"
+        with pytest.raises(TypeError, match=f"^Expected text for council {stage}$"):
+            run_council(task, [east, west], arbitrate=respond, observe=events.append)
+        assert all(e["stage"] != stage for e in events)
+        assert "fixture-only" not in str(events)
+        assert all(a.brain.stats()["nodes"] == 0 for a in (east, west))
+
+
+def test_annotated_replies_only_share_plain_text(tmp_path):
+    class Annotated(str):
+        detail = "fixture-only"
+
+        def __str__(self):
+            return self.detail
+
+    def respond(stage, prompt):
+        assert "fixture-only" not in prompt
+        return Annotated("public")
+
+    house = House(tmp_path)
+    events = []
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        result = run_council(
+            Annotated("pilot"), [east, west], arbitrate=respond, observe=events.append
+        )
+        assert type(result["synthesis"]) is str and result["synthesis"] == "public"
+        assert all(type(e["text"]) is str for e in events if "text" in e)
+        assert "fixture-only" not in east.read_episode(result["episodes"]["east"])["text"]
+
+
 def test_custom_storage_cannot_publish_raw_receipts(tmp_path):
     class Custom(Agent):
         def learn(self, text, kind="fact"):
