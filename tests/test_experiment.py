@@ -3,8 +3,34 @@ from unittest.mock import Mock
 import pytest
 
 from brainhouse import Agent
-from brainhouse.experiment import ARMS, CASES, Trial, evaluate
+from brainhouse.experiment import ARMS, CASES, Trial, evaluate, studio_depth
 from brainhouse.model import PilotModel, ProviderError
+from brainhouse.session import session
+
+
+def test_depth_matches_live_recall_and_counts_cross_pairs():
+    report = studio_depth([0, 5])
+    assert report["total_pairs"] == 4
+    assert report["first_top1_miss"] == {"support": 5, "servers": 5}
+    assert [row["pairs"] for row in report["coverage"]] == [1, 1, 2, 4, 4, 4]
+    events = []
+    session(5, 5, events.append)
+    recalls = [event for event in events if event["stage"] == "recall"]
+    assert [event["agent"] for event in recalls] == ["support", "servers"]
+    for event in recalls:
+        team = event["agent"]
+        hits = [h["id"] for h in event["hits"]]
+        assert len(hits) == 5
+        for row in report["coverage"][:5]:
+            assert row[team] == 1 + (1 in hits[: row["k"]])
+    assert events[-2]["text"] == "Invite 5 users."
+
+
+def test_depth_preserves_absent_evidence(monkeypatch):
+    monkeypatch.setattr("brainhouse.experiment.Brain.recall", lambda *args, **kwargs: [])
+    report = studio_depth([999])
+    assert all(row["pairs"] == 0 for row in report["coverage"])
+    assert report["first_top1_miss"] == {"support": 999, "servers": 999}
 
 
 def test_paired_controls():

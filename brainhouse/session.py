@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 
 from . import Agent, House, run_council
+from .brain import Brain
 from .model import ModelReviewer, PilotModel
 from .pilot import Reviewer, decide
 
@@ -14,6 +15,22 @@ SOURCES = {
     "support": ("Staffing plan", "onboarding", "shift roster", "training"),
     "servers": ("Load test", "compute", "traffic simulation", "failover"),
 }
+
+
+def seed_memory(brain: Brain, name: str, limit: int) -> dict[int, str]:
+    """Populate one fresh studio store, including its five distractors."""
+    label, resource, method, reserve = SOURCES[name]
+    notes = [
+        f"Pilot capacity: {limit}",
+        f"Pilot capacity: {resource} budget",
+        f"Pilot capacity: {resource} budget verified",
+        f"Pilot capacity: {resource} budget verified by {method}",
+        f"Pilot capacity: reserve for {reserve}",
+        f"Pilot capacity: reserve for {reserve} excluded",
+    ]
+    sources = {brain.add(note, kind="fact"): label for note in notes}
+    brain.decay(0.95)
+    return sources
 
 
 class EndOfRecording(Exception):
@@ -112,20 +129,7 @@ def session(
             )
             for name in limits
         ]
-        sources = {}
-        for agent in agents:
-            name = agent.name
-            label, resource, method, reserve = SOURCES[name]
-            notes = [
-                f"Pilot capacity: {limits[name]}",
-                f"Pilot capacity: {resource} budget",
-                f"Pilot capacity: {resource} budget verified",
-                f"Pilot capacity: {resource} budget verified by {method}",
-                f"Pilot capacity: reserve for {reserve}",
-                f"Pilot capacity: reserve for {reserve} excluded",
-            ]
-            sources[name] = {agent.learn(note): label for note in notes}
-            agent.brain.decay(0.95)
+        sources = {a.name: seed_memory(a.brain, a.name, limits[a.name]) for a in agents}
 
         def observe(event):
             if event["stage"] == "task":

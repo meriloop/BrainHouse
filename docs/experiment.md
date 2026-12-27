@@ -46,6 +46,31 @@ both agents. These results measure program behavior on synthetic data.
   Median latency runs from proposal start through the final result and includes
   retrieval and episode writes. It excludes seeding, setup and cleanup.
 
+## Studio retrieval depth
+
+Run `python -m brainhouse.experiment --studio-depth` offline. The paired
+experiment above uses two tagged records per team. Studio uses six records
+per team, five of which describe the budget without giving a numeric limit.
+This separate probe uses Studio's exact records, initial weights and question.
+Each of the 2,000 lookups starts with a fresh in-memory SQLite database.
+One ranked list per lookup supplies all six prefixes without repeated reinforcement.
+
+| Records read per agent | Support limit found | Server limit found | Pairs with both limits |
+| ---: | ---: | ---: | ---: |
+| 1 | 963/1000 | 963/1000 | 927,369/1,000,000 |
+| 2 | 963/1000 | 963/1000 | 927,369/1,000,000 |
+| 3 | 963/1000 | 1000/1000 | 963,000/1,000,000 |
+| 4–6 | 1000/1000 | 1000/1000 | 1,000,000/1,000,000 |
+
+Each initial lookup depends only on that team's limit. Multiplying the two
+counts gives exact coverage over ordered pairs from 0 to 999. This calculation
+measures evidence availability. It does not run a million councils or predict
+model accuracy.
+
+Try setting both limits to **5** in [Studio](studio.md). The numeric record
+appears fourth for Support and third for Servers. The default five results
+include both. These ranks depend on the lexical encoder, wording and weights.
+
 ## Local model comparison
 
 After configuring a compatible [local provider](studio.md), use

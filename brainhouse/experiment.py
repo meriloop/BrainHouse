@@ -4,14 +4,17 @@ import argparse
 import json
 import re
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
+from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from . import Agent, House, run_council
+from .brain import Brain
 from .model import ModelReviewer, PilotModel, ProviderError
 from .pilot import Reviewer, decide
+from .session import TASK as STUDIO_TASK, seed_memory
 
 CASES = ((12, 25), (25, 12), (20, 20), (0, 8), (61, 0), (999, 999), (4, 65), (88, 32))
 ARMS = ("single-context", "single-memory", "council-context", "council-memory")
@@ -173,10 +176,53 @@ def evaluate(model: PilotModel | None = None) -> dict:
     }
 
 
+def studio_depth(limits=range(1000)) -> dict:
+    """Measure first-recall coverage without running a model or changing Studio."""
+    limits = tuple(limits)
+    if not limits or any(type(n) is not int or not 0 <= n <= 999 for n in limits):
+        raise ValueError("Expected pilot limits from 0 to 999")
+    teams = ("support", "servers")
+    ranks = {team: [] for team in teams}
+    for team in teams:
+        for limit in limits:
+            # A fresh store prevents earlier lookups from reinforcing later queries.
+            with closing(Brain(Path(":memory:"))) as brain:
+                sources = seed_memory(brain, team, limit)
+                hits = brain.recall(STUDIO_TASK, k=len(sources))
+            target = f"Pilot capacity: {limit}"
+            rank = next((i for i, h in enumerate(hits, 1) if h["text"] == target), None)
+            ranks[team].append(rank)
+    coverage = []
+    for k in range(1, 7):
+        counts = {
+            team: sum(rank is not None and rank <= k for rank in ranks[team]) for team in teams
+        }
+        # Independent stores: both records are available on the Cartesian product.
+        coverage.append(dict(k=k, **counts, pairs=counts["support"] * counts["servers"]))
+    return {
+        "limits_per_team": len(limits),
+        "total_pairs": len(limits) ** 2,
+        "coverage": coverage,
+        "first_top1_miss": {
+            team: next(
+                (n for n, rank in zip(limits, ranks[team], strict=True) if rank != 1), None
+            )
+            for team in teams
+        },
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--local", action="store_true", help="Use up to 128 local model calls")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--local", action="store_true", help="Use up to 128 local model calls")
+    group.add_argument(
+        "--studio-depth", action="store_true", help="Sweep studio recall offline"
+    )
     args = parser.parse_args()
+    if args.studio_depth:
+        print(json.dumps(studio_depth(), indent=2))
+        raise SystemExit
     try:
         provider = PilotModel.configured("local" if args.local else "offline")
     except ValueError as exc:
