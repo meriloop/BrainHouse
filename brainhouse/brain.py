@@ -157,11 +157,7 @@ class Brain:
             ).fetchone()
             if not current:
                 raise ValueError("Expected a current fact in this apartment")
-            next_id = self._insert(text, "fact", None)
-            self.db.execute(
-                "INSERT INTO fact_revisions(previous_id,next_id) VALUES (?,?)",
-                (previous_id, next_id),
-            )
+            next_id = self._insert(text, "fact", None, replaces=previous_id)
         if self._index is not None:
             self._index.discard(previous_id)
         return next_id
@@ -193,7 +189,9 @@ class Brain:
             for nid, text, created, successor in rows
         ]
 
-    def _insert(self, text: str, kind: str, meta: dict | None) -> int:
+    def _insert(
+        self, text: str, kind: str, meta: dict | None, *, replaces: int | None = None
+    ) -> int:
         vec = embed(text)
         cur = self.db.execute(
             "INSERT INTO nodes(kind, text, vec, created, meta) VALUES(?,?,?,?,?)",
@@ -206,12 +204,22 @@ class Brain:
             ),
         )
         nid = cur.lastrowid
+        if replaces is not None:
+            # Retire the predecessor before choosing similarity targets in this transaction.
+            self.db.execute(
+                "INSERT INTO fact_revisions(previous_id,next_id) VALUES (?,?)",
+                (replaces, nid),
+            )
         self._auto_link(nid, vec)
         return nid
 
     def _auto_link(self, nid: int, vec: list[float]) -> None:
-        """Store similar items as links or tentative links."""
-        for oid, ovec in self.db.execute("SELECT id, vec FROM nodes WHERE id != ?", (nid,)):
+        """Create similarity links only to records current at insertion time."""
+        for oid, ovec in self.db.execute(
+            """SELECT id, vec FROM nodes WHERE id != ?
+               AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
+            (nid,),
+        ):
             c = cos(vec, json.loads(ovec))
             if c >= SHADOW_EDGE:
                 self.db.execute(

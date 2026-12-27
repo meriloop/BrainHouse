@@ -19,7 +19,10 @@ Each Agent owns a SQLite connection. Use a context manager or call `close()`. Op
 2. Scan the selected agent’s nodes. Rank by cosine similarity multiplied by a factor derived from each node’s energy. Discard scores at or below 0.05.
 3. Return up to five matches by default, with ID, kind, text and score. Each returned node gains 0.1 energy. Reading changes future rankings.
 
-New nodes link to earlier nodes at cosine similarity 0.60 or higher. Scores from 0.35 to below 0.60 create tentative links. Decay promotes tentative links with stored confidence of at least 0.55. Links are recorded for inspection. Recall currently ranks nodes directly.
+New nodes link to earlier records that are current at insertion time and have
+cosine similarity of at least 0.60. Scores from 0.35 to below 0.60 create
+tentative links. Decay promotes tentative links with stored confidence of at
+least 0.55. Links are recorded for inspection. Recall ranks nodes directly.
 
 ## Recording outcomes
 
@@ -125,6 +128,9 @@ with TemporaryDirectory() as root, Agent(House(root).apartment("planner")) as ag
 ```
 
 The operation inserts a new fact and a revision link in one SQLite transaction.
+The replacement can form similarity links to other current records. It skips
+its predecessor and all earlier versions. The revision chain records that
+relationship separately. Existing similarity links are retained for history.
 A second writer using an outdated ID receives `ValueError` and should inspect the
 current version before deciding whether another correction is needed. Only
 records of kind `fact` support correction. A replacement starts with fresh

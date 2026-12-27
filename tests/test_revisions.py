@@ -73,6 +73,44 @@ def test_only_live_facts_accept_a_correction(tmp_path):
         assert agent.brain.stats()["nodes"] == 3
 
 
+def test_new_links_skip_earlier_versions_but_keep_historical_edges(tmp_path):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home) as agent:
+        note = agent.learn("pilot launch capacity verified", kind="note")
+        first = current = agent.learn("pilot launch capacity 0")
+        historical = agent.brain.db.execute("SELECT * FROM edges").fetchall()
+        assert len(historical) == 1
+        for n in range(1, 9):
+            current = agent.correct_fact(current, f"pilot launch capacity {n}")
+    with Agent(home) as agent:
+        db = agent.brain.db
+        assert db.execute("SELECT * FROM edges WHERE src=?", (first,)).fetchall() == historical
+        versions = [v["id"] for v in agent.fact_history(first)]
+        assert len(versions) == 9
+        assert db.execute("SELECT src, dst FROM edges ORDER BY src").fetchall() == [
+            (version, note) for version in versions
+        ]
+        added = agent.learn("pilot launch capacity verified")
+        assert set(db.execute("SELECT dst FROM edges WHERE src=?", (added,))) == {
+            (note,),
+            (current,),
+        }
+
+
+def test_failed_link_rolls_back_replacement_and_revision(tmp_path):
+    with Agent(House(tmp_path).apartment("team")) as agent:
+        old = agent.learn("pilot launch capacity 12")
+        agent.learn("pilot launch capacity verified", kind="note")
+        before = agent.brain.stats()
+        agent.brain.db.execute("""CREATE TRIGGER fail BEFORE INSERT ON edges
+                                  BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+        with pytest.raises(sqlite3.IntegrityError):
+            agent.correct_fact(old, "pilot launch capacity 13")
+        assert agent.brain.stats() == before
+        assert agent.fact_history(old)[0]["replaced_by"] is None
+        assert agent.recall("pilot launch capacity 12", 1)[0]["id"] == old
+
+
 def test_failed_revision_is_atomic(tmp_path):
     with Agent(House(tmp_path).apartment("team"), encoder=lambda b: [[1]] * len(b)) as agent:
         old = agent.learn("pilot capacity 12")
