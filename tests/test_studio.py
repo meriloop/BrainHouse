@@ -1,5 +1,7 @@
 import hashlib
+import io
 import json
+from email.message import Message
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Thread
@@ -8,7 +10,52 @@ import pytest
 
 from brainhouse import Agent
 from brainhouse.session import SourceMismatch, session
-from brainhouse.studio import Studio, main
+from brainhouse.studio import Handler, Studio, main
+
+
+@pytest.mark.parametrize(
+    "extra,consumed",
+    [
+        (None, 2),
+        (("Content-Length", "2"), 0),
+        (("Transfer-Encoding", "chunked"), 0),
+        (("Expect", "100-continue"), 0),
+    ],
+)
+def test_refuse_before_discarding_small_request_body(extra, consumed):
+    handler = object.__new__(Handler)
+    handler.path = "/run/cloud"
+    handler.headers = Message()
+    handler.headers["Content-Length"] = "002"
+    if extra:
+        handler.headers[extra[0]] = extra[1]
+    handler.rfile = io.BytesIO(b"{}trailing")
+    replies = []
+    handler.send_error = lambda code: replies.append((code, handler.rfile.tell()))
+    with Studio(0) as server:
+        handler.server = server
+        handler.do_POST()
+    assert replies == [(403, 0)]
+    assert handler.rfile.tell() == consumed
+
+
+@pytest.mark.parametrize("lengths", [("29",), ("27", "27"), ("+27",), ("999999",)])
+def test_invalid_or_incomplete_body_cannot_start_run(lengths):
+    handler = object.__new__(Handler)
+    handler.path = "/run"
+    handler.headers = Message()
+    handler.headers["Content-Type"] = "application/json"
+    for length in lengths:
+        handler.headers["Content-Length"] = length
+    handler.rfile = io.BytesIO(b'{"support":12,"servers":25}')
+    replies = []
+    handler.send_error = replies.append
+    with Studio(0) as server:
+        handler.server = server
+        handler.headers["Host"] = server.host
+        handler.headers["Origin"] = "http://" + server.host
+        handler.do_POST()
+    assert replies == [400]
 
 
 def test_cleanup_does_not_replace_stream_failure(monkeypatch):

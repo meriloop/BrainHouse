@@ -86,6 +86,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        lengths = self.headers.get_all("Content-Length", [])
+        length = lengths[0].lstrip("0") if len(lengths) == 1 else ""
+        size = (
+            int(length) if length.isascii() and length.isdecimal() and len(length) <= 3 else 0
+        )
         if (
             self.path not in (self.server.run_path, "/reference")
             or self.headers.get_all("Host") != [self.server.host]
@@ -97,12 +102,24 @@ class Handler(BaseHTTPRequestHandler):
                 and self.headers.get_all("X-BrainHouse-Cloud") != ["confirmed"]
             )
         ):
-            return self.send_error(403)
+            self.send_error(403)
+            # Closing a socket with an unread body can reset the connection
+            # on Windows. Discard only a bounded, unambiguous body after
+            # sending the refusal. Never parse or act on a refused request.
+            if (
+                0 < size <= 128
+                and "Transfer-Encoding" not in self.headers
+                and "Expect" not in self.headers
+            ):
+                self.rfile.read(size)
+            return
         try:
-            size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 128:
                 raise ValueError
-            body = parse_wire_json(self.rfile.read(size))
+            payload = self.rfile.read(size)
+            if len(payload) != size:
+                raise ValueError
+            body = parse_wire_json(payload)
             recording = None
             if not isinstance(body, dict):
                 raise ValueError
