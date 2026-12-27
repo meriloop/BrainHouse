@@ -156,12 +156,14 @@ class Brain:
         return made
 
     def sleep(self, factor: float = 0.98) -> dict:
-        """Consolidate events and decay memory weights."""
+        """Commit consolidation, weight changes and link promotions together."""
         if not 0 <= factor <= 1:
             raise ValueError("factor must be between 0 and 1")
-        new_patterns = self.consolidate()
-        self.decay(factor)
-        return {"new_patterns": new_patterns, **self.stats()}
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            new_patterns = self._consolidate()
+            self._decay(factor)
+            return {"new_patterns": new_patterns, **self.stats()}
 
     def add(self, text: str, kind: str = "thought", meta: dict | None = None) -> int:
         with self.db:
@@ -337,12 +339,15 @@ class Brain:
         """Reduce memory weights and promote near-threshold links."""
         if not 0 <= factor <= 1:
             raise ValueError("factor must be between 0 and 1")
+        with self.db:
+            self._decay(factor)
+
+    def _decay(self, factor: float) -> None:
         self.db.execute("UPDATE nodes SET energy = energy * ?", (factor,))
         self.db.execute(
             "UPDATE edges SET shadow = 0 WHERE shadow = 1 AND confidence >= ?",
             (REAL_EDGE - 0.05,),
         )
-        self.db.commit()
 
     def close(self) -> None:
         if self._index is not None:

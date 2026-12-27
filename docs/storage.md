@@ -45,7 +45,13 @@ with TemporaryDirectory() as root, Agent(House(root).apartment("reviewer")) as a
     assert agent.brain.consolidate() == 0
 ```
 
-Consolidation groups events by action and outcome, retaining the first situation as an example. Repeated evidence strengthens that pattern. Only `ok` and `fail` generate patterns. Other events are marked processed. Call `sleep()` explicitly to consolidate and then multiply node energy by 0.98. This operation requires SQLite JSON functions. No background job runs.
+Consolidation groups events by action and outcome, retaining the first situation as an example. Repeated evidence strengthens that pattern. Only `ok` and `fail` generate patterns. Other events are marked processed.
+
+Call `sleep()` explicitly to consolidate and then multiply node energy by 0.98.
+It commits event processing, pattern updates, energy changes and link promotions
+in one transaction for this agent. If a write fails, SQLite rolls back the
+whole operation. A separate call to `decay()` also updates weights and links
+together. Consolidation requires SQLite JSON functions. No background job runs.
 
 ## Optional semantic search
 

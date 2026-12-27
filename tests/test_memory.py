@@ -78,6 +78,31 @@ def test_shadow_link(house):
         assert a.brain.stats()["edges"] == 1
 
 
+@pytest.mark.parametrize("operation", ["decay", "sleep"])
+def test_failed_decay_releases_writer_and_rolls_back(house, operation):
+    home = house.apartment("planner")
+    with Agent(home) as first, Agent(home) as second:
+        first.learn("blue sky")
+        first.learn("blue")
+        first.brain.log_event("skill", "release", "schedule", "ok")
+        db = first.brain.db
+        other = second.brain.db
+        other.execute("PRAGMA busy_timeout=0")
+        db.execute("""CREATE TEMP TRIGGER stop_decay AFTER UPDATE OF shadow ON edges
+                      BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="interrupted"):
+            getattr(first.brain, operation)(0.5)
+        assert not db.in_transaction
+        for connection in (db, other):
+            assert connection.execute("SELECT energy FROM nodes").fetchall() == [(1.0,), (1.0,)]
+            assert connection.execute("SELECT shadow FROM edges").fetchall() == [(1,)]
+            assert connection.execute("SELECT consolidated FROM events").fetchall() == [(0,)]
+        report = second.brain.sleep(0.5)
+        assert report["new_patterns"] == 1
+        assert db.execute("SELECT energy FROM nodes").fetchall() == [(0.5,)] * 3
+        assert first.brain.consolidate() == 0
+
+
 def test_patterns(house):
     with Agent(house.apartment("alice")) as a:
         for outcome in ("ok", "ok", "fail", None):
