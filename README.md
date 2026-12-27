@@ -10,7 +10,16 @@
 
 [Watch the 36-second demo](docs/studio.mp4) · [Studio guide](docs/studio.md)
 
-Run this command from the repository root or after installing the wheel.
+With Python 3.11 or later, you can start Studio directly from the project root.
+If you only have the wheel, activate a virtual environment and install it
+offline from the folder containing the file. The source archive also includes
+the guides, demo video and sample recording.
+
+```sh
+python -m pip install --no-index ./meriloop_brainhouse-0.2.0-py3-none-any.whl
+```
+
+Start Studio in the same environment.
 
 ```sh
 python -m brainhouse.studio

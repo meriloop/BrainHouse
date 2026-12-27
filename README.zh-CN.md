@@ -10,7 +10,15 @@
 
 [观看 36 秒演示](docs/studio.mp4) · [英文操作指南](docs/studio.md)
 
-在项目根目录下或安装 wheel 包后，运行以下命令。
+使用 Python 3.11 或更高版本时，可以直接在项目根目录启动 Studio，无需安装。
+如果只有 wheel 文件，请先激活虚拟环境，再进入文件所在目录，运行以下命令离线安装。
+源码压缩包中还包含使用指南、演示视频和讨论记录示例。
+
+```sh
+python -m pip install --no-index ./meriloop_brainhouse-0.2.0-py3-none-any.whl
+```
+
+在同一环境中启动 Studio。
 
 ```sh
 python -m brainhouse.studio

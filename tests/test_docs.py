@@ -14,9 +14,9 @@ DOCS = [*READMES, *sorted((ROOT / "docs").glob("*.md")), ROOT / "CONTRIBUTING.md
 
 
 def test_translated_entry_points():
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"][
-        "version"
-    ]
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
+    version = project["version"]
+    wheel = f"{project['name'].replace('-', '_')}-{version}-py3-none-any.whl"
     assert {p.name for p in READMES} == {
         "README.md",
         "README.es.md",
@@ -25,6 +25,7 @@ def test_translated_entry_points():
     for path in READMES:
         text = path.read_text(encoding="utf8")
         assert version in text
+        assert f"python -m pip install --no-index ./{wheel}" in text.splitlines()
         for module in ("studio", "experiment", "retrieval_probe", "pilot"):
             assert f"python -m brainhouse.{module}" in text
         assert "docs/studio.mp4" in text
@@ -47,7 +48,9 @@ def test_local_links(path):
             assert anchor in [h.lower().replace(" ", "-") for h in headings]
 
 
-@pytest.mark.parametrize("name", ["README.md", "docs/council.md", "docs/storage.md"])
+@pytest.mark.parametrize(
+    "name", [p.name for p in READMES] + ["docs/council.md", "docs/storage.md"]
+)
 def test_offline_examples(name, tmp_path):
     text = (ROOT / name).read_text(encoding="utf8")
     snippets = re.findall(r"```python\n(.*?)```", text, re.S)

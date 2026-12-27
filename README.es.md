@@ -10,7 +10,16 @@
 
 [Vídeo de 36 segundos](docs/studio.mp4) · [Guía en inglés](docs/studio.md)
 
-Ejecuta este comando desde la raíz del proyecto o después de instalar el paquete wheel.
+Con Python 3.11 o posterior puedes iniciar Studio directamente desde la raíz del
+proyecto. Si solo tienes el archivo wheel, activa un entorno virtual e instala
+el paquete sin conexión desde la carpeta que contiene el archivo. Las guías,
+el vídeo y la grabación de ejemplo están en el archivo de código fuente.
+
+```sh
+python -m pip install --no-index ./meriloop_brainhouse-0.2.0-py3-none-any.whl
+```
+
+Inicia Studio en el mismo entorno.
 
 ```sh
 python -m brainhouse.studio

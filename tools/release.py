@@ -139,7 +139,7 @@ def verify_wheel(wheel, tracked):
 def smoke(wheel, folder):
     run(sys.executable, "-I", "-m", "venv", "env", cwd=folder)
     python = folder / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    run(python, "-I", "-m", "pip", "install", "--no-index", "--no-deps", wheel, cwd=folder)
+    run(python, "-I", "-m", "pip", "install", "--no-index", "./" + wheel.name, cwd=wheel.parent)
     run(python, "-I", "-m", "pip", "check", cwd=folder)
     for module in ("brainhouse", "brainhouse.pilot"):
         run(python, "-I", "-m", module, cwd=folder)
