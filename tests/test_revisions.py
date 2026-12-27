@@ -918,6 +918,47 @@ def test_rolled_back_replacement_cannot_hide_a_committed_revision(tmp_path):
         assert reader.read_episode(episode)["has_replaced_source"] is True
 
 
+def test_reinforcement_reuses_history_but_still_reranks_and_rechecks_writes(tmp_path):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home) as reader, Agent(home) as writer:
+        fact = reader.learn("pilot")
+        first = reader.learn(
+            "pilot", "episode", meta={"proposal_sources": [{"id": fact, "score": 1}]}
+        )
+        later = reader.learn(
+            "pilot", "episode", meta={"proposal_sources": [{"id": first, "score": 1}]}
+        )
+        db = reader.brain.db
+        queries = []
+        db.set_trace_callback(queries.append)
+        try:
+            for i in range(4):
+                hit = reader.recall("pilot", k=1, kinds=("episode",))[0]
+                assert hit["id"] == first
+                assert hit["score"] == pytest.approx(1 + i * 0.05)
+                reader.recall("pilot", kinds=("fact",))
+                assert reader.brain.sources_current((later,))
+            assert sum("SELECT id, meta FROM nodes" in q for q in queries) == 1
+            writer.correct_fact(fact, "pilot replacement")
+            assert reader.recall("pilot", kinds=("episode",)) == []
+            assert not reader.brain.sources_current((later,))
+            assert sum("SELECT id, meta FROM nodes" in q for q in queries) == 2
+        finally:
+            db.set_trace_callback(None)
+
+
+def test_reinforcement_trigger_cannot_preserve_withdrawn_sources(tmp_path):
+    with Agent(House(tmp_path).apartment("planner")) as agent:
+        episode = agent.learn("pilot", "episode")
+        agent.brain.db.execute(
+            """CREATE TEMP TRIGGER withdraw AFTER UPDATE OF energy ON nodes
+               BEGIN INSERT INTO episode_retirements(episode_id) VALUES (NEW.id); END"""
+        )
+        assert agent.recall("pilot")[0]["id"] == episode
+        assert not agent.brain.sources_current((episode,))
+        assert agent.recall("pilot") == []
+
+
 def test_episode_cache_tracks_local_and_external_changes_and_rollback(tmp_path, monkeypatch):
     home = House(tmp_path).apartment("planner")
     with Agent(home) as reader, Agent(home) as writer:

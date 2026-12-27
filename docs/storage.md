@@ -368,10 +368,11 @@ means no records were reported. These checks cannot identify a different
 record restored under the same ID. Keep each SQLite store intact and use
 the correction and retirement methods for routine changes.
 
-Repeated inspections on one connection reuse the set of episode IDs with
-replaced sources. Local writes and commits from other connections invalidate
-that set on the next check. Open transactions bypass it. Ordinary recall can
-change weights and trigger a fresh check. Closing the connection clears it.
+Repeated searches on one connection reuse the set of excluded episode IDs.
+When a search only reinforces the returned records, the next search can
+reuse that set while ranking with the updated weights. Extra writes,
+including writes from triggers, and commits from other connections cause a
+fresh check. Open transactions bypass the cache. Closing the connection clears it.
 
 This is conservative. Retrieving a fact does not prove it affected the decision.
 Conversely, a date copied from a peer, a skill or an untracked older episode may

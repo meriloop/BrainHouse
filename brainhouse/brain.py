@@ -629,6 +629,14 @@ class Brain:
                     seen_episodes.add(text)
                 if len(hits) == k:
                     break
+        # Only the energy column changed if each hit accounts for exactly
+        # one local write. Extra writes (including triggers) invalidate the
+        # cache. Retain the original data_version so peer commits still do too.
+        if reinforce and hits and self._episode_cache is not None:
+            cached_version, status = self._episode_cache
+            expected_changes = version[0] + len(hits)
+            if cached_version == version and self.db.total_changes == expected_changes:
+                self._episode_cache = ((expected_changes, version[1]), status)
         self._discard_replaced_vectors()
         return hits
 
