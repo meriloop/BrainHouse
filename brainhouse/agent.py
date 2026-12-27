@@ -140,12 +140,15 @@ class Agent:
         task: str,
         *,
         on_recall: Callable[[list], None] | None = None,
+        before_respond: Callable[[], None] | None = None,
         reinforce: bool = True,
         recall_policy: RecallPolicy | None = None,
     ) -> str:
         """Optionally skip recall reinforcement. Skills and the responder still run."""
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
+        if before_respond is not None and not callable(before_respond):
+            raise TypeError("before_respond must be callable")
         kinds, k, minimum = self.recall_kinds, self.recall_k, self.recall_min_facts
         if recall_policy is not None:
             if not isinstance(recall_policy, RecallPolicy):
@@ -182,6 +185,8 @@ class Agent:
             notes.append(f"{name}: {result}")
             if self.record_skill_events:
                 self.brain.log_event("skill", task, name, "ok")
+        if before_respond is not None:
+            before_respond()
         return self.ask("propose", task, "Make an independent proposal.", *notes)
 
     def ask(self, stage: str, task: str, *notes: str) -> str:

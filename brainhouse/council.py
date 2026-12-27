@@ -83,10 +83,12 @@ def run_council(
     sources = {}
 
     def check_sources():
+        # Proposals arrive one at a time. Only previously reported IDs can
+        # be checked while later participants are still preparing to speak.
         if require_current_sources:
             for name, agent in members:
                 if name not in sources:
-                    raise StaleProposal("Missing proposal recall report")
+                    continue
                 ids = tuple(ref["id"] for ref in sources[name])
                 if agent.brain.sources_current(ids) is not True:
                     raise StaleProposal("Proposal sources could not be confirmed")
@@ -101,17 +103,28 @@ def run_council(
             refs = proposal_references(hits)
             sources.setdefault(name, []).extend(refs)
             emit("recall", agent=name, hits=[ref.copy() for ref in refs])
+            check_sources()
 
+        def before_respond():
+            if not active or name not in sources:
+                raise StaleProposal("Missing active proposal recall report")
+            check_sources()
+
+        options = proposal_options.copy()
+        if require_current_sources and _accepts_keyword(agent.propose, "before_respond"):
+            options["before_respond"] = before_respond
         active = True
         try:
-            return agent.propose(task, on_recall=record_recall, **proposal_options)
+            return agent.propose(task, on_recall=record_recall, **options)
         finally:
             active = False
 
     for name, agent in members:
         proposals[name] = _plain_text(collect_proposal(name, agent), "council propose")
+        if require_current_sources and name not in sources:
+            raise StaleProposal("Missing proposal recall report")
         emit("propose", agent=name, text=proposals[name])
-    check_sources()
+        check_sources()
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
     for name, critic in members:
         for author, proposal in proposals.items():
@@ -122,8 +135,8 @@ def run_council(
                 review = _plain_text(review, "council critique")
                 critiques[author].append(f"{name}: {review}")
                 emit("critique", agent=name, target=author, text=review)
+                check_sources()
 
-    check_sources()
     finals = {}
     for name, agent in members:
         revision = agent.ask(
@@ -135,7 +148,7 @@ def run_council(
         )
         finals[name] = _plain_text(revision, "council revise")
         emit("revise", agent=name, text=finals[name])
-    check_sources()
+        check_sources()
     decision = arbitrate(
         "synthesize", f"{task}\nGive a decision and preserve dissent.\n" + json.dumps(finals)
     )
@@ -166,6 +179,8 @@ def run_council(
             on_episode(name, saved[name])
     check_sources()
     emit("saved", episodes=saved.copy())
+    if observe is not None:
+        check_sources()
     return {
         "proposals": proposals,
         "critiques": critiques,

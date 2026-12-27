@@ -61,8 +61,10 @@ with TemporaryDirectory() as root:
 
 When another writer can correct facts during a round, pass
 `require_current_sources=True`. The council checks each participant's
-reported local IDs between stages, after arbitration, before each episode
-write and before the saved event. A missing record, a corrected fact or a
+reported local IDs after each recall, proposal, critique and revision.
+The built-in agent checks again after skills and before calling the proposal
+responder. Further checks run after arbitration, before each episode write
+and on both sides of the saved event. A missing record, a corrected fact or a
 retired episode stops the round with `StaleProposal`. This includes episodes
 that depend on withdrawn sources. Checks leave memory weights unchanged.
 The default preserves the original proposal snapshot without these checks.
@@ -106,13 +108,18 @@ with TemporaryDirectory() as root:
 
 This example retries a disposable offline council. Previous model calls,
 skill effects, published events and committed episodes can survive a failure.
-Treat the synthesis event as provisional until the call returns. Independent
+Treat the synthesis as provisional until the call returns. Even a `saved`
+observer can correct a fact. The event still describes committed writes,
+but the final check then raises `StaleProposal`. Independent
 SQLite stores cannot provide an atomic check across participants. Coordinate
 writers externally if a change between checks would be unacceptable.
 
 An empty recall report is valid. The guard checks the records actually
-reported and cannot detect omitted evidence, skill changes or updates after
+reported and cannot detect omitted evidence, changes to skill output or updates after
 the last check. Custom proposals must call `on_recall` even for an empty list.
+If they do work between recall and inference, accept the optional
+`before_respond` keyword and call it with no arguments immediately before
+inference when supplied. Propagate any exception to stop the round.
 The built-in check requires a connection outside an open transaction.
 
 ## Control what a skill shares

@@ -21,6 +21,7 @@ from brainhouse.retrieval_probe import FACTS
         ("synthesize", "synthesize", 0),
         ("first_save", "synthesize", 1),
         ("last_save", "synthesize", 2),
+        ("saved", "saved", 2),
     ],
 )
 def test_current_sources_guard_at_stage_boundaries(tmp_path, change, last_stage, saves):
@@ -69,7 +70,9 @@ def test_current_sources_guard_at_stage_boundaries(tmp_path, change, last_stage,
             )
         assert events[-1]["stage"] == last_stage
         assert decisions == (
-            ["Invite 12 users."] if change == "arbiter" or last_stage == "synthesize" else []
+            ["Invite 12 users."]
+            if change == "arbiter" or last_stage in ("synthesize", "saved")
+            else []
         )
         assert len(receipts) == saves
         for agent in (owner, peer):
@@ -83,6 +86,80 @@ def test_current_sources_guard_at_stage_boundaries(tmp_path, change, last_stage,
             require_current_sources=True,
         )
         assert result["synthesis"] == "Invite 3 users."
+
+
+@pytest.mark.parametrize(
+    "change,expected",
+    [
+        ("recall", []),
+        ("skill", ["skill"]),
+        ("propose", ["skill", "propose"]),
+        ("critique", ["skill", "propose", "propose", "critique"]),
+        ("revise", ["skill", "propose", "propose", "critique", "critique", "revise"]),
+    ],
+)
+def test_guard_stops_before_next_callback_after_correction(tmp_path, change, expected):
+    house = House(tmp_path)
+    calls = []
+
+    def respond(stage, prompt):
+        calls.append(stage)
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+        Agent(east.home) as writer,
+    ):
+        old = east.learn("pilot capacity 12")
+
+        def skill(task):
+            calls.append("skill")
+            if change == "skill":
+                writer.correct_fact(old, "pilot capacity 3")
+            return "ready"
+
+        def observe(event):
+            if event["stage"] == change and event["agent"] == "east":
+                writer.correct_fact(old, "pilot capacity 3")
+
+        east.add_skill("check", skill)
+        with pytest.raises(StaleProposal):
+            run_council(
+                "pilot",
+                [east, west],
+                observe=observe,
+                arbitrate=respond,
+                require_current_sources=True,
+            )
+        assert calls == expected
+
+
+def test_guard_checks_previous_participants_after_peer_skills(tmp_path):
+    house = House(tmp_path)
+    calls = []
+
+    def reply(stage, prompt):
+        calls.append(stage)
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=reply) as east,
+        Agent(house.apartment("west"), respond=reply) as west,
+        Agent(east.home) as writer,
+    ):
+        old = east.learn("pilot capacity 12")
+
+        def change(task):
+            writer.correct_fact(old, "pilot capacity 3")
+            return "ready"
+
+        west.add_skill("check", change)
+        with pytest.raises(TypeError, match="before_respond"):
+            west.propose("pilot", before_respond=True)
+        with pytest.raises(StaleProposal):
+            run_council("pilot", [east, west], arbitrate=reply, require_current_sources=True)
+        assert calls == ["propose"]
 
 
 def test_guard_follows_retired_ancestors_but_ignores_unrelated_writes(tmp_path):
