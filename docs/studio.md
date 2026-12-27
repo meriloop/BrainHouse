@@ -15,6 +15,10 @@ Run `python -m brainhouse.studio` and open [the loopback studio](http://127.0.0.
 Close the server with Ctrl+C. All assets ship with the package. The server binds only
 to the IPv4 loopback address and accepts one pilot at a time.
 
+If the default port is busy, run `python -m brainhouse.studio --port 0` and
+open the address printed by that process. The operating system selects a
+free port. To choose a specific port, replace `0` with its number.
+
 ## Follow a decision
 
 1. Set Support to 12 and Servers to 25, then select **Run council**.

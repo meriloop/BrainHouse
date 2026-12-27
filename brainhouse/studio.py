@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import select
 import threading
 from dataclasses import replace
@@ -19,6 +20,10 @@ ASSETS = {
 
 
 class Studio(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR can allow two live servers on the same address.
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
+
     def __init__(self, port=8765, interval=0.85, *, model: PilotModel | None = None):
         super().__init__(("127.0.0.1", port), Handler)
         self.host = f"127.0.0.1:{self.server_port}"
@@ -161,17 +166,33 @@ class Handler(BaseHTTPRequestHandler):
                 raise ConnectionAbortedError
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Run the local BrainHouse studio")
     parser.add_argument("--mode", choices=("offline", "local", "cloud"), default="offline")
-    args = parser.parse_args()
+    parser.add_argument("--port", default="8765", help="Loopback port, 0 for a free port")
+    args = parser.parse_args(argv)
+    if not (
+        args.port.isascii()
+        and args.port.isdecimal()
+        and len(args.port) <= 5
+        and int(args.port) <= 65535
+    ):
+        parser.error("Choose a port from 0 to 65535")
     try:
         provider = PilotModel.configured(args.mode)
     except ValueError as exc:
         parser.error(str(exc))
-    with Studio(model=provider) as server:
-        print(f"BrainHouse Studio ({server.mode}) · http://{server.host}", flush=True)
+    try:
+        server = Studio(port=int(args.port), model=provider)
+    except OSError:
+        parser.error("Cannot open the local port. Try --port 0 for a free port.")
+    with server:
+        print(f"BrainHouse Studio ({server.mode}) - http://{server.host}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+if __name__ == "__main__":
+    main()

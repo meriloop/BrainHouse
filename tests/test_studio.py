@@ -6,7 +6,47 @@ import pytest
 
 from brainhouse import Agent
 from brainhouse.session import SourceMismatch, session
-from brainhouse.studio import Studio
+from brainhouse.studio import Studio, main
+
+
+def test_port_collision_preserves_original_listener(capsys, monkeypatch):
+    with Studio(0) as original:
+        thread = Thread(target=original.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+
+            def unexpected(server):
+                pytest.fail("Two Studio listeners bound the same port")
+
+            monkeypatch.setattr(Studio, "serve_forever", unexpected)
+            with pytest.raises(SystemExit) as error:
+                main(["--port", str(original.server_port)])
+            assert error.value.code == 2
+            message = capsys.readouterr().err
+            assert "--port 0" in message and "Traceback" not in message
+            conn = HTTPConnection(original.host, timeout=3)
+            try:
+                conn.request("GET", "/")
+                assert conn.getresponse().status == 200
+            finally:
+                conn.close()
+        finally:
+            original.shutdown()
+            thread.join()
+
+
+def test_cli_automatic_port_and_invalid_input(monkeypatch, capsys):
+    hosts = []
+    monkeypatch.setattr(Studio, "serve_forever", lambda server: hosts.append(server.host))
+    main(["--port", "0"])
+    assert hosts[0].startswith("127.0.0.1:") and not hosts[0].endswith(":0")
+    assert "http://" + hosts[0] in capsys.readouterr().out
+    for invalid in ("65536", "-1", "discard-me"):
+        with pytest.raises(SystemExit):
+            main(["--port", invalid])
+        message = capsys.readouterr().err
+        assert "0 to 65535" in message and "discard-me" not in message
+    assert len(hosts) == 1
 
 
 @pytest.mark.parametrize("support,servers", [(0, 5), (12, 25), (40, 25), (999, 999)])
