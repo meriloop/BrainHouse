@@ -105,6 +105,13 @@ whole operation. A separate call to `decay()` also updates weights and links
 together. Each batch looks up existing patterns in one pass using SQLite JSON
 functions and applies each observation in insertion order. No background job runs.
 
+If you use the underlying SQLite connection directly, finish your transaction
+before calling a memory operation that writes. Each write starts its own
+transaction. SQLite raises `sqlite3.OperationalError` if one is already open
+on that connection. Your pending edits stay private until you commit or roll
+them back. Regular recall writes when it reinforces a match. To inspect
+pending edits without updating weights, call `recall(query, reinforce=False)`.
+
 ## Optional semantic search
 
 Install the `semantic` extra and provision a trusted Sentence Transformers directory

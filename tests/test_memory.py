@@ -124,10 +124,42 @@ def test_inspection_does_not_commit_a_callers_transaction(house):
         key = agent.learn("Pilot opens Friday")
         db = agent.brain.db
         db.execute("UPDATE nodes SET energy=2 WHERE id=?", (key,))
+        assert not agent.recall("")
+        assert not agent.recall("unrelated", kinds=("episode",))
         assert agent.recall("Pilot opens Friday", reinforce=False)[0]["score"] == 1.5
         assert db.in_transaction
         assert other.recall("Pilot opens Friday", reinforce=False)[0]["score"] == 1
         db.rollback()
+
+
+@pytest.mark.parametrize(
+    ("operation", "args"),
+    [
+        ("add", ("second pilot",)),
+        ("log_event", ("skill", "pilot", "invite", "ok")),
+        ("consolidate", ()),
+        ("sleep", ()),
+        ("decay", ()),
+        ("recall", ("pilot",)),
+        ("correct_fact", (1, "pilot closed")),
+        ("retire_episode", (2,)),
+    ],
+)
+def test_memory_writes_leave_caller_in_control(house, operation, args):
+    home = house.apartment("team")
+    with Agent(home) as agent, Agent(home) as observer:
+        key = agent.learn("pilot")
+        agent.learn("vote", "episode")
+        db = agent.brain.db
+        db.execute("UPDATE nodes SET energy=2 WHERE id=?", (key,))
+        changes = db.total_changes
+        with pytest.raises(sqlite3.OperationalError):
+            getattr(agent.brain, operation)(*args)
+        assert db.in_transaction and db.total_changes == changes
+        assert agent.recall("pilot", reinforce=False)[0]["score"] == 1.5
+        assert observer.recall("pilot", reinforce=False)[0]["score"] == 1
+        db.commit()
+        assert observer.recall("pilot", reinforce=False)[0]["score"] == 1.5
 
 
 def test_shadow_link(house):

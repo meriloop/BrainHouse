@@ -202,6 +202,12 @@ class Brain:
                 outdated.add(nid)
         return _EpisodeStatus(retired, frozenset(episodes))
 
+    def _write(self) -> sqlite3.Connection:
+        # Begin before entering the connection context. If BEGIN fails, that
+        # context must never get a chance to roll back a caller's transaction.
+        self.db.execute("BEGIN IMMEDIATE")
+        return self.db
+
     def log_event(
         self, etype: str, situation: str, action: str, outcome: str | None = None
     ) -> None:
@@ -211,7 +217,7 @@ class Brain:
             # outside the range of literal short actions and legacy prefixes.
             digest = hashlib.blake2b(action.encode(), digest_size=16).hexdigest()
             action = f"{action[:120]}…{digest}"
-        with self.db:
+        with self._write():
             self.db.execute(
                 "INSERT INTO events(ts, etype, situation, action, outcome) VALUES(?,?,?,?,?)",
                 (time.time(), etype, situation[:200], action, outcome),
@@ -219,8 +225,7 @@ class Brain:
 
     def consolidate(self) -> int:
         """Group observations by action and outcome. Return the number of new patterns."""
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self._write():
             return self._consolidate()
 
     def _matching_patterns(self, pending: set[str]) -> dict[str, tuple[int, dict]]:
@@ -283,14 +288,13 @@ class Brain:
         """Commit consolidation, weight changes and link promotions together."""
         if not 0 <= factor <= 1:
             raise ValueError("factor must be between 0 and 1")
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self._write():
             new_patterns = self._consolidate()
             self._decay(factor)
             return {"new_patterns": new_patterns, **self.stats()}
 
     def add(self, text: str, kind: str = "thought", meta: dict | None = None) -> int:
-        with self.db:
+        with self._write():
             return self._insert(text, kind, meta)
 
     def episode_sources(self, episode_id: int) -> list[dict] | None:
@@ -327,8 +331,7 @@ class Brain:
         """Exclude a local decision and its tracked descendants without deleting history."""
         if type(episode_id) is not int or not 0 < episode_id < 2**63:
             raise ValueError("Provide a local episode ID")
-        self.db.execute("BEGIN IMMEDIATE")
-        with self.db:
+        with self._write():
             if not self.db.execute(
                 "SELECT 1 FROM nodes WHERE id=? AND kind='episode'", (episode_id,)
             ).fetchone():
@@ -349,8 +352,7 @@ class Brain:
             or not text.strip()
         ):
             raise ValueError("Provide a fact ID and nonempty replacement")
-        self.db.execute("BEGIN IMMEDIATE")
-        with self.db:
+        with self._write():
             current = self.db.execute(
                 """SELECT 1 FROM nodes WHERE id=? AND kind='fact'
                    AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
@@ -509,15 +511,7 @@ class Brain:
             scored.append((score, row))
         scored.sort(key=lambda x: (-x[0], x[1][0]))
         hits = []
-        # An inspection must not commit an existing transaction on this connection.
-        with self.db if reinforce else nullcontext():
-            if (
-                (check_episodes or min_facts)
-                and reinforce
-                and scored
-                and not self.db.in_transaction
-            ):
-                self.db.execute("BEGIN IMMEDIATE")
+        with self._write() if reinforce and scored else nullcontext():
             if check_episodes:
                 if self.db.execute(revision_sql).fetchone() != revision:
                     outdated = self._outdated_episodes()
@@ -572,7 +566,7 @@ class Brain:
         """Reduce memory weights and promote near-threshold links."""
         if not 0 <= factor <= 1:
             raise ValueError("factor must be between 0 and 1")
-        with self.db:
+        with self._write():
             self._decay(factor)
 
     def _decay(self, factor: float) -> None:
