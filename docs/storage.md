@@ -418,6 +418,29 @@ retrieved ID, score, question, search text, expected time and proposal.
 These are repeated controls on four routes, with no language model or
 general-purpose question parser.
 
+### Checking the direction before answering
+
+The same command includes an `evidence` report on four new pairs. Each group
+has eight questions repeated with two time assignments and two insertion
+orders. All three readers see the same ranked results from a single proposal
+with reinforcement disabled. The first copies the top time. The others check
+the requested direction in one or three notes and abstain if no unique time
+is supported. The query stays unchanged.
+
+| Group | Search | Copy first | Check first | Check three |
+| --- | --- | --- | --- | --- |
+| Scheduled | Hashed | 15/17/0 | 15/0/17 | 32/0/0 |
+| Scheduled | Words | 16/16/0 | 16/0/16 | 32/0/0 |
+| Known places, unlisted route | Both, each | 0/32/0 | 0/0/32 | 0/0/32 |
+| Unseen places | Hashed | 0/16/16 | 0/0/32 | 0/0/32 |
+| Unseen places | Words | 0/0/32 | 0/0/32 | 0/0/32 |
+
+Cells show correct times / wrong times / abstentions. Abstention is appropriate
+for both missing-route groups. Even with no shared words, hash collisions can
+surface an unrelated note. Checking three records uses more context. This
+exact template reader only measures evidence selection on these schedules.
+It does not estimate language model accuracy or change default recall.
+
 ## Correct a fact without erasing its source
 
 A later note about the same topic may describe a different event. BrainHouse

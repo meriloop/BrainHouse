@@ -290,6 +290,100 @@ def route_probe() -> dict:
                 "correct": sum(c["answer"] == c["expected"] for c in rows),
                 "unknown": sum(c["answer"] == "unknown" for c in rows),
             }
+    return {"summary": summary, "cases": cases, "evidence": _route_evidence()}
+
+
+def _checked_departure(task, notes):
+    """Accept one unambiguous time for the requested direction in the visible notes."""
+    route = re.escape(_route_query(task))
+    times = {
+        match[1]
+        for note in notes
+        if (match := re.fullmatch(rf"Cargo {route} departs at (\w+)\.", note))
+    }
+    return next(iter(times)) if len(times) == 1 else "unknown"
+
+
+def _route_readers(stage, prompt):
+    task, _, evidence = prompt.partition("\nMake an independent proposal.")
+    notes = evidence.strip().splitlines()
+    task = task.strip()
+    return json.dumps(
+        {
+            "copy_first": _departure(stage, notes[0] if notes else ""),
+            "check_first": _checked_departure(task, notes[:1]),
+            "check_three": _checked_departure(task, notes),
+        }
+    )
+
+
+def _route_evidence():
+    # New locations, two directions per pair and distinct times in each schedule.
+    pairs = (("orchard", "pier"), ("granary", "forge"), ("tower", "valley"), ("wharf", "farm"))
+    absent = ("glade", "lodge", "lake", "tunnel", "meadow", "field", "park", "camp")
+    routes = [pair for a, b in pairs for pair in ((a, b), (b, a))]
+    times = ("dawn", "noon", "dusk", "midnight", "sunrise", "morning", "evening", "sunset")
+    cases = []
+    summary = []
+    with TemporaryDirectory() as root:
+        house = House(root)
+        for shift in (0, 4):
+            schedule = dict(zip(routes, times[shift:] + times[:shift], strict=True))
+            for reverse in (False, True):
+                home = house.apartment(f"schedule-{shift}-{int(reverse)}")
+                with Agent(home) as writer:
+                    records = {
+                        writer.learn(f"Cargo from {a} to {b} departs at {schedule[a, b]}."): [
+                            a,
+                            b,
+                            schedule[a, b],
+                        ]
+                        for a, b in (routes[::-1] if reverse else routes)
+                    }
+                for mode in ("hashed", "words"):
+                    with Agent(
+                        home, respond=_route_readers, recall_k=3, lexical_mode=mode
+                    ) as agent:
+                        agent.brain.db.execute("PRAGMA query_only=ON")
+                        for i, (a, b) in enumerate(routes):
+                            for group, origin, destination in (
+                                ("scheduled", a, b),
+                                ("unlisted_pair", a, routes[(i + 2) % len(routes)][1]),
+                                ("unseen_places", absent[i], absent[(i + 1) % len(absent)]),
+                            ):
+                                task = f"Which shipment leaves {origin} for {destination}?"
+                                hits = []
+                                answers = json.loads(
+                                    agent.propose(task, reinforce=False, on_recall=hits.extend)
+                                )
+                                cases.append(
+                                    {
+                                        "mode": mode,
+                                        "group": group,
+                                        "task": task,
+                                        "shift": shift,
+                                        "reverse": reverse,
+                                        "expected": schedule.get((origin, destination)),
+                                        "retrieved": [records[h["id"]] for h in hits],
+                                        "answers": answers,
+                                    }
+                                )
+    for mode in ("hashed", "words"):
+        for group in ("scheduled", "unlisted_pair", "unseen_places"):
+            rows = [r for r in cases if r["mode"] == mode and r["group"] == group]
+            result = {"mode": mode, "group": group, "trials": len(rows)}
+            for reader in rows[0]["answers"]:
+                counts = {"correct": 0, "wrong": 0, "unknown": 0}
+                for row in rows:
+                    answer = row["answers"][reader]
+                    if answer == "unknown":
+                        counts["unknown"] += 1
+                    elif answer == row["expected"]:
+                        counts["correct"] += 1
+                    else:
+                        counts["wrong"] += 1
+                result[reader] = counts
+            summary.append(result)
     return {"summary": summary, "cases": cases}
 
 

@@ -770,3 +770,33 @@ def test_opposite_routes_use_actual_proposal_evidence():
         groups = ("direct", "destination_first", "paraphrase", "structured")
         for name, correct in zip(groups, expected, strict=True):
             assert summary[name] == {"trials": 32, "correct": correct, "unknown": 0}
+
+    evidence = report["evidence"]
+    assert len(evidence["cases"]) == 192
+    for row in evidence["cases"]:
+        _, _, _, origin, _, destination = row["task"].rstrip("?").split()
+        hits = row["retrieved"]
+        assert len(hits) <= 3
+        assert (row["expected"] is None) == (row["group"] != "scheduled")
+        assert row["answers"]["copy_first"] == (hits[0][2] if hits else "unknown")
+        for k, key in ((1, "check_first"), (3, "check_three")):
+            matches = [t for a, b, t in hits[:k] if (a, b) == (origin, destination)]
+            assert row["answers"][key] == (matches[0] if matches else "unknown")
+        assert row["answers"]["check_three"] == (row["expected"] or "unknown")
+    assert len(evidence["summary"]) == 6
+    for result in evidence["summary"]:
+        assert result["trials"] == 32
+        errors = (17, 32, 16) if result["mode"] == "hashed" else (16, 32, 0)
+        index = ("scheduled", "unlisted_pair", "unseen_places").index(result["group"])
+        assert result["copy_first"]["wrong"] == errors[index]
+        assert result["check_first"]["wrong"] == result["check_three"]["wrong"] == 0
+
+
+def test_route_reader_rejects_conflicting_times():
+    from brainhouse.retrieval_probe import _checked_departure
+
+    task = "Which shipment leaves orchard for pier?"
+    note = "Cargo from orchard to pier departs at dawn."
+    assert _checked_departure(task, []) == "unknown"
+    assert _checked_departure(task, [note, note]) == "dawn"
+    assert _checked_departure(task, [note, note.replace("dawn", "noon")]) == "unknown"
