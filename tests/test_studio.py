@@ -60,6 +60,11 @@ def test_studio_loopback():
             events = [json.loads(line) for line in stream.splitlines()]
             assert events[-2]["text"] == "Invite 8 users."
             assert events[-1]["stage"] == "saved"
+            assert request("/reference", body)[0] == 403
+            assert request("/reference", "[]", **headers)[0] == 400
+            status, reference = request("/reference", body, **headers)
+            assert status == 200
+            assert json.loads(reference) == events
         finally:
             server.shutdown()
             thread.join()

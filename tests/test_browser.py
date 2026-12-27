@@ -1,0 +1,100 @@
+"""Opt-in browser checks. Set BRAINHOUSE_BROWSER to chromium or chrome."""
+
+import json
+import os
+from threading import Thread
+
+import pytest
+
+from brainhouse.studio import Studio
+
+
+@pytest.fixture
+def studio_page():
+    channel = os.environ.get("BRAINHOUSE_BROWSER")
+    if not channel:
+        pytest.skip("set BRAINHOUSE_BROWSER to run browser tests")
+    from playwright.sync_api import sync_playwright
+
+    with Studio(0, interval=0.12) as server, sync_playwright() as playwright:
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            browser = playwright.chromium.launch(
+                channel=None if channel == "chromium" else channel,
+                args=["--disable-gpu"],
+            )
+            page = browser.new_page(viewport={"width": 1180, "height": 900})
+            page.set_default_timeout(6000)
+            errors = []
+            page.on("pageerror", lambda _: errors.append("page error"))
+            page.goto("http://" + server.host)
+            yield page
+            browser.close()
+            assert not errors
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_pilot_round_trip(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    status = page.locator("#status")
+    page.fill("#support", "38")
+    page.click("#run")
+    expect(status).to_have_text("Complete")
+    expect(page.locator("#feed")).to_contain_text("Invite 25 users.")
+    page.select_option("#agent", "servers")
+    page.locator("#graph g").last.press("Enter")
+    expect(page.locator("#details")).to_contain_text("Council episode")
+    page.locator("#details button").first.click()
+    expect(page.locator("#details")).to_contain_text("Load test")
+
+    with page.expect_download() as event:
+        page.click("#save")
+    frames = json.loads(event.value.path().read_bytes())
+    assert len(frames) == 11
+    page.reload()
+    requests = []
+    page.on("request", lambda r: requests.append((r.url.split("/")[-1], r.post_data)))
+
+    def load(log):
+        page.set_input_files(
+            "#file",
+            {
+                "name": "pilot.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(log).encode(),
+            },
+        )
+
+    load(frames)
+    expect(status).to_have_text("Verified")
+    expect(page.locator("#support")).to_have_value("38")
+    page.click("#replay")
+    expect(page.locator("#feed .entry")).to_have_count(1)
+    page.click("#stop")
+    expect(status).to_have_text("Paused")
+    load(frames[:4])
+    expect(status).to_have_text("Verified · partial")
+    expect(page.locator("#feed .entry")).to_have_count(4)
+    frames[1]["hits"][0]["id"] = 999
+    frames[2]["text"] = "Unexpected content"
+    load(frames)
+    expect(status).to_have_text("Import failed")
+    expect(page.locator("#feed .entry")).to_have_count(4)
+    assert len(requests) == 3
+    for endpoint, body in requests:
+        assert endpoint == "reference"
+        assert json.loads(body) == {"support": 38, "servers": 25}
+
+    page.set_viewport_size({"width": 360, "height": 760})
+    page.click("#theme")
+    expect(page.locator("html")).to_have_class("light")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click("#run")
+    expect(page.locator("#graph g")).to_have_count(6)
+    page.click("#stop")
+    expect(status).to_have_text("Stopped")

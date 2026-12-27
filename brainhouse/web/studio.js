@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const positions = [[220,138],[110,70],[218,34],[333,76],[104,206],[223,246],[338,203]];
+const positions = [[220,133],[87,65],[220,32],[352,65],[87,198],[220,226],[352,198]];
 let frames = [], cursor = 0, selected = 1, controller, timer;
 const labels = {task:"Task", recall:"Recall", propose:"Proposal", critique:"Review",
                 revise:"Revision", synthesize:"Decision", saved:"Saved"};
@@ -13,11 +13,15 @@ function svg(tag, attrs, parent = $("graph")) {
 }
 
 function draw() {
+  const focused = document.activeElement.closest("#graph g")?.dataset.id;
   $("graph").replaceChildren();
   const name = $("agent").value;
   const history = frames.slice(0,cursor);
   const snapshot = history.findLast(e => e.memory)?.memory[name];
-  if (!snapshot) return;
+  if (!snapshot) {
+    $("details").textContent = "Run a council or open a saved offline pilot.";
+    return;
+  }
   const hits = history.findLast(e => e.stage === "recall" && e.agent === name)?.hits || [];
   const {nodes,edges} = snapshot;
   if (!nodes.some(n => n.id === selected)) selected = 1;
@@ -26,11 +30,14 @@ function draw() {
     svg("line",{x1,y1,x2,y2,"stroke-width":edge.confidence*3,
                 "stroke-dasharray":edge.shadow ? "5 5" : "none"});
   }
+  const captions = ["Capacity", "Budget", "Verified", name==="support" ? "Roster" : "Test",
+                    "Reserve", "Excluded", "Decision"];
   for (const node of nodes) {
     const [x,y] = positions[node.id-1];
     const hit = hits.find(h => h.id === node.id);
     const chosen = node.id === selected;
-    const g = svg("g",{role:"button",tabindex:0,"aria-label":node.text,
+    const g = svg("g",{"data-id":node.id,role:"button",tabindex:0,"aria-pressed":chosen,
+                       "aria-label":node.kind==="episode"?"Council episode":node.text,
                        class:(chosen?"chosen ":"")+(hit?"hit":"")});
     const choose = () => { selected=node.id; draw(); };
     g.onclick = choose;
@@ -41,6 +48,7 @@ function draw() {
     };
     svg("circle",{cx:x,cy:y,r:node.energy*20+4},g);
     svg("text",{x,y:y+5},g).textContent = node.kind === "episode" ? "END" : "#"+node.id;
+    svg("text",{x,y:y+43,class:"caption"},g).textContent = captions[node.id-1];
     if (chosen) {
       const links = edges.filter(e => e.src === selected || e.dst === selected)
         .map(e => "#"+(e.src === selected ? e.dst : e.src)+" ("+e.confidence+")");
@@ -48,10 +56,28 @@ function draw() {
       title.textContent = (frames[0].sources[name][selected] || "Council episode") +
         " · Energy "+node.energy.toFixed(2)+(hit?" · Score "+hit.score:"");
       const text = node.kind === "episode" ? JSON.parse(node.text).synthesis : node.text;
-      $("details").replaceChildren(title,document.createElement("br"),text,
-        document.createElement("br"),links.length ? "Links to "+links.join(", ") : "No similarity links");
+      $("details").replaceChildren(title,document.createElement("br"),text);
+      if (node.kind === "episode") {
+        const trace = document.createElement("div");
+        trace.append("Recalled before proposal: ");
+        for (const source of hits) {
+          const button = document.createElement("button");
+          button.textContent = "#"+source.id;
+          button.onclick = () => {
+            selected = source.id;
+            draw();
+            $("graph").querySelector(".chosen").focus();
+          };
+          trace.append(button);
+        }
+        $("details").append(trace);
+      } else {
+        $("details").append(document.createElement("br"),
+          links.length ? "Links to "+links.join(", ") : "No similarity links");
+      }
     }
   }
+  if (focused) $("graph").querySelector(`[data-id="${focused}"]`)?.focus({preventScroll:true});
 }
 
 function render(n) {
@@ -59,6 +85,7 @@ function render(n) {
   $("count").textContent=n+" / "+frames.length;
   $("seek").max=Math.max(1,frames.length);
   $("seek").value=n;
+  $("guide").hidden = n > 0;
   const feed=$("feed");
   while(feed.childElementCount>n) feed.lastChild.remove();
   for(const e of frames.slice(feed.childElementCount,n)) {
@@ -74,15 +101,26 @@ function render(n) {
   draw();
 }
 
+// Keep the newest stage in view across layout changes unless reading earlier entries.
+let follow = true;
+$("feed").onscroll = () => {
+  const feed = $("feed");
+  follow = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 3;
+};
+new ResizeObserver(() => {
+  if (follow) $("feed").scrollTop = $("feed").scrollHeight;
+}).observe($("feed"));
+
 function state(message,busy=false) {
   $("status").textContent=message;
-  for(const id of ["run","support","servers"]) $(id).disabled=busy;
+  for(const id of ["run","support","servers","open","file"]) $(id).disabled=busy;
   $("stop").disabled=!busy;
   for(const id of ["seek","replay","save"]) $(id).disabled=busy || !frames.length;
 }
 
 $("controls").onsubmit=async e=>{
   e.preventDefault();
+  $("notice").textContent="";
   frames=[]; selected=1;
   $("feed").replaceChildren(); $("details").textContent="";
   render(0); state("Running",true);
@@ -116,7 +154,8 @@ $("stop").onclick=()=>{
 };
 $("seek").oninput=()=>{render(+$("seek").value);state("Review");};
 $("replay").onclick=()=>{
-  state("Replay",true); render(0);
+  state("Replay",true); render(1);
+  if(frames.length===1) return state("Replay ended");
   timer=setInterval(()=>{
     render(cursor+1);
     if(cursor===frames.length) {clearInterval(timer);state("Replay ended");}
@@ -132,4 +171,59 @@ $("save").onclick=()=>{
   link.href=URL.createObjectURL(new Blob([JSON.stringify(frames,null,2)],{type:"application/json"}));
   link.download="brainhouse-pilot.json"; link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+
+// Compare against the bounded, regenerated structure. Never render untrusted JSON.
+function matches(candidate, expected) {
+  if (expected === null || typeof expected !== "object") return candidate === expected;
+  if (!candidate || typeof candidate !== "object" ||
+      Array.isArray(candidate) !== Array.isArray(expected)) return false;
+  const keys = Object.keys(expected);
+  return Object.keys(candidate).length === keys.length &&
+    keys.every(k => Object.hasOwn(candidate,k) && matches(candidate[k],expected[k]));
+}
+
+$("open").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  $("file").value = "";
+  if (!file) return;
+  state("Checking",true);
+  $("notice").textContent = "";
+  controller = new AbortController();
+  const signal = controller.signal;
+  let failure = "Choose a BrainHouse offline JSON export under 256 KiB.";
+  try {
+    if (file.size > 262144) throw Error();
+    const log = JSON.parse(await file.text());
+    signal.throwIfAborted();
+    if (!Array.isArray(log) || log.length < 1 || log.length > 11 ||
+        log[0]?.schema !== 1 || log[0]?.mode !== "offline") throw Error();
+    const {support, servers} = log[0].limits;
+    if (![support,servers].every(n => Number.isInteger(n) && n >= 0 && n <= 999)) throw Error();
+    failure = "Cannot verify this run. Check the local studio and retry.";
+    const response = await fetch("/reference", {
+      method:"POST", signal, headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({support,servers})
+    });
+    if (!response.ok) throw Error();
+    const reference = await response.json();
+    signal.throwIfAborted();
+    const prefix = reference.slice(0,log.length);
+    failure = "The events differ from this version’s offline pilot. Previous view preserved.";
+    if (!matches(log,prefix)) throw Error();
+    frames = prefix;
+    selected = 1;
+    $("support").value = support;
+    $("servers").value = servers;
+    $("feed").replaceChildren();
+    render(frames.length);
+    state(frames.length===reference.length ? "Verified" : "Verified · partial");
+    $("notice").textContent = "Events match a local run with these limits. Replay to inspect each step.";
+  } catch (err) {
+    state(signal.aborted ? "Stopped" : "Import failed");
+    if (!signal.aborted) $("notice").textContent = failure;
+  } finally {
+    controller = null;
+  }
 };

@@ -1,8 +1,8 @@
 """Loopback-only offline studio. Run with python -m brainhouse.studio."""
 
 import json
-import threading
 import select
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
@@ -61,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (
-            self.path != "/run"
+            self.path not in ("/run", "/reference")
             or self.headers.get_all("Host") != [self.server.host]
             or self.headers.get_all("Origin") != ["http://" + self.server.host]
             or self.headers.get_content_type() != "application/json"
@@ -82,12 +82,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.busy.acquire(blocking=False):
             return self.send_error(409)
         try:
-            self.headers_for("application/x-ndjson")
-            session(**body, publish=self.publish)
+            if self.path == "/reference":
+                # Only the two numeric limits cross the browser boundary. Always
+                # regenerate with local rules, independent of any model settings.
+                frames = []
+                session(**body, publish=frames.append)
+                self.headers_for("application/json")
+                self.wfile.write(json.dumps(frames).encode())
+            else:
+                self.headers_for("application/x-ndjson")
+                session(**body, publish=self.publish)
         except OSError:
             return
         except Exception:
-            self.publish({"stage": "error"})
+            if self.path == "/reference":
+                self.send_error(500)
+            else:
+                self.publish({"stage": "error"})
         finally:
             self.server.busy.release()
 
