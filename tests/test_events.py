@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from brainhouse import Agent, House, run_council
+from brainhouse import Agent, House, RecallPolicy, run_council
 
 
 @pytest.mark.parametrize("record", [False, True])
@@ -697,3 +697,101 @@ def test_round_requires_random_id_and_compatible_storage(tmp_path):
                 run_council("pilot", [east, west], arbitrate=unexpected, round_id=invalid)
         with pytest.raises(TypeError, match="round IDs"):
             run_council("pilot", [east, old], arbitrate=unexpected, round_id=uuid4())
+
+
+def test_task_policy_is_local_even_when_response_fails(tmp_path):
+    inputs = ["episode"]
+    history = RecallPolicy(kinds=inputs, k=3)
+    inputs.clear()
+    assert history.kinds == ("episode",)
+    with Agent(
+        House(tmp_path).apartment("pilot"),
+        respond=lambda _, p: p,
+        recall_k=1,
+        recall_min_facts=1,
+    ) as agent:
+        agent.learn("pilot", "episode")
+        agent.learn("pilot review", "episode")
+        agent.learn("pilot measurement")
+
+        def inspect(policy=None):
+            hits = []
+            agent.propose("pilot", recall_policy=policy, reinforce=False, on_recall=hits.extend)
+            return [h["id"] for h in hits]
+
+        assert inspect() == [3]
+        assert inspect(history) == [1]
+        assert inspect(RecallPolicy(min_facts=0)) == [1]
+        assert inspect(RecallPolicy(k=0)) == []
+        assert inspect(RecallPolicy(kinds=[])) == []
+
+        def fail(*args):
+            raise InterruptedError
+
+        agent.add_skill("check", fail)
+        with pytest.raises(InterruptedError):
+            inspect(history)
+        agent.skills.clear()
+        assert inspect() == [3]
+
+
+def test_one_policy_respects_each_council_members_limits(tmp_path):
+    house = House(tmp_path)
+
+    def reply(*args):
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=reply, recall_kinds=("fact",)) as east,
+        Agent(house.apartment("west"), respond=reply, recall_k=1) as west,
+    ):
+        for agent in (east, west):
+            agent.learn("pilot")
+            agent.learn("pilot history", "episode")
+            agent.learn("pilot vote", "episode")
+        events = []
+        result = run_council(
+            "pilot",
+            [east, west],
+            arbitrate=reply,
+            observe=events.append,
+            recall_policy=RecallPolicy(kinds=("episode",), k=5),
+        )
+        reports = {e["agent"]: e["hits"] for e in events if e["stage"] == "recall"}
+        assert reports["east"] == []
+        assert [h["id"] for h in reports["west"]] == [2]
+        for agent in (east, west):
+            assert agent.episode_sources(result["episodes"][agent.name]) == reports[agent.name]
+        assert east.brain.db.execute("SELECT energy FROM nodes WHERE id=1").fetchone() == (1,)
+        assert west.brain.db.execute("SELECT energy FROM nodes WHERE id=2").fetchone() == (1.1,)
+        events.clear()
+        run_council("pilot", [east, west], arbitrate=reply, observe=events.append)
+        assert [e["hits"][0]["id"] for e in events if e["stage"] == "recall"] == [1, 1]
+
+
+def test_task_policy_validation_precedes_side_effects(tmp_path):
+    class Legacy(Agent):
+        def propose(self, task):
+            pytest.fail("legacy proposal should never run")
+
+    def unexpected(*args):
+        pytest.fail("unexpected callback")
+
+    for bad in ({"k": True}, {"min_facts": -1}, {"kinds": "fact"}):
+        with pytest.raises(ValueError):
+            RecallPolicy(**bad)
+    house = House(tmp_path)
+    with (
+        Agent(house.apartment("east"), respond=unexpected, recall_query=unexpected) as agent,
+        Legacy(house.apartment("west"), respond=unexpected) as old,
+    ):
+        with pytest.raises(TypeError, match="RecallPolicy"):
+            agent.propose("pilot", recall_policy={})
+        with pytest.raises(TypeError, match="recall_policy"):
+            run_council(
+                "pilot",
+                [agent, old],
+                arbitrate=unexpected,
+                observe=unexpected,
+                recall_policy=RecallPolicy(kinds=("fact",)),
+            )

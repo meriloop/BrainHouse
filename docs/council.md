@@ -146,6 +146,53 @@ Record kinds are assigned by the application. An archived statement stored as
 a fact remains eligible until explicitly corrected. The selection only limits
 memory retrieval. It cannot filter the task, skill results or peer messages.
 
+### Choose memory for one task
+
+Use `RecallPolicy` when the same participants handle different questions.
+An application can request current facts for a planning round and then
+inspect past decisions using the same connections.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House, RecallPolicy, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+    ):
+        support.learn("Pilot capacity: 12")
+        servers.learn("Pilot capacity: 25")
+        vote = run_council(
+            "Pilot capacity", [support, servers], arbitrate=decide,
+            recall_policy=RecallPolicy(kinds=("fact",)),
+        )
+        # Inspect the prompt locally with a synthetic responder.
+        support.respond = lambda stage, prompt: prompt
+        history = RecallPolicy(kinds=("episode",), k=2)
+        prompt = support.propose("Pilot capacity", recall_policy=history, reinforce=False)
+        assert vote["synthesis"] in prompt
+        assert "Pilot capacity: 12" not in prompt
+        assert "Pilot capacity: 12" in support.propose("Pilot capacity", reinforce=False)
+```
+
+The application chooses the policy explicitly. Omitted fields inherit the
+agent's settings. The built-in agent intersects `kinds` with its own allowed
+kinds and takes the smaller of two explicit budgets. No overlap or a zero
+budget yields no hits. Without an explicit agent budget, `k` replaces the
+usual five. Set `min_facts` to replace the reservation for this call only,
+including zero to release it. The policy leaves agent settings untouched
+even when a callback fails. Normal reinforcement and skill effects still apply.
+
+The council passes the same policy to every proposal. An incompatible
+`propose` signature fails before the first event. Custom implementations
+accepting arbitrary keyword arguments must enforce the policy themselves.
+Only actual hits appear in the recorded proposal sources. Restricting kinds
+cannot distinguish obsolete decisions from current ones. See the
+[updated decision experiment](storage.md#answering-from-revised-decisions).
+
 ## Repeated decisions
 
 By default, `Agent.recall()` and proposals return only the highest-ranked

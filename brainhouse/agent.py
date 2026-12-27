@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from collections.abc import Callable
+from dataclasses import dataclass
 from uuid import UUID
 from .brain import Brain, normalize_kinds, proposal_references
 from .house import Apartment
@@ -15,6 +16,22 @@ def _plain_text(value: str, label: str) -> str:
     if not isinstance(value, str):
         raise TypeError(f"Expected text for {label}")
     return str.__str__(value)
+
+
+@dataclass(frozen=True, slots=True)
+class RecallPolicy:
+    """Narrow proposal retrieval for one task without changing agent settings."""
+
+    kinds: tuple[str, ...] | list[str] | None = None
+    k: int | None = None
+    min_facts: int | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "kinds", normalize_kinds(self.kinds))
+        for field in ("k", "min_facts"):
+            value = getattr(self, field)
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError(f"{field} must be a nonnegative integer")
 
 
 class Agent:
@@ -124,25 +141,33 @@ class Agent:
         *,
         on_recall: Callable[[list], None] | None = None,
         reinforce: bool = True,
+        recall_policy: RecallPolicy | None = None,
     ) -> str:
         """Optionally skip recall reinforcement. Skills and the responder still run."""
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
+        kinds, k, minimum = self.recall_kinds, self.recall_k, self.recall_min_facts
+        if recall_policy is not None:
+            if not isinstance(recall_policy, RecallPolicy):
+                raise TypeError("Expected a RecallPolicy")
+            if recall_policy.kinds is not None:
+                allowed = self.recall_kinds
+                kinds = tuple(t for t in recall_policy.kinds if allowed is None or t in allowed)
+            if recall_policy.k is not None:
+                k = recall_policy.k if k is None else min(k, recall_policy.k)
+            if recall_policy.min_facts is not None:
+                minimum = recall_policy.min_facts
         task = _plain_text(task, "proposal task")
         query = task if self.recall_query is None else self.recall_query(task)
         if not isinstance(query, str):
             raise TypeError("Expected a text search query")
         # Keep the one-argument call for existing recall overrides by default.
-        options = {} if self.recall_kinds is None else {"kinds": self.recall_kinds}
+        options = {} if kinds is None else {"kinds": kinds}
         if not reinforce:
             options["reinforce"] = False
-        if self.recall_min_facts:
-            options["min_facts"] = self.recall_min_facts
-        hits = (
-            self.recall(query, **options)
-            if self.recall_k is None
-            else self.recall(query, self.recall_k, **options)
-        )
+        if minimum:
+            options["min_facts"] = minimum
+        hits = self.recall(query, **options) if k is None else self.recall(query, k, **options)
         notes = [hit["text"] for hit in hits]
         if on_recall:
             on_recall(proposal_references(hits))

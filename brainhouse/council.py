@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable
 from uuid import UUID
 
-from .agent import Agent, Respond, _plain_text
+from .agent import Agent, RecallPolicy, Respond, _plain_text
 from .brain import proposal_references
 
 
@@ -30,6 +30,7 @@ def run_council(
     observe: Callable[[dict], None] | None = None,
     on_episode: Callable[[str, int], None] | None = None,
     round_id: UUID | None = None,
+    recall_policy: RecallPolicy | None = None,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
     if on_episode is not None and not callable(on_episode):
@@ -40,6 +41,13 @@ def run_council(
         raise ValueError("provide at least two agents with distinct names")
     if any(a.respond is None for _, a in members):
         raise ValueError("all council members need response functions")
+    proposal_options = {}
+    if recall_policy is not None:
+        if not isinstance(recall_policy, RecallPolicy):
+            raise TypeError("Expected a RecallPolicy")
+        if any(not _accepts_keyword(a.propose, "recall_policy") for _, a in members):
+            raise TypeError("All agents must support recall_policy")
+        proposal_options["recall_policy"] = recall_policy
     if round_id is not None:
         for _, agent in members:
             if not _accepts_keyword(agent.learn, "round_id") or not callable(
@@ -63,7 +71,7 @@ def run_council(
 
     def collect_proposal(name, agent):
         if not _accepts_keyword(agent.propose, "on_recall"):
-            return agent.propose(task)
+            return agent.propose(task, **proposal_options)
 
         def record_recall(hits):
             if not active:
@@ -74,7 +82,7 @@ def run_council(
 
         active = True
         try:
-            return agent.propose(task, on_recall=record_recall)
+            return agent.propose(task, on_recall=record_recall, **proposal_options)
         finally:
             active = False
 

@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
 
-from . import Agent, House, run_council
+from . import Agent, House, RecallPolicy, run_council
 from ._cli import CommandParser
 from .brain import Brain
 from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt, parse_wire_json
@@ -617,6 +617,11 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
     previous = {}
     previous_round = None
     task = "Pilot capacity" if policy == "short_task" else STUDIO_TASK
+    selection = {
+        "facts": RecallPolicy(kinds=("fact",)),
+        "one_fact": RecallPolicy(min_facts=1),
+        "four_facts": RecallPolicy(min_facts=4),
+    }.get(policy)
     rows = []
     with TemporaryDirectory() as root:
         targets = {}
@@ -635,8 +640,6 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
                             house.apartment(name),
                             respond=Reviewer(),
                             distinct_episodes=policy not in ("all", "short_task"),
-                            recall_kinds=("fact",) if policy == "facts" else None,
-                            recall_min_facts={"one_fact": 1, "four_facts": 4}.get(policy, 0),
                         )
                     )
                     if turn == 1 or fresh:
@@ -672,6 +675,7 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
                         arbitrate=arbitrate,
                         observe=events.append,
                         round_id=round_id,
+                        recall_policy=selection,
                     )
                 except MissingCapacity:
                     result = None

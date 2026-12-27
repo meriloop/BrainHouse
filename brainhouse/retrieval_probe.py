@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from . import Agent, House, LocalEncoder, run_council
+from . import Agent, House, LocalEncoder, RecallPolicy, run_council
 from ._cli import CommandParser, storage_errors
 from .brain import Brain, _WORD
 from .pilot import Reviewer, decide
@@ -432,17 +432,20 @@ def _read_decisions(stage, prompt):
 def _decision_cases(home, current, ids, old, retired, wording):
     policies = {
         "default": {},
-        "four_facts": {"recall_min_facts": 4},
-        "episodes": {"recall_kinds": ("episode",)},
+        "four_facts": {"min_facts": 4},
+        "episodes": {"kinds": ("episode",)},
     }
-    for policy, options in policies.items():
-        for budget in (2, 5):
-            with Agent(home, respond=_read_decisions, recall_k=budget, **options) as reader:
-                reader.brain.db.execute("PRAGMA query_only=ON")
+    with Agent(home, respond=_read_decisions) as reader:
+        reader.brain.db.execute("PRAGMA query_only=ON")
+        for policy, options in policies.items():
+            for budget in (2, 5):
+                selection = RecallPolicy(k=budget, **options)
                 for left, right in combinations(current, 2):
                     task = f"Pilot capacity: compare the latest decisions for the {left} and {right} pilots."
                     hits = []
-                    raw = reader.propose(task, on_recall=hits.extend, reinforce=False)
+                    raw = reader.propose(
+                        task, on_recall=hits.extend, reinforce=False, recall_policy=selection
+                    )
                     answer = None if raw == "unknown" else json.loads(raw)
                     expected = [current[left], current[right]]
                     outcome = "correct" if answer == expected else "wrong"
