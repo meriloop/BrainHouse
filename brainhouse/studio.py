@@ -8,6 +8,7 @@ import threading
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from urllib.parse import urlsplit
 
 from ._cli import CommandParser
 from ._json import parse_wire_json
@@ -28,13 +29,29 @@ ASSETS = {
 }
 
 
+class ModelPortConflict(ValueError):
+    """Studio and its local model would use the same listener."""
+
+    def __init__(self):
+        super().__init__("Studio needs a different port from the model server. Try --port 0.")
+
+
 class Studio(ThreadingHTTPServer):
     # Windows SO_REUSEADDR can allow two live servers on the same address.
     allow_reuse_address = os.name != "nt"
     allow_reuse_port = False
 
     def __init__(self, port=8765, interval=0.85, *, model: PilotModel | None = None):
+        model_port = None
+        if model is not None and model.mode == "local":
+            model_port = urlsplit(model.origin).port or 80
+        if port == model_port:
+            raise ModelPortConflict
         super().__init__(("127.0.0.1", port), Handler)
+        if self.server_port == model_port:
+            # A free port selected by the OS may belong to a model not yet started.
+            self.server_close()
+            raise ModelPortConflict
         self.host = f"127.0.0.1:{self.server_port}"
         self.interval = interval
         self.busy = threading.Lock()
@@ -242,6 +259,8 @@ def main(argv=None):
         parser.diagnostic(str(exc))
     try:
         server = Studio(port=int(args.port), model=provider)
+    except ModelPortConflict as exc:
+        parser.diagnostic(str(exc))
     except OSError:
         parser.diagnostic("Cannot open the local port. Try --port 0 for a free port.")
     with server:

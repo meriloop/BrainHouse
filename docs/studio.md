@@ -224,6 +224,14 @@ its own port. Opening the page does not test the provider. **Run council**
 starts inference. Press Ctrl+C in the terminal to end this Studio session.
 To return to offline rules, run `python -m brainhouse.studio`.
 
+If setup fails, use the setting named in the terminal message.
+
+| Message mentions | Check |
+| --- | --- |
+| `BRAINHOUSE_ORIGIN` | Supply the model server's HTTP origin on `127.0.0.1`. Use its listening port from 1 to 65535. Omit `/v1` and any endpoint path. |
+| `BRAINHOUSE_MODEL` | Copy the exact ID reported by the model server. Use 1 to 256 printable characters without surrounding whitespace or line breaks. |
+| A different port from the model server | Keep the provider settings unchanged. Start Studio with `--port 0` to choose another port for the interface. |
+
 ### What reaches the model
 
 With the variables already set, run `python -m brainhouse.studio --mode local`.

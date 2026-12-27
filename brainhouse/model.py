@@ -110,16 +110,31 @@ class PilotModel:
 
     def __post_init__(self):
         pattern = {"local": _LOCAL, "cloud": _CLOUD}.get(self.mode)
-        if not pattern or not pattern.fullmatch(self.origin):
-            raise ValueError(
-                "Expected a loopback HTTP origin or an explicit HTTPS cloud origin"
-            )
+        if not pattern:
+            raise ValueError("Choose local or cloud mode")
+        if not pattern.fullmatch(self.origin):
+            if self.mode == "local":
+                raise ValueError(
+                    "Set BRAINHOUSE_ORIGIN to the local HTTP origin on 127.0.0.1 "
+                    "without an API path"
+                )
+            raise ValueError("Set BRAINHOUSE_ORIGIN to an HTTPS origin without an API path")
         try:
             port = urlsplit(self.origin).port
         except ValueError:
-            raise ValueError("Invalid provider port") from None
-        if port == 0 or not self.model.strip() or len(self.model) > 256:
-            raise ValueError("Check the provider port and model ID")
+            raise ValueError("Use a port from 1 to 65535 in BRAINHOUSE_ORIGIN") from None
+        if port == 0:
+            raise ValueError("Use a port from 1 to 65535 in BRAINHOUSE_ORIGIN")
+        if (
+            not self.model
+            or len(self.model) > 256
+            or self.model != self.model.strip()
+            or not self.model.isprintable()
+        ):
+            raise ValueError(
+                "Set BRAINHOUSE_MODEL to the server's model ID "
+                "(1 to 256 printable characters without surrounding whitespace)"
+            )
         if self.credential and not re.fullmatch(r"[!-~]+", self.credential):
             raise ValueError("Invalid credential format")
 

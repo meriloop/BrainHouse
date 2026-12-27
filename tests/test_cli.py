@@ -10,6 +10,73 @@ import pytest
 from brainhouse import experiment, retrieval_probe, studio
 
 
+@pytest.mark.parametrize("entry", ["studio", "experiment"])
+@pytest.mark.parametrize(
+    "origin,model,setting",
+    [
+        ("", "fixture-only", "BRAINHOUSE_ORIGIN"),
+        ("http://127.0.0.1/fixture-only", "fixture-only", "BRAINHOUSE_ORIGIN"),
+        ("http://127.0.0.1:0", "fixture-only", "BRAINHOUSE_ORIGIN"),
+        ("http://127.0.0.1:99999", "fixture-only", "BRAINHOUSE_ORIGIN"),
+        ("http://127.0.0.1", "", "BRAINHOUSE_MODEL"),
+        ("http://127.0.0.1", "fixture-only\nextra", "BRAINHOUSE_MODEL"),
+        ("http://127.0.0.1", " fixture-only ", "BRAINHOUSE_MODEL"),
+        ("http://127.0.0.1", "fixture-only" * 25, "BRAINHOUSE_MODEL"),
+    ],
+)
+def test_provider_diagnostic_names_setting_without_its_value(
+    monkeypatch, capsys, entry, origin, model, setting
+):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", model)
+    blocked = Mock(side_effect=AssertionError("Unexpected run"))
+    monkeypatch.setattr(studio, "Studio", blocked)
+    monkeypatch.setattr(experiment, "evaluate", blocked)
+    with pytest.raises(SystemExit) as problem:
+        if entry == "studio":
+            studio.main(["--mode", "local"])
+        else:
+            experiment.main(["--local"])
+    output = capsys.readouterr()
+    assert problem.value.code == 2 and not output.out
+    assert setting in output.err
+    assert "fixture-only" not in output.err
+    blocked.assert_not_called()
+
+
+def test_studio_rejects_model_port_collision_before_binding(endpoint, monkeypatch, capsys):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture-only")
+    bind = Mock(side_effect=AssertionError("Unexpected bind"))
+    monkeypatch.setattr(studio.Studio, "server_bind", bind)
+    with pytest.raises(SystemExit) as problem:
+        studio.main(["--mode", "local", "--port", str(endpoint.server_port)])
+    output = capsys.readouterr()
+    assert problem.value.code == 2 and not output.out
+    assert "model server" in output.err and "--port 0" in output.err
+    assert "fixture-only" not in output.err and endpoint.origin not in output.err
+    assert not endpoint.calls
+    bind.assert_not_called()
+
+
+def test_studio_handles_default_and_os_selected_model_port(monkeypatch):
+    provider = studio.PilotModel("local", "http://127.0.0.1", "fixture")
+
+    def select_port(server, address, handler):
+        assert address == ("127.0.0.1", 0)
+        server.server_port = 80
+
+    close = Mock()
+    monkeypatch.setattr(studio.ThreadingHTTPServer, "__init__", select_port)
+    monkeypatch.setattr(studio.Studio, "server_close", close)
+    with pytest.raises(studio.ModelPortConflict):
+        studio.Studio(80, model=provider)
+    close.assert_not_called()
+    with pytest.raises(studio.ModelPortConflict):
+        studio.Studio(0, model=provider)
+    close.assert_called_once_with()
+
+
 @pytest.mark.parametrize(
     "command,arguments",
     [
