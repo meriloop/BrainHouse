@@ -83,7 +83,8 @@ Call `sleep()` explicitly to consolidate and then multiply node energy by 0.98.
 It commits event processing, pattern updates, energy changes and link promotions
 in one transaction for this agent. If a write fails, SQLite rolls back the
 whole operation. A separate call to `decay()` also updates weights and links
-together. Consolidation requires SQLite JSON functions. No background job runs.
+together. Each batch looks up existing patterns in one pass using SQLite JSON
+functions and applies each observation in insertion order. No background job runs.
 
 ## Optional semantic search
 

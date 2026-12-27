@@ -147,6 +147,36 @@ def test_patterns(house):
         assert {m["outcome"]: m["evidence_n"] for m in metadata} == {"ok": 2, "fail": 1}
 
 
+def test_batch_reuses_patterns_with_exact_keys_and_ordered_weights(house):
+    with Agent(house.apartment("planner")) as agent:
+        brain = agent.brain
+        labels = ("check|ok\0north", "check", "check\0south", "check\twest", "測試")
+        for label in labels:
+            brain.log_event("skill", "first", label, "ok")
+        assert brain.consolidate() == len(labels)
+        for i, label in enumerate(labels):
+            for _ in range(i + 1):
+                brain.log_event("skill", "later", label, "ok")
+        # The batch contains more distinct keys than the query can bind individually.
+        brain.db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 3)
+        queries = []
+        brain.db.set_trace_callback(queries.append)
+        try:
+            assert brain.consolidate() == 0
+            assert brain.consolidate() == 0
+        finally:
+            brain.db.set_trace_callback(None)
+        assert sum("FROM nodes" in query for query in queries) == 1
+        rows = brain.db.execute("SELECT text, meta, energy FROM nodes ORDER BY id").fetchall()
+        assert len(rows) == len(labels)
+        expected = 1.0
+        for i, (text, meta, energy) in enumerate(rows):
+            expected += 0.2
+            assert energy == expected
+            assert text == f"Success: {labels[i]} — first"
+            assert json.loads(meta)["evidence_n"] == i + 2
+
+
 def test_long_actions_keep_separate_evidence_after_reopen(house):
     home = house.apartment("planner")
     prefix = "check " * 20

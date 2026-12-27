@@ -129,34 +129,58 @@ class Brain:
             self.db.execute("BEGIN IMMEDIATE")
             return self._consolidate()
 
+    def _matching_patterns(self, pending: set[str]) -> dict[str, tuple[int, dict]]:
+        # Keep only this batch's keys. Older houses can have several matches,
+        # so preserve the first pattern for each action and outcome.
+        matches = {}
+        if not pending:
+            return matches
+        # A single parameter avoids SQLite's variable limit on large batches.
+        for nid, raw in self.db.execute(
+            """SELECT id, meta FROM nodes WHERE kind='pattern'
+               AND json_extract(meta,'$.key') IN (SELECT value FROM json_each(?))
+               ORDER BY id""",
+            (json.dumps(list(pending), ensure_ascii=False),),
+        ):
+            meta = json.loads(raw)
+            # Check the complete key even if SQLite cut a string at a NUL.
+            key = meta["key"]
+            if key in pending:
+                matches[key] = (nid, meta)
+                pending.remove(key)
+                if not pending:
+                    break
+        return matches
+
     def _consolidate(self) -> int:
         rows = self.db.execute(
-            "SELECT id, situation, action, outcome FROM events WHERE consolidated=0"
+            "SELECT id, situation, action, outcome FROM events WHERE consolidated=0 ORDER BY id"
         ).fetchall()
+        patterns = self._matching_patterns(
+            {
+                f"{action}|{outcome}"
+                for _, _, action, outcome in rows
+                if outcome in ("ok", "fail")
+            }
+        )
         made = 0
         for eid, situation, action, outcome in rows:
             if outcome not in ("ok", "fail"):
                 self.db.execute("UPDATE events SET consolidated=1 WHERE id=?", (eid,))
                 continue
             key = f"{action}|{outcome}"
-            hit = self.db.execute(
-                "SELECT id, meta FROM nodes WHERE kind='pattern' AND json_extract(meta,'$.key')=?",
-                (key,),
-            ).fetchone()
-            if hit:
-                meta = json.loads(hit[1])
+            if key in patterns:
+                nid, meta = patterns[key]
                 meta["evidence_n"] = meta.get("evidence_n", 1) + 1
                 self.db.execute(
                     "UPDATE nodes SET meta=?, energy=energy+0.2 WHERE id=?",
-                    (json.dumps(meta, ensure_ascii=False), hit[0]),
+                    (json.dumps(meta, ensure_ascii=False), nid),
                 )
             else:
                 verb = "Success" if outcome == "ok" else "Failure"
-                self._insert(
-                    f"{verb}: {action} — {situation}",
-                    kind="pattern",
-                    meta={"key": key, "evidence_n": 1, "outcome": outcome},
-                )
+                meta = {"key": key, "evidence_n": 1, "outcome": outcome}
+                nid = self._insert(f"{verb}: {action} — {situation}", "pattern", meta)
+                patterns[key] = (nid, meta)
                 made += 1
             self.db.execute("UPDATE events SET consolidated=1 WHERE id=?", (eid,))
         return made
