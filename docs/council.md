@@ -57,6 +57,21 @@ with TemporaryDirectory() as root:
 - The caller receives `proposals`, `critiques`, `finals`, `synthesis` and a mapping of agent names to local `episodes` IDs. Each agent records the task, its own revision, incoming critiques and the common synthesis. Future recall can include these episodes.
 - An agent runs all registered skills on the task during proposal generation. Register trusted functions only. Their output goes to that agent’s responder and may reach the other participants through the proposal.
 
+### Ambiguous pilot measurements
+
+The offline `brainhouse.pilot.Reviewer` expects exactly one complete
+`Pilot capacity: N` line in its proposal prompt. It clears the previous
+limit before each proposal. Zero is valid. A missing reading or a second
+reading, even a duplicate, raises `MissingCapacity`. The council stops
+before saving a decision. Recall may already have increased record weights.
+
+If two entries say 14 and 5, check the source records. For example, if 14
+was actually a budget, use `agent.correct_fact(budget_id, "Pilot budget: 14")`
+and rerun with the verified capacity of 5. The reviewer sees only the
+retrieved lines. Reducing the retrieval budget to one can hide a conflict.
+This rule belongs to the offline pilot. A model reviewer marks ambiguous
+measurements as unavailable and can still return a proposal.
+
 ## Changes during a discussion
 
 When another writer can correct facts during a round, pass

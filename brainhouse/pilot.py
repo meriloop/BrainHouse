@@ -13,7 +13,7 @@ from ._cli import CommandParser, storage_errors
 
 
 class MissingCapacity(ValueError):
-    """The proposal did not receive a numeric measurement."""
+    """The proposal did not receive exactly one numeric measurement."""
 
 
 class Reviewer:
@@ -24,10 +24,13 @@ class Reviewer:
 
     def __call__(self, stage: str, prompt: str) -> str:
         if stage == "propose":
-            fact = re.search(r"^Pilot capacity: (\d+)$", prompt, re.MULTILINE)
-            if not fact:
+            self.limit = None
+            readings = re.findall(r"^Pilot capacity: (\d+)$", prompt, re.MULTILINE)
+            if not readings:
                 raise MissingCapacity("Missing capacity measurement")
-            self.limit = int(fact[1])
+            if len(readings) != 1:
+                raise MissingCapacity("Ambiguous capacity measurement")
+            self.limit = int(readings[0])
             return f"cap={self.limit}"
         if stage == "critique":
             if self.limit is None:

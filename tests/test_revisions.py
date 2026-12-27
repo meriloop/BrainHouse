@@ -1269,3 +1269,56 @@ def test_verify_history_rejects_unconfirmed_dependencies(tmp_path, defect):
             read_round_decision(last, [east, west], expected_task="last", verify_history=True)
             is None
         )
+
+
+@pytest.mark.parametrize("limits", [(14, 5), (5, 14)])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_pilot_requires_one_visible_measurement_before_saving(tmp_path, limits, fallback):
+    from uuid import uuid4
+
+    from brainhouse.pilot import MissingCapacity, Reviewer, decide
+
+    def unavailable(_):
+        raise ValueError
+
+    house = House(tmp_path)
+    key = uuid4()
+    task = "Pilot capacity"
+    with (
+        Agent(
+            house.apartment("support"),
+            respond=Reviewer(),
+            encoder=unavailable if fallback else None,
+        ) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+    ):
+        records = [support.learn(f"Pilot capacity: {limit}") for limit in limits]
+        servers.learn("Pilot capacity: 25")
+        members = [support, servers]
+        events = []
+        with pytest.raises(MissingCapacity, match="Ambiguous"):
+            run_council(task, members, arbitrate=decide, observe=events.append, round_id=key)
+        assert [e["stage"] for e in events] == ["task", "recall"]
+        assert {h["id"] for h in events[-1]["hits"]} == set(records)
+        assert all(a.episode_for_round(key) is None for a in members)
+        assert support.brain.last_retrieval == ("lexical-fallback" if fallback else "lexical")
+
+        # The operator confirms that 14 was a budget figure, not the team's capacity.
+        support.correct_fact(records[limits.index(14)], "Pilot budget: 14")
+        run_council(task, members, arbitrate=decide, round_id=key)
+        assert read_round_decision(key, members, expected_task=task) == "Invite 5 users."
+
+
+@pytest.mark.parametrize(
+    "notes", ["14 kg", "14,5", "14.5", "14\nPilot capacity: 14", "5\nPilot capacity: 14"]
+)
+def test_failed_pilot_proposal_clears_last_measurement(notes):
+    from brainhouse.pilot import MissingCapacity, Reviewer
+
+    reviewer = Reviewer()
+    assert reviewer("propose", "Pilot capacity: 12") == "cap=12"
+    with pytest.raises(MissingCapacity):
+        reviewer("propose", "Pilot capacity: " + notes)
+    with pytest.raises(ValueError, match="No measurement"):
+        reviewer("critique", "")
+    assert reviewer("propose", "Pilot capacity: 0") == "cap=0"
