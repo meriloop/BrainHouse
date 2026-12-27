@@ -23,6 +23,18 @@ _INSTRUCTIONS = {
 }
 
 
+def parse_wire_json(data: bytes):
+    """Require unique object fields in Studio requests and provider replies."""
+
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Duplicate JSON field")
+        return fields
+
+    return json.loads(data, object_pairs_hook=unique)
+
+
 class ProviderError(Exception):
     """A public, fixed diagnostic. Never include provider input or output."""
 
@@ -133,7 +145,7 @@ class PilotModel:
                 reason = "invalid"
                 if len(data) > _MAX_BYTES:
                     raise ValueError
-                choice = json.loads(data)["choices"][0]
+                choice = parse_wire_json(data)["choices"][0]
                 if choice.get("finish_reason", "stop") != "stop":
                     raise ValueError
                 content = choice["message"]["content"]

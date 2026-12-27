@@ -33,6 +33,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             return
         self.send_response(self.server.status)
         self.end_headers()
+        if hasattr(self.server, "raw_reply"):
+            self.wfile.write(self.server.raw_reply)
+            return
         message = {"content": self.server.replies.pop(0), "reasoning_content": "discard-me"}
         self.wfile.write(json.dumps({"choices": [{"message": message}]}).encode())
 

@@ -8,7 +8,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
-from .model import PilotModel, ProviderError
+from .model import PilotModel, ProviderError, parse_wire_json
 from .session import EndOfRecording, RecordedModel, SourceMismatch, session
 
 ASSETS = {
@@ -86,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 128:
                 raise ValueError
-            body = json.loads(self.rfile.read(size))
+            body = parse_wire_json(self.rfile.read(size))
             recording = None
             if not isinstance(body, dict):
                 raise ValueError

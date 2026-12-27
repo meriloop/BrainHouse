@@ -150,6 +150,17 @@ def test_reject_unstructured_model_output(endpoint, content):
     assert "discard-me" not in str(exc.value)
 
 
+def test_duplicate_provider_content_is_ambiguous(endpoint):
+    endpoint.raw_reply = (
+        rb'{"choices":[{"message":{"content":"discard-me","cont\u0065nt":"{\"count\":5}"}}]}'
+    )
+    with pytest.raises(ProviderError) as exc:
+        PilotModel("local", endpoint.origin, "fixture").count("propose", "pilot")
+    assert exc.value.reason == "invalid"
+    assert exc.value.__context__ is None
+    assert "discard-me" not in str(exc.value)
+
+
 @pytest.mark.parametrize("status,reason", [(400, "rejected"), (503, "unavailable")])
 def test_model_status_categories(endpoint, status, reason):
     endpoint.status = status

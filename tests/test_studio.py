@@ -79,6 +79,9 @@ def test_studio_loopback():
             headers = {"Content-Type": "application/json", "Origin": "http://" + server.host}
             assert request("/run", body)[0] == 403
             assert request("/run", body, **(headers | {"Origin": "null"}))[0] == 403
+            duplicate = '{"support":12,"supp\\u006frt":25,"servers":8}'
+            for path in ("/run", "/reference"):
+                assert request(path, duplicate, **headers)[0] == 400
             for bad in ["{}", "[]", "x", body.replace("25", "true"), body.replace("8", "-8")]:
                 assert request("/run", bad, **headers)[0] == 400
             with server.busy:

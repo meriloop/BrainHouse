@@ -123,7 +123,8 @@ received. A busy server leaves the previous timeline available for export. Recor
 If **Model error** appears, check the stage and message below the timeline.
 A rejected request can indicate a configuration problem. An unavailable model
 can indicate a connection failure or a server error. An invalid count means
-the response failed validation. Studio displays a fixed description and omits
+the response failed validation. Duplicate field names in a provider reply
+also trigger this error, even outside the count itself. Studio displays a fixed description and omits
 the raw reply. **Export JSON** keeps the events before the failure. On reopening
 the file, **Partial** indicates where the discussion ended. Replaying it makes
 no requests to the provider. Starting a new run repeats the entire pilot.
