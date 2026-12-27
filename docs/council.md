@@ -294,6 +294,39 @@ before reinforcement. Earlier participants may already have finished.
 The filter cannot resolve conflicting times on its own or force a responder
 to abstain when no notes remain.
 
+### Require a single matching source
+
+When each participant should have exactly one current reading, set
+`require_unique=True` on the policy. For the controlled pilot format,
+pass this policy to `run_council(..., recall_policy=policy)`.
+
+```python
+import re
+from brainhouse import RecallPolicy
+
+policy = RecallPolicy(
+    kinds=("fact",),
+    accept=lambda kind, text: re.fullmatch(r"Pilot capacity: [0-9]+", text) is not None,
+    require_unique=True,
+)
+```
+
+Each built-in agent counts all eligible records in its own store after
+kind, revision, retirement and predicate filtering. This happens before
+encoding, scoring, deduplication and truncation. Two matching records,
+even identical copies, raise `brainhouse.EvidenceUnavailable` even at
+`k=1`. The same exception covers an empty selection, a disabled lookup,
+a record below the similarity threshold or a detected change during
+scoring. It contains no record text. A failed lookup does not reinforce
+a candidate or invoke that agent's skills or responder.
+
+Pass `require_unique=True` directly to `agent.recall` for the same check.
+Without a predicate, every eligible record counts. The predicate defines
+what can conflict, so a narrow pattern may overlook alternative formats.
+The check applies to a single lookup. It cannot undo earlier participants'
+actions or detect new alternatives added after the lookup returns. Serialize
+writes with the council if this guarantee must last through the decision.
+
 ## Repeated decisions
 
 By default, `Agent.recall()` and proposals return only the highest-ranked

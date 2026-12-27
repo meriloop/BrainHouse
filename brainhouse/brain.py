@@ -27,6 +27,10 @@ SHADOW_EDGE = 0.35
 _WORD = re.compile(r"[\w']+", re.UNICODE)
 
 
+class EvidenceUnavailable(RuntimeError):
+    """The lookup could not establish one eligible, retrievable source."""
+
+
 def _tokens(text: str) -> list[str]:
     if text.isascii():
         return [word.lower() for word in _WORD.findall(text)]
@@ -601,9 +605,12 @@ class Brain:
         distinct_episodes: bool = False,
         min_facts: int = 0,
         accept: Callable[[str, str], bool] | None = None,
+        require_unique: bool = False,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
+        if type(require_unique) is not bool:
+            raise TypeError("require_unique must be a boolean")
         if accept is not None and not callable(accept):
             raise TypeError("accept must be callable")
         if type(reinforce) is not bool:
@@ -615,6 +622,8 @@ class Brain:
         k = operator.index(k)
         kinds = normalize_kinds(kinds)
         if k < 1 or kinds == () or not query.strip():
+            if require_unique:
+                raise EvidenceUnavailable("Lookup disabled or empty")
             return []
         sql = """SELECT id, kind, text, vec, energy FROM nodes
                  WHERE NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)"""
@@ -638,6 +647,9 @@ class Brain:
                 if keep:
                     eligible.append(row)
             rows = eligible
+        if require_unique and len(rows) != 1:
+            self._discard_replaced_vectors()
+            raise EvidenceUnavailable("Expected exactly one eligible record")
         if not rows:
             self._discard_replaced_vectors()
             return []
@@ -681,6 +693,9 @@ class Brain:
         hits = []
         with self._write() if reinforce and scored else nullcontext():
             if scored and self._memory_version() != version:
+                if require_unique:
+                    # A new record could match the predicate without replacing our hit.
+                    raise EvidenceUnavailable("Memory changed during lookup")
                 # Recheck only candidates. Avoid loading unrelated text from
                 # record kinds the caller excluded when another writer commits.
                 current = set(
@@ -748,6 +763,8 @@ class Brain:
             if cached_version == version and self.db.total_changes == expected_changes:
                 self._episode_cache = ((expected_changes, version[1]), status)
         self._discard_replaced_vectors()
+        if require_unique and not hits:
+            raise EvidenceUnavailable("The eligible record was not retrieved")
         return hits
 
     def decay(self, factor: float = 0.98) -> None:

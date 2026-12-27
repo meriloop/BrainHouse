@@ -9,6 +9,7 @@ import pytest
 
 from brainhouse import (
     Agent,
+    EvidenceUnavailable,
     House,
     RecallPolicy,
     StaleProposal,
@@ -1322,3 +1323,94 @@ def test_failed_pilot_proposal_clears_last_measurement(notes):
     with pytest.raises(ValueError, match="No measurement"):
         reviewer("critique", "")
     assert reviewer("propose", "Pilot capacity: 0") == "cap=0"
+
+
+@pytest.mark.parametrize("limits", [(14, 5), (5, 14), (5, 5)])
+def test_unique_policy_checks_before_top_one_and_skills(tmp_path, limits):
+    from unittest.mock import Mock
+    from brainhouse.pilot import Reviewer, decide
+
+    encoder = Mock(side_effect=ValueError)
+    skill = Mock(return_value="ok")
+    policy = RecallPolicy(
+        kinds=("fact",),
+        accept=lambda kind, text: text.startswith("Pilot capacity: "),
+        require_unique=True,
+    )
+    house = House(tmp_path)
+    with (
+        Agent(
+            house.apartment("support"), respond=Reviewer(), recall_k=1, encoder=encoder
+        ) as first,
+        Agent(house.apartment("servers"), respond=Reviewer()) as second,
+    ):
+        first.add_skill("check", skill)
+        first.learn("Pilot capacity: 2", "note")
+        records = [first.learn(f"Pilot capacity: {n}") for n in limits]
+        second.learn("Pilot capacity: 25")
+        events = []
+        before = first.brain.db.total_changes
+        with pytest.raises(EvidenceUnavailable, match="exactly one"):
+            run_council(
+                "Pilot capacity",
+                [first, second],
+                arbitrate=decide,
+                observe=events.append,
+                recall_policy=policy,
+            )
+        assert [e["stage"] for e in events] == ["task"]
+        assert first.brain.db.total_changes == before
+        encoder.assert_not_called()
+        skill.assert_not_called()
+
+        first.correct_fact(records[0], "Pilot budget: 14")
+        result = run_council(
+            "Pilot capacity", [first, second], arbitrate=decide, recall_policy=policy
+        )
+        assert result["synthesis"] == f"Invite {limits[1]} users."
+        refs = first.episode_sources(result["episodes"]["support"])
+        assert [h["id"] for h in refs] == [records[1]]
+        assert first.brain.last_retrieval == "lexical-fallback"
+        skill.assert_called_once()
+
+
+@pytest.mark.parametrize("reinforce", [False, True])
+def test_unique_lookup_detects_peer_insert_during_encoding(tmp_path, reinforce):
+    home = House(tmp_path).apartment("reader")
+    with Agent(home) as peer:
+        peer.learn("Pilot capacity: 5")
+
+        def encode(batch):
+            peer.learn("Pilot capacity: 14")
+            return [[1]] * len(batch)
+
+        with Agent(home, encoder=encode) as reader:
+            with pytest.raises(EvidenceUnavailable, match="changed"):
+                reader.recall("Pilot capacity", k=1, require_unique=True, reinforce=reinforce)
+            assert not reader.brain.db.in_transaction
+            assert reader.brain.db.execute("SELECT energy FROM nodes").fetchall() == [
+                (1,),
+                (1,),
+            ]
+
+
+def test_unique_lookup_cannot_relax_threshold_or_agent_limits(tmp_path):
+    from unittest.mock import Mock
+
+    with pytest.raises(TypeError, match="require_unique"):
+        RecallPolicy(require_unique=1)
+    respond = Mock()
+    with Agent(House(tmp_path).apartment("reader"), respond=respond, lexical_floor=1) as agent:
+        with pytest.raises(EvidenceUnavailable):
+            agent.recall("limit", require_unique=True)
+        agent.learn("limit")
+        before = agent.brain.db.total_changes
+        for options in ({}, {"k": 0}, {"kinds": []}, {"accept": lambda *_: False}):
+            with pytest.raises(EvidenceUnavailable):
+                agent.propose(
+                    "limit", recall_policy=RecallPolicy(require_unique=True, **options)
+                )
+        with pytest.raises(TypeError, match="require_unique"):
+            agent.recall("limit", require_unique="yes")
+        respond.assert_not_called()
+        assert agent.brain.db.total_changes == before
