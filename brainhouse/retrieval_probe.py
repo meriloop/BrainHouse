@@ -95,7 +95,7 @@ def _compare_overlap(facts, queries):
     for query, expected in queries:
         with closing(Brain(Path(":memory:"))) as brain:
             labels = {brain.add(text, "fact"): label for label, text in facts.items()}
-            hits = brain.recall(query, k=len(labels))
+            hits = brain.recall(query, k=len(labels), reinforce=False)
         words = {w.lower() for w in _WORD.findall(query)}
         filtered = [
             hit for hit in hits if any(w.lower() in words for w in _WORD.findall(hit["text"]))
@@ -202,7 +202,7 @@ def probe(
                         ids[label] = agent.learn(text)
                 labels = {value: label for label, value in ids.items()}
                 start = perf_counter()
-                hits = agent.recall(query, k=3)
+                hits = agent.recall(query, k=3, reinforce=False)
                 elapsed += perf_counter() - start
                 backend = agent.brain.last_retrieval
                 counts[backend] += 1

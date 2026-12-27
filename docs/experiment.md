@@ -113,7 +113,8 @@ experiment above uses two tagged records per team. Studio uses six records
 per team, five of which describe the budget without giving a numeric limit.
 This separate probe uses Studio's exact records, initial weights and question.
 Each of the 2,000 lookups starts with a fresh in-memory SQLite database.
-One ranked list per lookup supplies all six prefixes without repeated reinforcement.
+One lookup with `reinforce=False` supplies all six prefixes. Studio itself
+reinforces the selected hits after ranking them.
 
 | Records read per agent | Support limit found | Server limit found | Pairs with both limits |
 | ---: | ---: | ---: | ---: |

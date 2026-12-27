@@ -17,7 +17,31 @@ Each Agent owns a SQLite connection. Use a context manager or call `close()`. Op
 
 1. Lowercase the words and form adjacent pairs. Hash both into 256 signed buckets and normalize the resulting vector.
 2. Scan the selected agent’s nodes. Rank by cosine similarity multiplied by a factor derived from each node’s energy. Discard scores at or below 0.05.
-3. Return up to five matches by default, with ID, kind, text and score. Each returned node gains 0.1 energy. Reading changes future rankings.
+3. Return up to five matches by default, with ID, kind, text and score. By default, each returned node gains 0.1 energy. Reading changes future rankings.
+
+### Inspect a ranking without changing weights
+
+Pass `reinforce=False` when comparing queries or inspecting a live agent's
+records. The search uses the current weights and skips the database updates.
+Normal proposals still reinforce their hits.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House
+
+with TemporaryDirectory() as root, Agent(House(root).apartment("planner")) as agent:
+    monday = agent.learn("Pilot opens Monday")
+    friday = agent.learn("Pilot opens Friday")
+    agent.recall("Friday", 1, reinforce=False)
+    assert agent.recall("Pilot opens", 1, reinforce=False)[0]["id"] == monday
+    agent.recall("Friday", 1)
+    assert agent.recall("Pilot opens", 1, reinforce=False)[0]["id"] == friday
+```
+
+The two records initially tie on “Pilot opens”. The earlier ID wins the tie.
+The ordinary Friday lookup then gives the second record an advantage.
+Inspection can still call the encoder, warm its in-memory cache and change
+`last_retrieval`. Opening an agent still initializes its SQLite schema.
 
 Set `Agent(home, lexical_floor=0.15)` to require a raw lexical cosine above
 0.15 in addition to the weighted score cutoff. A frequently recalled record
@@ -112,7 +136,8 @@ Run `python -m brainhouse.retrieval_probe` with the environment variable unset f
 the lexical baseline. With the variable set, the same command also tests the local
 encoder. Fallback cases appear separately. Timings include initial model loading
 and document encoding on fresh stores, excluding database setup. Each query gets
-the same six synthetic records at initial energy. The model object is reused.
+the same six synthetic records at initial energy. The probe uses
+`reinforce=False`, so timings exclude reinforcement writes. The model object is reused.
 
 When a local encoder is configured, read `comparison` before comparing
 accuracy. `paired` counts queries that completed semantic search out of

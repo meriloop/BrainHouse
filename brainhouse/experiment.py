@@ -281,7 +281,7 @@ def studio_depth(limits=range(1000)) -> dict:
             # A fresh store prevents earlier lookups from reinforcing later queries.
             with closing(Brain(Path(":memory:"))) as brain:
                 sources = seed_memory(brain, team, limit)
-                hits = brain.recall(STUDIO_TASK, k=len(sources))
+                hits = brain.recall(STUDIO_TASK, k=len(sources), reinforce=False)
             target = f"Pilot capacity: {limit}"
             rank = next((i for i, h in enumerate(hits, 1) if h["text"] == target), None)
             ranks[team].append(rank)

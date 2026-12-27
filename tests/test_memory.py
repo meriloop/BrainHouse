@@ -69,6 +69,38 @@ def test_links_and_recall(house):
         assert a.recall("blue sky", 1)[0]["score"] < 1
 
 
+def test_inspection_does_not_train_the_next_query(house):
+    home = house.apartment("team")
+    with Agent(home) as agent:
+        monday = agent.learn("Pilot opens Monday")
+        friday = agent.learn("Pilot opens Friday")
+        db = agent.brain.db
+        writes = db.total_changes
+        db.execute("PRAGMA query_only=ON")
+        with pytest.raises(TypeError):
+            agent.recall("Friday", reinforce="false")
+        assert agent.recall("Friday", 1, reinforce=False)[0]["id"] == friday
+        preview = agent.recall("Pilot opens", reinforce=False)
+        assert [h["id"] for h in preview] == [monday, friday]
+        assert db.total_changes == writes
+    with Agent(home) as agent:
+        assert agent.recall("Pilot opens", reinforce=False) == preview
+        agent.recall("Friday", 1)
+        assert agent.recall("Pilot opens", 1, reinforce=False)[0]["id"] == friday
+
+
+def test_inspection_does_not_commit_a_callers_transaction(house):
+    home = house.apartment("team")
+    with Agent(home) as agent, Agent(home) as other:
+        key = agent.learn("Pilot opens Friday")
+        db = agent.brain.db
+        db.execute("UPDATE nodes SET energy=2 WHERE id=?", (key,))
+        assert agent.recall("Pilot opens Friday", reinforce=False)[0]["score"] == 1.5
+        assert db.in_transaction
+        assert other.recall("Pilot opens Friday", reinforce=False)[0]["score"] == 1
+        db.rollback()
+
+
 def test_shadow_link(house):
     with Agent(house.apartment("alice")) as a:
         a.learn("blue sky")

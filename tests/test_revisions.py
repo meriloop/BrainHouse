@@ -189,7 +189,8 @@ def test_failed_revision_is_atomic(tmp_path):
         assert agent.recall("pilot capacity")[0]["id"] == old
 
 
-def test_revision_during_semantic_encoding(tmp_path):
+@pytest.mark.parametrize("reinforce", [True, False])
+def test_revision_during_semantic_encoding(tmp_path, reinforce):
     home = House(tmp_path).apartment("team")
     with Agent(home) as writer:
         old = writer.learn("old schedule")
@@ -203,7 +204,9 @@ def test_revision_during_semantic_encoding(tmp_path):
             return [[1.0] for text in batch]
 
         with Agent(home, encoder=encode) as reader:
-            assert reader.recall("schedule", 1)[0]["id"] == other
+            writes = reader.brain.db.total_changes
+            assert reader.recall("schedule", 1, reinforce=reinforce)[0]["id"] == other
+            assert reader.brain.db.total_changes - writes == int(reinforce)
             assert set(reader.brain._index._vectors) == {other}
             hits = reader.recall("schedule")
             assert {hit["text"] for hit in hits} == {"independent schedule", "new schedule"}

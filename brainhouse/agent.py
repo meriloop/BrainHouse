@@ -44,8 +44,9 @@ class Agent:
     def fact_history(self, node_id: int) -> list[dict]:
         return self.brain.fact_history(node_id)
 
-    def recall(self, query: str, k: int = 5) -> list[dict]:
-        return self.brain.recall(query, k)
+    def recall(self, query: str, k: int = 5, *, reinforce: bool = True) -> list[dict]:
+        """Pass reinforce=False to inspect the ranking without changing weights."""
+        return self.brain.recall(query, k, reinforce=reinforce)
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
         """Register a trusted function to run once during each proposal."""

@@ -185,6 +185,17 @@ def test_partial_fallback_compares_the_same_inputs(corrections):
         _paired_scores(baseline, candidate)
 
 
+def test_inspection_preserves_lexical_fallback_and_filters(tmp_path):
+    with Agent(House(tmp_path).apartment("team"), encoder=lambda batch: []) as agent:
+        agent.learn("Pilot duration", kind="note")
+        key = agent.learn("Pilot capacity")
+        db = agent.brain.db
+        db.execute("PRAGMA query_only=ON")
+        hits = agent.brain.recall("Pilot", kinds=("fact",), reinforce=False)
+        assert [hit["id"] for hit in hits] == [key]
+        assert agent.brain.last_retrieval == "lexical-fallback"
+
+
 def test_probe_reports_fallback_separately():
     from brainhouse.retrieval_probe import _paired_scores, probe
 

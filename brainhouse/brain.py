@@ -9,6 +9,7 @@ import operator
 import re
 import sqlite3
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from .semantic import Encoder, SemanticIndex
@@ -274,9 +275,13 @@ class Brain:
                     (nid, oid, round(c, 3), 0 if c >= REAL_EDGE else 1),
                 )
 
-    def recall(self, query: str, k: int = 5, kinds: tuple | None = None) -> list[dict]:
-        """Rank by cosine similarity and energy, then reinforce the hits."""
+    def recall(
+        self, query: str, k: int = 5, kinds: tuple | None = None, *, reinforce: bool = True
+    ) -> list[dict]:
+        """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
+        if type(reinforce) is not bool:
+            raise TypeError("reinforce must be a boolean")
         k = operator.index(k)
         if k < 1 or kinds == () or not query.strip():
             return []
@@ -319,15 +324,22 @@ class Brain:
             scored.append((score, row))
         scored.sort(key=lambda x: (-x[0], x[1][0]))
         hits = []
-        with self.db:
+        # An inspection must not commit an existing transaction on this connection.
+        with self.db if reinforce else nullcontext():
             for score, (nid, kind, text, _, _) in scored:
                 # Another connection can replace a fact while the encoder runs.
-                updated = self.db.execute(
-                    """UPDATE nodes SET energy = energy + 0.1 WHERE id = ?
-                       AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
-                    (nid,),
-                )
-                if not updated.rowcount:
+                if reinforce:
+                    updated = self.db.execute(
+                        """UPDATE nodes SET energy = energy + 0.1 WHERE id = ?
+                           AND NOT EXISTS (SELECT 1 FROM fact_revisions
+                                           WHERE previous_id=nodes.id)""",
+                        (nid,),
+                    )
+                    if not updated.rowcount:
+                        continue
+                elif self.db.execute(
+                    "SELECT 1 FROM fact_revisions WHERE previous_id=?", (nid,)
+                ).fetchone():
                     continue
                 hits.append({"id": nid, "kind": kind, "text": text, "score": round(score, 3)})
                 if len(hits) == k:
