@@ -212,14 +212,21 @@ function state(message,busy=false) {
 
 $("controls").onsubmit=async e=>{
   e.preventDefault();
-  if (mode==="cloud" && !confirm("Send this pilot to the configured cloud provider? Up to seven requests may incur charges.")) return;
+  const limits={support:+$("support").value,servers:+$("servers").value};
+  const headers={"Content-Type":"application/json"};
+  if (mode==="cloud") {
+    const summary="Support "+limits.support+" · Servers "+limits.servers;
+    if (!confirm("Start a new cloud run?\n\n"+summary+
+      "\nThe provider receives synthetic pilot records and public counts. "+
+      "Up to seven requests may incur charges.")) return;
+    headers["X-BrainHouse-Cloud"]="confirmed";
+  }
   $("notice").textContent="";
   state("Connecting",true);
   controller=new AbortController();
   try {
     const response=await fetch(runPath,{method:"POST",signal:controller.signal,
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({support:+$("support").value,servers:+$("servers").value})});
+      headers,body:JSON.stringify(limits)});
     if(!response.ok) return state(response.status===409?"Busy · retry shortly":"Request failed");
     const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
     let rest="", started=false;

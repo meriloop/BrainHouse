@@ -100,7 +100,11 @@ no requests to the provider. Starting a new run repeats the entire pilot.
 
 Cloud mode requires a deliberately configured HTTPS origin and the separate
 `--mode cloud` option. It sends the synthetic inputs and public numeric handoffs to
-that provider and may incur charges. The browser asks before starting each cloud run.
+that provider and may incur charges. The browser shows both proposed limits
+and asks before each new cloud run. Cancelling keeps the displayed timeline.
+The internal `/run/cloud` route requires the browser's explicit
+`X-BrainHouse-Cloud: confirmed` header to guard against accidental submissions.
+This flag does not authenticate callers or prove a person approved the request.
 Use only on a trusted local machine. Other local processes can contact the studio.
 Keep credentials out of command lines, source files, URLs and browser inputs.
 The browser cannot select the provider endpoint or model. The server does not

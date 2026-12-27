@@ -36,6 +36,35 @@ def test_invalid_provider_configuration(mode, origin):
         PilotModel(mode, origin, "fixture")
 
 
+def test_cloud_run_needs_explicit_confirmation(monkeypatch):
+    from unittest.mock import Mock
+
+    transport = Mock()
+    monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)
+    model = PilotModel("cloud", "https://example.invalid", "fixture")
+    with Studio(0, interval=0, model=model) as server:
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            for flag in (None, "cancelled"):
+                headers = {
+                    "Origin": "http://" + server.host,
+                    "Content-Type": "application/json",
+                }
+                if flag:
+                    headers["X-BrainHouse-Cloud"] = flag
+                conn = HTTPConnection(server.host, timeout=4)
+                try:
+                    conn.request("POST", "/run/cloud", '{"support":12,"servers":25}', headers)
+                    assert conn.getresponse().status == 403
+                finally:
+                    conn.close()
+            transport.assert_not_called()
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def test_model_run_and_offline_reference(endpoint):
     endpoint.replies = [json.dumps({"count": n}) for n in (12, 25, 12, 25, 12, 12, 9)]
     model = PilotModel("local", endpoint.origin, "fixture")

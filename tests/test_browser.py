@@ -5,6 +5,7 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Thread
+from unittest.mock import Mock
 
 import pytest
 
@@ -44,6 +45,69 @@ def open_studio(model=None):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_cloud_confirmation_is_per_run_and_never_used_for_replay(monkeypatch):
+    transport = Mock()
+    monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)
+    response = transport.return_value.getresponse.return_value
+    response.status = 200
+    response.read.return_value = json.dumps(
+        {"choices": [{"message": {"content": '{"count":8}'}}]}
+    ).encode()
+    model = PilotModel("cloud", "https://example.invalid", "synthetic-provider")
+    with open_studio(model) as page:
+        from playwright.sync_api import expect
+
+        status = page.locator("#status")
+        dialogs = []
+        posts = []
+
+        def confirm(dialog):
+            dialogs.append(dialog.message)
+            if len(dialogs) == 2:
+                dialog.accept()
+            else:
+                dialog.dismiss()
+
+        def observe(request):
+            if request.method == "POST":
+                posts.append((request.url, request.headers.get("x-brainhouse-cloud")))
+
+        page.on("dialog", confirm)
+        page.on("request", observe)
+        recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+        page.set_input_files("#file", recording)
+        expect(status).to_have_text("Reconstructed")
+        page.click("#replay")
+        page.click("#stop")
+        expect(status).to_have_text("Paused")
+        assert not dialogs
+        assert posts == [(page.url + "reference", None)]
+        page.fill("#support", "8")
+        page.click("#run")
+        assert len(dialogs) == 1 and "Support 8 · Servers 25" in dialogs[0]
+        assert "charges" in dialogs[0]
+        expect(status).to_have_text("Paused")
+        expect(page.locator("#limits")).to_have_text("Support 12 · Servers 25")
+        assert len(posts) == 1
+        transport.assert_not_called()
+
+        page.click("#run")
+        expect(status).to_have_text("Complete")
+        expect(page.locator("#limits")).to_have_text("Support 8 · Servers 25")
+        expect(page.locator("#decision")).to_have_text("8")
+        assert posts[1] == (page.url + "run/cloud", "confirmed")
+        with page.expect_download() as event:
+            page.click("#save")
+        page.set_input_files("#file", event.value.path())
+        expect(status).to_have_text("Reconstructed")
+        expect(page.locator("#origin")).to_contain_text("JSON · Cloud model")
+        assert len(dialogs) == 2
+        page.locator("#servers").press("Enter")
+        assert len(dialogs) == 3
+        assert posts[2:] == [(page.url + "reference", None)]
+        assert transport.call_count == transport.return_value.request.call_count == 7
 
 
 def test_model_error_preserves_public_prefix(endpoint):

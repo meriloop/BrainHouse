@@ -76,6 +76,10 @@ class Handler(BaseHTTPRequestHandler):
             or self.headers.get_all("Origin") != ["http://" + self.server.host]
             or self.headers.get_content_type() != "application/json"
             or "Transfer-Encoding" in self.headers
+            or (
+                self.path == "/run/cloud"
+                and self.headers.get_all("X-BrainHouse-Cloud") != ["confirmed"]
+            )
         ):
             return self.send_error(403)
         try:
