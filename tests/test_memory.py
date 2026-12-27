@@ -104,6 +104,69 @@ def test_lexical_marks_and_script_boundaries(house, mode):
             assert reader.recall(right, reinforce=False)[0]["id"] == key
 
 
+@pytest.mark.parametrize("fallback", [False, True])
+def test_numeric_lookup_ignores_bucket_collisions_and_recovers_cancelled_hits(house, fallback):
+    def unavailable(_):
+        raise ValueError
+
+    with Agent(house.apartment("reader"), encoder=unavailable if fallback else None) as reader:
+        wrong = reader.learn("Dispatch bay 14 handles freight")
+        right = reader.learn("Dispatch bay 91 handles freight")
+        assert reader.recall("46") == []
+        assert reader.recall(" 91 ") == [
+            {
+                "id": right,
+                "kind": "fact",
+                "text": "Dispatch bay 91 handles freight",
+                "score": 0.333,
+            }
+        ]
+        assert reader.brain.db.execute(
+            "SELECT energy FROM nodes WHERE id=?", (wrong,)
+        ).fetchone() == (1.0,)
+        assert reader.brain.last_retrieval == ("lexical-fallback" if fallback else "lexical")
+
+
+def test_numeric_lookup_keeps_literal_codes_and_repeated_features(house):
+    with Agent(house.apartment("reader")) as reader:
+        for text in ("bay 014", "bay 140", "bay14", "bay １４"):
+            reader.learn(text)
+        record = reader.learn("bay 14 bay 14")
+        # Two doubled words, one doubled pair and one unrepeated pair.
+        assert reader.recall("14", reinforce=False) == [
+            {"id": record, "kind": "fact", "text": "bay 14 bay 14", "score": 0.555}
+        ]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_standalone_code_links_require_the_same_token_in_either_order(house, reverse):
+    with Agent(house.apartment("reader")) as reader:
+        records = ["bay 14", "46", "14"]
+        for text in records[::-1] if reverse else records:
+            reader.learn(text)
+        edges = reader.brain.db.execute("SELECT src,dst,confidence FROM edges").fetchall()
+        assert edges == [(3, 1, 0.577)]
+
+
+def test_numeric_lookup_sweep(house):
+    with Agent(house.apartment("reader")) as agent:
+        for code in range(32):
+            agent.learn(f"Dispatch bay {code} handles freight")
+        for code in range(1000):
+            hits = agent.recall(str(code), reinforce=False)
+            assert [hit["id"] for hit in hits] == ([code + 1] if code < 32 else [])
+
+
+def test_numeric_lookup_respects_similarity_floor_and_semantic_priority(house):
+    home = house.apartment("reader")
+    with Agent(home, lexical_floor=0.6) as agent:
+        agent.learn("bay 14")
+        assert agent.recall("14") == []
+    with Agent(home, encoder=lambda batch: [[1]] * len(batch)) as agent:
+        assert agent.recall("46")[0]["text"] == "bay 14"
+        assert agent.brain.last_retrieval == "semantic"
+
+
 def test_single_word_false_match_neither_links_nor_reinforces(house):
     from brainhouse.brain import embed
 

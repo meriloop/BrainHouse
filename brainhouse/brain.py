@@ -83,11 +83,30 @@ def _compare_hashes(vector: list[float]) -> Callable[[list[float]], float]:
     return compare
 
 
+def _code_similarity(code: str, words: list[str]) -> float:
+    """Cosine for one digit string without hash collisions or cancellation."""
+    occurrences = words.count(code)
+    if not occurrences:
+        return 0.0
+    singles = Counter(words)
+    pairs = Counter(zip(words, words[1:]))
+    squared = sum(n * n for counts in (singles, pairs) for n in counts.values())
+    return occurrences / math.sqrt(squared)
+
+
 def _compare_records(text: str, vector: list[float]) -> Callable[[str, str], float]:
     compare = _compare_hashes(vector)
     source = _tokens(text)
 
+    code = text.strip()
+    if code.isdecimal():
+        return lambda candidate, raw: _code_similarity(code, _tokens(candidate))
+
     def score(candidate: str, raw: str) -> float:
+        # Apply the same rule in either insertion order when building links.
+        other_code = candidate.strip()
+        if other_code.isdecimal():
+            return _code_similarity(other_code, source)
         similarity = compare(_stored_hash(candidate, raw))
         # Different single tokens can occupy the same signed bucket. With
         # no other features present, their true lexical overlap is zero.

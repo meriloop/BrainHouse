@@ -36,6 +36,19 @@ just one token, hashed recall and new links check the tokens directly
 before accepting a positive match. This prevents unrelated single words
 from reinforcing each other. Longer texts can still have hash collisions.
 
+When either text consists solely of decimal digits after trimming spaces,
+the default lexical scorer counts words and adjacent pairs directly.
+This applies to recall, lexical fallback and new links. A search for
+`46` no longer picks up `bay 14` from a shared hash bucket. The code
+`014` remains distinct from `14`. The usual score thresholds and
+reinforcement still apply.
+
+This is a token lookup. A record saying `14 kg` also matches `14`, as
+does `14.5` because punctuation splits words. The scorer does not interpret
+signs, units, decimal fractions or ranges. For a structured field, use a
+[record filter](council.md#filtering-records-for-a-specific-task).
+Semantic search still uses its encoder when available.
+
 For a word-frequency search, open `Agent(home, lexical_mode="words")`.
 This computes cosine similarity directly from counts of lowercased words
 at query time. It ignores word order and drops adjacent pairs. Words must
