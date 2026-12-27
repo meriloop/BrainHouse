@@ -123,6 +123,9 @@ def test_pilot_round_trip(studio_page):
     expect(page.locator("html")).to_have_class("light")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.click("#run")
+    # The previous partial import also has six nodes until the new stream starts.
+    expect(page.locator("#origin")).to_have_text("This session · Offline rules")
+    expect(status).to_have_text("Running")
     expect(page.locator("#graph g")).to_have_count(6)
     page.click("#stop")
     expect(status).to_have_text("Stopped")
