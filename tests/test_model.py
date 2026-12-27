@@ -3,7 +3,7 @@
 import json
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 
@@ -18,6 +18,23 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.calls.append((self.path, "Authorization" in self.headers, data))
+        if getattr(self.server, "stall", False):
+            if self.server.stall == "body":
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"{")
+                self.wfile.flush()
+            self.server.started.set()
+            self.connection.settimeout(4)
+            try:
+                if self.connection.recv(1) == b"":
+                    self.server.closed.set()
+            except ConnectionResetError:
+                self.server.closed.set()
+            except TimeoutError:
+                pass
+            return
         self.send_response(self.server.status)
         self.end_headers()
         message = {"content": self.server.replies.pop(0), "reasoning_content": "discard-me"}
@@ -159,3 +176,51 @@ def test_cloud_transport_is_explicit_and_redirect_is_not_followed(monkeypatch):
     transport.return_value.request.assert_called_once()
     response.read.assert_not_called()
     transport.return_value.close.assert_called_once()
+
+
+@pytest.mark.parametrize("stall", ["headers", "body"])
+def test_stop_interrupts_stalled_model_and_allows_next_session(endpoint, stall):
+    endpoint.stall = stall
+    endpoint.started, endpoint.closed = Event(), Event()
+    model = PilotModel("local", endpoint.origin, "fixture")
+    with Studio(0, interval=0, model=model) as server:
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+
+        def request():
+            conn = HTTPConnection(server.host, timeout=4)
+            conn.request(
+                "POST",
+                "/run/local",
+                json.dumps({"support": 12, "servers": 25}),
+                {"Origin": "http://" + server.host, "Content-Type": "application/json"},
+            )
+            return conn, conn.getresponse()
+
+        try:
+            conn, response = request()
+            try:
+                assert response.status == 200
+                assert json.loads(response.readline())["stage"] == "task"
+                assert json.loads(response.readline())["stage"] == "recall"
+                assert endpoint.started.wait(2)
+            finally:
+                response.close()
+                conn.close()
+            assert endpoint.closed.wait(2)
+            assert server.busy.acquire(timeout=2)
+            server.busy.release()
+            assert len(endpoint.calls) == 1
+            endpoint.stall = False
+            endpoint.replies = [json.dumps({"count": 12})] * 7
+            conn, response = request()
+            try:
+                assert response.status == 200
+                assert json.loads(response.read().splitlines()[-1])["stage"] == "saved"
+            finally:
+                response.close()
+                conn.close()
+            assert len(endpoint.calls) == 8
+        finally:
+            server.shutdown()
+            thread.join()

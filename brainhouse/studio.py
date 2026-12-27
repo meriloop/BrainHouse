@@ -4,6 +4,7 @@ import argparse
 import json
 import select
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
@@ -112,9 +113,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(frames).encode())
             else:
                 self.headers_for("application/x-ndjson")
-                session(**body, publish=self.publish, model=self.server.model)
+                model = self.server.model
+                if model is not None:
+                    model = replace(model, cancelled=self.disconnected)
+                session(**body, publish=self.publish, model=model)
         except ProviderError:
-            self.publish({"stage": "error", "code": "provider"})
+            if not self.disconnected():
+                self.publish({"stage": "error", "code": "provider"})
         except OSError:
             return
         except Exception:
@@ -125,11 +130,18 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.server.busy.release()
 
+    def disconnected(self, timeout=0):
+        # The request body is fully consumed and this server closes each connection.
+        try:
+            return bool(select.select([self.connection], [], [], timeout)[0])
+        except (ValueError, OSError):
+            return True
+
     def publish(self, event):
         self.wfile.write(json.dumps(event).encode() + b"\n")
         self.wfile.flush()
         if event["stage"] not in ("saved", "error"):
-            if select.select([self.connection], [], [], self.server.interval)[0]:
+            if self.disconnected(self.server.interval):
                 raise ConnectionAbortedError
 
 

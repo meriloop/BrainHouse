@@ -3,9 +3,12 @@
 import json
 import os
 import re
-from contextlib import closing
+import socket
+from collections.abc import Callable
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPSConnection
+from threading import Event, Thread
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -24,12 +27,37 @@ class ProviderError(Exception):
     """A public, fixed diagnostic. Never include provider input or output."""
 
 
+@contextmanager
+def _interruptible(sock, cancelled):
+    """Wake a blocking HTTP read if the studio client disconnects."""
+    if cancelled is None:
+        yield
+        return
+    done = Event()
+
+    def watch():
+        while not done.wait(0.05):
+            if cancelled():
+                with suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+                return
+
+    watcher = Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        done.set()
+        watcher.join()
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class PilotModel:
     mode: str
     origin: str
     model: str
     credential: str = ""
+    cancelled: Callable[[], bool] | None = None
 
     def __post_init__(self):
         pattern = {"local": _LOCAL, "cloud": _CLOUD}.get(self.mode)
@@ -84,11 +112,14 @@ class PilotModel:
         ).encode()
         try:
             with closing(connection(origin.hostname, origin.port, timeout=30)) as client:
+                if self.cancelled is not None and self.cancelled():
+                    raise ProviderError("Session stopped")
                 client.request("POST", "/v1/chat/completions", payload, headers)
-                response = client.getresponse()
-                if response.status != 200:
-                    raise ProviderError("Provider rejected the request")
-                data = response.read(_MAX_BYTES + 1)
+                with _interruptible(client.sock, self.cancelled):
+                    with closing(client.getresponse()) as response:
+                        if response.status != 200:
+                            raise ProviderError("Provider rejected the request")
+                        data = response.read(_MAX_BYTES + 1)
                 if len(data) > _MAX_BYTES:
                     raise ValueError
                 choice = json.loads(data)["choices"][0]

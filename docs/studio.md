@@ -70,9 +70,10 @@ Each reply must contain a single JSON object such as `{"count":17}` in the assis
 content field. Only integers from 0 through 999 are accepted. The studio renders the
 numbers using fixed phrases. It preserves suboptimal answers and stops on malformed
 output without substituting a rule-based decision. The response limit is 64 KiB.
-The socket timeout is 30 seconds per blocking operation. Stop disconnects the browser
-and prevents further steps once the disconnect is observed. An in-flight provider
-request may still finish. Recorded counts can be replayed and reopened offline.
+The socket timeout is 30 seconds per blocking operation. Stop disconnects the browser.
+Studio interrupts a pending response read and prevents subsequent requests once
+it observes the disconnect. A provider may continue work on a request already
+received. A busy server leaves the previous timeline available for export. Recorded counts can be replayed and reopened offline.
 
 Cloud mode requires a deliberately configured HTTPS origin and the separate
 `--mode cloud` option. It sends the synthetic inputs and public numeric handoffs to

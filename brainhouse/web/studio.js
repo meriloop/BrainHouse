@@ -182,9 +182,7 @@ $("controls").onsubmit=async e=>{
   e.preventDefault();
   if (mode==="cloud" && !confirm("Send this pilot to the configured cloud provider? Up to seven requests may incur charges.")) return;
   $("notice").textContent="";
-  frames=[]; selected=1; follow=true;
-  $("feed").replaceChildren(); $("details").textContent="";
-  render(0); state("Running",true);
+  state("Connecting",true);
   controller=new AbortController();
   try {
     const response=await fetch(runPath,{method:"POST",signal:controller.signal,
@@ -192,7 +190,7 @@ $("controls").onsubmit=async e=>{
       body:JSON.stringify({support:+$("support").value,servers:+$("servers").value})});
     if(!response.ok) return state(response.status===409?"Busy · retry shortly":"Request failed");
     const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let rest="";
+    let rest="", started=false;
     while(true) {
       const {done,value}=await reader.read();
       if(done) break;
@@ -204,11 +202,18 @@ $("controls").onsubmit=async e=>{
           $("notice").textContent="Model unavailable or invalid response. Check the server configuration.";
           return state("Model error");
         }
+        if(!started) {
+          if(frame.seq!==1 || frame.stage!=="task") throw Error();
+          frames=[]; selected=1; follow=true; started=true;
+          $("feed").replaceChildren();
+          state("Running",true);
+        }
         if(frame.stage==="error" || frame.seq!==frames.length+1) throw Error();
         frames.push(frame);
         render(frames.length);
       }
     }
+    if (!started) throw Error();
     if (mode !== "offline") $("notice").textContent="Export captures the public counts. Replay never calls the model.";
     state(frames.at(-1)?.stage==="saved"?"Complete":"Incomplete");
   } catch(err) { state(err.name==="AbortError"?"Stopped":"Stream interrupted"); }

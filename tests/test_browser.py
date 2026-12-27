@@ -57,6 +57,13 @@ def test_pilot_round_trip(studio_page):
     expect(page.locator("#graph .trace")).to_have_count(0)
     expect(page.locator("#details")).to_contain_text("Load test")
 
+    page.route("**/run", lambda route: route.fulfill(status=409))
+    page.click("#run")
+    expect(status).to_contain_text("Busy")
+    expect(page.locator("#decision")).to_have_text("25")
+    expect(page.locator("#save")).to_be_enabled()
+    page.unroute("**/run")
+
     with page.expect_download() as event:
         page.click("#save")
     frames = json.loads(event.value.path().read_bytes())
