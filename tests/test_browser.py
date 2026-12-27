@@ -754,6 +754,53 @@ def test_recorded_model_import_without_provider(studio_page):
         )
 
 
+def test_modified_decision_copies_preserve_verified_graph_and_export(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    sample = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", sample)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    page.select_option("#agent", "servers")
+    page.locator("#graph g").last.press("Enter")
+    details = page.locator("#details")
+    expect(details).to_contain_text("Servers revision")
+    verified = details.inner_text()
+    posts = []
+    page.on("request", lambda r: posts.append((r.url.split("/")[-1], r.post_data)))
+    for team, field, value in (
+        ("support", "critiques_received", ["servers: discard-me"]),
+        ("servers", "my_final", "discard-me"),
+    ):
+        frames = json.loads(sample.read_bytes())
+        node = frames[-1]["memory"][team]["nodes"][-1]
+        assert node["kind"] == "episode"
+        content = json.loads(node["text"])
+        content[field] = value
+        node["text"] = json.dumps(content)
+        page.set_input_files(
+            "#file",
+            {
+                "name": "edited.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(frames).encode(),
+            },
+        )
+        expect(page.locator("#notice")).to_contain_text("Events differ")
+        expect(page.locator("#status")).to_have_text("Import failed")
+        assert details.inner_text() == verified
+        expect(page.locator("#graph .trace")).to_have_count(5)
+    assert len(posts) == 2
+    for path, data in posts:
+        assert path == "reference"
+        assert json.loads(data) == dict(
+            mode="local", counts=[12, 20, 14, 16, 14, 17, 14], support=12, servers=25, length=11
+        )
+    with page.expect_download() as download:
+        page.click("#save")
+    assert json.loads(download.value.path().read_bytes()) == json.loads(sample.read_bytes())
+
+
 def test_reopen_shorter_recordings_without_retaining_later_events(studio_page):
     from playwright.sync_api import expect
 
