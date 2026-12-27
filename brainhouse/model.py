@@ -23,6 +23,22 @@ _INSTRUCTIONS = {
 }
 
 
+def _reply_length(headers) -> int | None:
+    lengths = headers.get_all("Content-Length", [])
+    transfers = headers.get_all("Transfer-Encoding", [])
+    if transfers and (lengths or [v.strip().lower() for v in transfers] != ["chunked"]):
+        raise ValueError("Ambiguous response framing")
+    if not lengths:
+        return None
+    digits = lengths[0].lstrip("0")
+    if len(lengths) != 1 or not digits.isascii() or not digits.isdecimal() or len(digits) > 5:
+        raise ValueError("Invalid response length")
+    size = int(digits)
+    if size > _MAX_BYTES:
+        raise ValueError("Response too large")
+    return size
+
+
 def parse_wire_json(data: bytes):
     """Require unique object fields in Studio requests and provider replies."""
 
@@ -146,7 +162,13 @@ class PilotModel:
                             raise ProviderError(
                                 "Provider rejected the request", stage, "rejected"
                             )
+                        reason = "invalid"
+                        expected = _reply_length(response.headers)
+                        reason = "unavailable"
                         data = response.read(_MAX_BYTES + 1)
+                        # A bounded read can return a valid JSON prefix on early EOF.
+                        if expected is not None and len(data) != expected:
+                            raise ProviderError("Incomplete provider response", stage)
                 reason = "invalid"
                 if len(data) > _MAX_BYTES:
                     raise ValueError

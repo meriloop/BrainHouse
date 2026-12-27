@@ -168,6 +168,10 @@ Each reply must contain a single JSON object such as `{"count":17}` in the assis
 content field. Only integers from 0 through 999 are accepted. The studio renders the
 numbers using fixed phrases. It preserves suboptimal answers and stops on malformed
 output without substituting a rule-based decision. The response limit is 64 KiB.
+When a provider declares a response length, Studio checks that it received
+all the bytes before accepting a decision. A premature disconnect counts as
+an unavailable provider even if the partial response parses as JSON. A
+missing length is supported for chunked and connection-delimited replies.
 The socket timeout is 30 seconds per blocking operation. **Stop** disconnects
 the browser. A connection attempt already in progress may take time to finish.
 Studio checks for a disconnect both before connecting and again before sending

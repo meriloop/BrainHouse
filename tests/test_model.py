@@ -153,6 +153,48 @@ def test_reject_unstructured_model_output(endpoint, content):
     assert "discard-me" not in str(exc.value)
 
 
+def test_truncated_response_with_parseable_json_cannot_be_a_decision(endpoint):
+    model = PilotModel("local", endpoint.origin, "fixture")
+    data = json.dumps({"choices": [{"message": {"content": '{"count":7}'}}]}).encode()
+    endpoint.raw_reply = data
+    endpoint.reply_headers = [("Content-Length", str(len(data) + 12))]
+    with pytest.raises(ProviderError) as exc:
+        model.count("synthesize", "pilot")
+    assert exc.value.stage == "synthesize"
+    assert exc.value.reason == "unavailable"
+    assert exc.value.__context__ is None
+    assert len(endpoint.calls) == 1
+    endpoint.reply_headers = [("Content-Length", str(len(data)))]
+    assert model.count("synthesize", "pilot") == 7
+    endpoint.reply_headers = [("Transfer-Encoding", "chunked")]
+    endpoint.raw_reply = f"{len(data):x}\r\n".encode() + data + b"\r\n0\r\n\r\n"
+    assert model.count("synthesize", "pilot") == 7
+
+
+@pytest.mark.parametrize("length", ["discard-me", "+45", "-1", "0", "65537"])
+def test_invalid_response_length(endpoint, length):
+    endpoint.reply_headers = [("Content-Length", length)]
+    endpoint.replies = ['{"count":7}']
+    with pytest.raises(ProviderError) as exc:
+        PilotModel("local", endpoint.origin, "fixture").count("revise", "pilot")
+    assert exc.value.reason == "invalid" and "discard-me" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("Content-Length", "85"),
+        ("Transfer-Encoding", "chunked"),
+    ],
+)
+def test_reject_ambiguous_model_response_length(endpoint, extra):
+    endpoint.reply_headers = [("Content-Length", "85"), extra]
+    endpoint.replies = ['{"count":7}']
+    with pytest.raises(ProviderError) as exc:
+        PilotModel("local", endpoint.origin, "fixture").count("propose", "pilot")
+    assert exc.value.reason == "invalid"
+
+
 def test_duplicate_provider_content_is_ambiguous(endpoint):
     endpoint.raw_reply = (
         rb'{"choices":[{"message":{"content":"discard-me","cont\u0065nt":"{\"count\":5}"}}]}'

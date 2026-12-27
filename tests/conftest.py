@@ -32,6 +32,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 pass
             return
         self.send_response(self.server.status)
+        headers = getattr(self.server, "reply_headers", ())
+        if callable(headers):
+            headers = headers(len(self.server.calls))
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
         if hasattr(self.server, "raw_reply"):
             self.wfile.write(self.server.raw_reply)

@@ -195,6 +195,7 @@ def test_cloud_confirmation_is_per_run_and_never_used_for_replay(monkeypatch):
     monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)
     response = transport.return_value.getresponse.return_value
     response.status = 200
+    response.headers.get_all.return_value = []
     response.read.return_value = json.dumps(
         {"choices": [{"message": {"content": '{"count":8}'}}]}
     ).encode()
@@ -297,6 +298,28 @@ def test_model_error_preserves_public_prefix(endpoint):
         expect(page.locator("#decision")).to_have_text("12")
         expect(page.locator("#partial")).to_be_hidden()
         assert len(endpoint.calls) == 10
+
+
+def test_short_model_decision_cannot_appear_in_replay(endpoint):
+    from playwright.sync_api import expect
+
+    model = PilotModel("local", endpoint.origin, "synthetic-provider")
+    endpoint.replies = ['{"count":12}'] * 6 + ['{"count":17}']
+    endpoint.reply_headers = lambda call: [("Content-Length", "500")] if call == 7 else []
+    with open_studio(model) as page:
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Model error")
+        expect(page.locator("#notice")).to_contain_text("Decision · Model unavailable.")
+        expect(page.locator("#decision")).to_have_text("—")
+        with page.expect_download() as export:
+            page.click("#save")
+        recording = export.value.path()
+        events = json.loads(recording.read_bytes())
+        assert len(events) == 9 and events[-1]["stage"] == "revise"
+        page.set_input_files("#file", recording)
+        expect(page.locator("#status")).to_have_text("Reconstructed · partial")
+        expect(page.locator("#decision")).to_have_text("—")
+        assert len(endpoint.calls) == 7
 
 
 def test_stop_after_decision_reopens_without_save_confirmation(studio_page, monkeypatch):
