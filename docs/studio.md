@@ -65,7 +65,12 @@ temporary databases. Export the JSON to keep a copy after the session ends.
 as of the selected event. **Export JSON** saves the entire captured sequence, including
 events after the slider position. Stopped runs may contain only a prefix.
 
-**Open JSON** accepts pilot exports up to 256 KiB. For an offline run the browser
+**Open JSON** accepts schema 1 pilot exports up to and including 256 KiB.
+The browser rejects larger files, unsupported schemas and duplicate field
+names within an object before contacting the server. A failed import leaves
+the previous timeline available for playback and export.
+
+For an offline run the browser
 sends the two limits to the loopback reference endpoint. For a model run it also
 sends the mode label and up to seven recorded numbers. No prompt, file path,
 provider configuration or arbitrary reply text is sent. Opening an export never

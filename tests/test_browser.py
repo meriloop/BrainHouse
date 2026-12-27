@@ -351,6 +351,46 @@ def test_pilot_round_trip(studio_page):
     expect(page.locator("#origin")).to_have_text("This session · Offline rules")
 
 
+def test_import_boundaries_preserve_the_verified_timeline(studio_page):
+    from playwright.sync_api import expect
+
+    from brainhouse.session import session
+
+    page = studio_page
+    frames = []
+    session(40, 25, frames.append)
+    data = json.dumps(frames).encode()
+    limit = 256 * 1024
+    posts = []
+    page.on("request", lambda r: posts.append(r.post_data) if r.method == "POST" else None)
+
+    def load(buffer):
+        page.set_input_files(
+            "#file", {"name": "pilot.json", "mimeType": "application/json", "buffer": buffer}
+        )
+
+    load(data.ljust(limit))
+    expect(page.locator("#status")).to_have_text("Verified")
+    expect(page.locator("#decision")).to_have_text("25")
+    assert len(posts) == 1
+    for invalid, notice in (
+        (data.ljust(limit + 1), "256 KiB"),
+        (data.replace(b'"schema": 1', b'"schema": 2', 1), "schema 1"),
+        (data.replace(b'"schema": 1', b'"schema": 2, "schema": 1', 1), "duplicate"),
+        (data.replace(b'"id": 1', b'"i\\u0064": 9, "id": 1', 1), "duplicate"),
+    ):
+        assert invalid != data
+        load(invalid)
+        expect(page.locator("#status")).to_have_text("Import failed")
+        expect(page.locator("#notice")).to_contain_text(notice)
+        expect(page.locator("#decision")).to_have_text("25")
+        expect(page.locator("#feed .entry")).to_have_count(11)
+        assert len(posts) == 1
+    with page.expect_download() as event:
+        page.click("#save")
+    assert json.loads(event.value.path().read_bytes()) == json.loads(data)
+
+
 def test_recorded_model_import_without_provider(studio_page):
     from playwright.sync_api import expect
 

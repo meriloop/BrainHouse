@@ -321,6 +321,26 @@ function matches(candidate, expected) {
     keys.every(k => Object.hasOwn(candidate,k) && matches(candidate[k],expected[k]));
 }
 
+// In valid JSON every colon outside a string introduces one object member.
+// JSON.parse merges duplicate names, including equivalent Unicode escapes.
+function parseRecording(text) {
+  let members = 0;
+  const log = JSON.parse(text, (key, value) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      members += Object.keys(value).length;
+    }
+    return value;
+  });
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (quoted && text[i] === "\\") i++;
+    else if (text[i] === '"') quoted = !quoted;
+    else if (!quoted && text[i] === ":") members--;
+  }
+  if (members !== 0) throw Error();
+  return log;
+}
+
 $("open").onclick = () => $("file").click();
 $("file").onchange = async () => {
   const file = $("file").files[0];
@@ -330,11 +350,13 @@ $("file").onchange = async () => {
   $("notice").textContent = "";
   controller = new AbortController();
   const signal = controller.signal;
-  let failure = "Choose a BrainHouse pilot JSON export up to 256 KiB.";
+  let failure = "This file exceeds the 256 KiB limit.";
   try {
     if (file.size > 262144) throw Error();
-    const log = JSON.parse(await file.text());
+    failure = "Choose valid JSON with no duplicate field names.";
+    const log = parseRecording(await file.text());
     signal.throwIfAborted();
+    failure = "Choose a BrainHouse pilot export using schema 1.";
     if (!Array.isArray(log) || log.length < 1 || log.length > 11 ||
         log[0]?.schema !== 1 || !["offline","local","cloud"].includes(log[0]?.mode)) throw Error();
     const {support, servers} = log[0].limits;
