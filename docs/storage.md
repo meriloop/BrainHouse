@@ -100,3 +100,44 @@ The lexical baseline ranked the expected record first for 2 of 6 answerable
 queries and in the first three for 4 of 6. Mean reciprocal rank at three was
 0.50, counting misses as zero. Both missing-answer queries returned unrelated
 matches. A retrieved record alone is insufficient evidence for a decision.
+
+## Correct a fact without erasing its source
+
+A later note about the same topic may describe a different event. BrainHouse
+therefore requires an explicit link from the old fact to the new one. Use the
+ID returned by `learn` in the same apartment.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House
+
+with TemporaryDirectory() as root, Agent(House(root).apartment("planner")) as agent:
+    old = agent.learn("The release date is Monday.")
+    new = agent.correct_fact(old, "The release date is Thursday.")
+    assert [hit["id"] for hit in agent.recall("release date")] == [new]
+    versions = agent.fact_history(new)
+    assert versions[0]["replaced_by"] == new
+    assert versions[-1]["replaced_by"] is None
+```
+
+The operation inserts a new fact and a revision link in one SQLite transaction.
+A second writer using an outdated ID receives `ValueError` and should inspect the
+current version before deciding whether another correction is needed. Only
+records of kind `fact` support correction. A replacement starts with fresh
+energy. It does not inherit metadata from the earlier observation.
+
+Normal recall excludes retired facts before encoding or ranking, including
+during lexical fallback. If a writer corrects a fact during a search, the old
+record is skipped at reinforcement time. A new search will see the replacement.
+Calling `fact_history` on any version reads the complete chain in insertion order
+without updating weights. Node counts and historical similarity links still
+include the old versions. Corrections are **not deletion**. Previous episodes
+and other records may still mention outdated information.
+
+Version 0.2.0 adds the `fact_revisions` table on open. Existing records remain
+available and require no conversion. Older clients ignore revision links and
+may recall retired facts. Use 0.2.0 readers for a house that contains corrections.
+
+This design was informed by [temporal agent memory](https://arxiv.org/abs/2501.13956).
+The chain captures when the application replaced a record. It does not infer
+historical validity intervals from text.

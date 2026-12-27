@@ -1,0 +1,125 @@
+"""Corrections retain provenance without returning retired facts to the council."""
+
+import sqlite3
+
+import pytest
+
+from brainhouse import Agent, House
+from brainhouse.retrieval_probe import FACTS
+
+
+def test_history_survives_reopen_and_does_not_reinforce(tmp_path):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home) as agent:
+        first = agent.learn("Pilot opens Monday.")
+        for _ in range(8):
+            agent.recall("Pilot opens Monday.")
+        second = agent.correct_fact(first, "Pilot opens Tuesday.")
+        agent.learn("Unrelated entry.")
+        third = agent.correct_fact(second, "Pilot opens Friday.")
+    with Agent(home) as agent:
+        before = agent.brain.db.execute("SELECT id,energy FROM nodes ORDER BY id").fetchall()
+        history = agent.fact_history(second)
+        assert history == agent.fact_history(third) == agent.fact_history(first)
+        assert [r["id"] for r in history] == [first, second, third]
+        assert [r["replaced_by"] for r in history] == [second, third, None]
+        assert (
+            before
+            == agent.brain.db.execute("SELECT id,energy FROM nodes ORDER BY id").fetchall()
+        )
+        assert agent.recall("Pilot opens Monday.", 1)[0]["id"] == third
+        assert agent.brain.stats()["nodes"] == 4
+
+
+def test_corrections_do_not_cross_apartments_or_reach_prompts(tmp_path):
+    house = House(tmp_path)
+    prompts = []
+    with (
+        Agent(
+            house.apartment("east"), respond=lambda stage, text: prompts.append(text) or "ok"
+        ) as east,
+        Agent(house.apartment("west")) as west,
+    ):
+        old = east.learn(FACTS["launch"])
+        assert old == west.learn(FACTS["launch"])
+        east.correct_fact(old, "The release date is Thursday.")
+        east.propose("What is the latest release date?")
+        assert "Thursday" in prompts[0] and "Monday" not in prompts[0]
+        assert len(west.fact_history(old)) == 1
+        assert west.recall("release date")[0]["text"] == FACTS["launch"]
+
+
+def test_only_live_facts_accept_a_correction(tmp_path):
+    with Agent(House(tmp_path).apartment("planner")) as agent:
+        old = agent.learn("fact")
+        current = agent.correct_fact(old, "corrected")
+        episode = agent.learn("decision", "episode")
+        for bad in (old, episode, 100, True, 0):
+            with pytest.raises(ValueError):
+                agent.correct_fact(bad, "fork")
+        with pytest.raises(ValueError):
+            agent.correct_fact(current, "  ")
+        assert not agent.fact_history(episode)
+        assert not agent.fact_history(100)
+        assert agent.brain.stats()["nodes"] == 3
+
+
+def test_failed_revision_is_atomic(tmp_path):
+    with Agent(House(tmp_path).apartment("team")) as agent:
+        old = agent.learn("pilot capacity 12")
+        agent.brain.db.execute("""CREATE TRIGGER fail BEFORE INSERT ON fact_revisions
+                                  BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+        with pytest.raises(sqlite3.IntegrityError):
+            agent.correct_fact(old, "pilot capacity 13")
+        assert agent.brain.stats() == {"nodes": 1, "edges": 0, "shadow_edges": 0}
+        assert agent.recall("pilot capacity")[0]["id"] == old
+
+
+def test_revision_during_semantic_encoding(tmp_path):
+    home = House(tmp_path).apartment("team")
+    with Agent(home) as writer:
+        old = writer.learn("old schedule")
+        other = writer.learn("independent schedule")
+        batches = []
+
+        def encode(batch):
+            if not batches:
+                writer.correct_fact(old, "new schedule")
+            batches.append(batch)
+            return [[1.0] for text in batch]
+
+        with Agent(home, encoder=encode) as reader:
+            assert reader.recall("schedule", 1)[0]["id"] == other
+            hits = reader.recall("schedule")
+            assert {hit["text"] for hit in hits} == {"independent schedule", "new schedule"}
+            assert batches[-1] == ["schedule", "new schedule"]
+            assert reader.brain.db.execute(
+                "SELECT energy FROM nodes WHERE id=?", (old,)
+            ).fetchone() == (1.0,)
+
+
+def test_existing_memory_adds_revision_table_on_open(tmp_path):
+    home = House(tmp_path).apartment("team")
+    with Agent(home) as agent:
+        key = agent.learn("pilot capacity 12")
+        agent.brain.db.execute("DROP TABLE fact_revisions")
+    with Agent(home, encoder=lambda _: []) as reopened:
+        replacement = reopened.correct_fact(key, "pilot capacity 19")
+        assert [h["id"] for h in reopened.brain.recall("pilot capacity", kinds=("fact",))] == [
+            replacement
+        ]
+        assert reopened.brain.last_retrieval == "lexical-fallback"
+
+
+def test_correction_probe_keeps_original_control():
+    from brainhouse.retrieval_probe import probe
+
+    baseline = probe()
+    revised = probe(corrections=True)
+    assert not baseline["corrections"] and revised["corrections"]
+    for before, after in zip(baseline["cases"], revised["cases"], strict=True):
+        assert (before["query"], before["expected"]) == (after["query"], after["expected"])
+        assert "launch" not in after["ranked"]
+        if after["expected"] == "update":
+            assert before["ranked"][:2] == ["launch", "update"]
+            assert after["ranked"][0] == "update"

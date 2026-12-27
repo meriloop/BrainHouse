@@ -49,6 +49,10 @@ class Brain:
         CREATE TABLE IF NOT EXISTS nodes(
             id INTEGER PRIMARY KEY, kind TEXT, text TEXT, vec TEXT,
             energy REAL DEFAULT 1.0, created REAL, meta TEXT DEFAULT '{}');
+        CREATE TABLE IF NOT EXISTS fact_revisions(
+            previous_id INTEGER PRIMARY KEY REFERENCES nodes(id),
+            next_id INTEGER NOT NULL UNIQUE REFERENCES nodes(id),
+            CHECK(next_id > previous_id));
         CREATE TABLE IF NOT EXISTS edges(
             src INTEGER, dst INTEGER, type TEXT DEFAULT 'similar',
             confidence REAL, relevance REAL DEFAULT 1.0, shadow INTEGER DEFAULT 0,
@@ -118,6 +122,58 @@ class Brain:
         with self.db:
             return self._insert(text, kind, meta)
 
+    def correct_fact(self, previous_id: int, text: str) -> int:
+        """Append a replacement only if the supplied fact is still current."""
+        if (
+            type(previous_id) is not int
+            or previous_id < 1
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            raise ValueError("Provide a fact ID and nonempty replacement")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            current = self.db.execute(
+                """SELECT 1 FROM nodes WHERE id=? AND kind='fact'
+                   AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
+                (previous_id,),
+            ).fetchone()
+            if not current:
+                raise ValueError("Expected a current fact in this apartment")
+            next_id = self._insert(text, "fact", None)
+            self.db.execute(
+                "INSERT INTO fact_revisions(previous_id,next_id) VALUES (?,?)",
+                (previous_id, next_id),
+            )
+        return next_id
+
+    def fact_history(self, node_id: int) -> list[dict]:
+        """Return the chain containing this fact, oldest first, without reinforcement."""
+        if type(node_id) is not int or node_id < 1:
+            raise ValueError("Provide a fact ID")
+        rows = self.db.execute(
+            """
+            WITH RECURSIVE
+            ancestors(id) AS (
+                SELECT id FROM nodes WHERE id=? AND kind='fact'
+                UNION ALL
+                SELECT previous_id FROM fact_revisions JOIN ancestors ON next_id=ancestors.id
+            ),
+            versions(id) AS (
+                SELECT MIN(id) FROM ancestors
+                UNION ALL
+                SELECT next_id FROM fact_revisions JOIN versions ON previous_id=versions.id
+            )
+            SELECT id, text, created, next_id FROM nodes JOIN versions USING(id)
+            LEFT JOIN fact_revisions ON previous_id=nodes.id ORDER BY id
+            """,
+            (node_id,),
+        )
+        return [
+            {"id": nid, "text": text, "created": created, "replaced_by": successor}
+            for nid, text, created, successor in rows
+        ]
+
     def _insert(self, text: str, kind: str, meta: dict | None) -> int:
         vec = embed(text)
         cur = self.db.execute(
@@ -149,9 +205,11 @@ class Brain:
         self.last_retrieval = "none"
         if k < 1 or kinds == () or not query.strip():
             return []
-        sql, args = "SELECT id, kind, text, vec, energy FROM nodes", ()
+        sql = """SELECT id, kind, text, vec, energy FROM nodes
+                 WHERE NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)"""
+        args = ()
         if kinds:
-            sql += f" WHERE kind IN ({','.join('?' * len(kinds))})"
+            sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
         rows = self.db.execute(sql, args).fetchall()
         if not rows:
@@ -183,10 +241,19 @@ class Brain:
             scored.append((score, row))
         scored.sort(key=lambda x: (-x[0], x[1][0]))
         hits = []
-        for score, (nid, kind, text, _, _) in scored[:k]:
-            self.db.execute("UPDATE nodes SET energy = energy + 0.1 WHERE id = ?", (nid,))
-            hits.append({"id": nid, "kind": kind, "text": text, "score": round(score, 3)})
-        self.db.commit()
+        with self.db:
+            for score, (nid, kind, text, _, _) in scored:
+                # Another connection can replace a fact while the encoder runs.
+                updated = self.db.execute(
+                    """UPDATE nodes SET energy = energy + 0.1 WHERE id = ?
+                       AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
+                    (nid,),
+                )
+                if not updated.rowcount:
+                    continue
+                hits.append({"id": nid, "kind": kind, "text": text, "score": round(score, 3)})
+                if len(hits) == k:
+                    break
         return hits
 
     def decay(self, factor: float = 0.98) -> None:

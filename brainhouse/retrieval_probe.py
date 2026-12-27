@@ -1,5 +1,6 @@
 """Small synthetic recall probe. Each query starts with fresh, equal weights."""
 
+import argparse
 import json
 import os
 from collections import Counter
@@ -29,7 +30,7 @@ QUERIES = (
 )
 
 
-def probe(encoder: Encoder | None = None) -> dict:
+def probe(encoder: Encoder | None = None, *, corrections: bool = False) -> dict:
     """Report each actual backend separately so fallback cannot inflate semantic scores."""
     counts = Counter()
     cases = []
@@ -38,7 +39,13 @@ def probe(encoder: Encoder | None = None) -> dict:
         house = House(root)
         for index, (query, expected) in enumerate(QUERIES):
             with Agent(house.apartment(f"case-{index}"), encoder=encoder) as agent:
-                labels = {agent.learn(text): label for label, text in FACTS.items()}
+                ids = {}
+                for label, text in FACTS.items():
+                    if corrections and label == "update":
+                        ids[label] = agent.correct_fact(ids["launch"], text)
+                    else:
+                        ids[label] = agent.learn(text)
+                labels = {value: label for label, value in ids.items()}
                 start = perf_counter()
                 hits = agent.recall(query, k=3)
                 elapsed += perf_counter() - start
@@ -69,6 +76,7 @@ def probe(encoder: Encoder | None = None) -> dict:
             else None,
         }
     return {
+        "corrections": corrections,
         "scores": scores,
         "fallbacks": counts["lexical-fallback"],
         "recall_ms_total": round(elapsed * 1000, 2),
@@ -77,8 +85,18 @@ def probe(encoder: Encoder | None = None) -> dict:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--corrections", action="store_true", help="Also test explicit fact revisions"
+    )
+    args = parser.parse_args()
     report = {"baseline": probe()}
+    if args.corrections:
+        report["baseline_corrected"] = probe(corrections=True)
     directory = os.environ.get("BRAINHOUSE_ENCODER_DIR")
     if directory:
-        report["candidate"] = probe(LocalEncoder(directory))
+        encoder = LocalEncoder(directory)
+        report["candidate"] = probe(encoder)
+        if args.corrections:
+            report["candidate_corrected"] = probe(encoder, corrections=True)
     print(json.dumps(report, indent=2))

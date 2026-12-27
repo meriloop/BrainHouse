@@ -29,6 +29,12 @@ class Agent:
     def learn(self, text: str, kind: str = "fact") -> int:
         return self.brain.add(text, kind)
 
+    def correct_fact(self, previous_id: int, text: str) -> int:
+        return self.brain.correct_fact(previous_id, text)
+
+    def fact_history(self, node_id: int) -> list[dict]:
+        return self.brain.fact_history(node_id)
+
     def recall(self, query: str, k: int = 5) -> list[dict]:
         return self.brain.recall(query, k)
 

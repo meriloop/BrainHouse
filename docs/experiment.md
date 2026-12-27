@@ -101,3 +101,17 @@ fallbacks. The following counts use the same eight synthetic queries.
 Both methods ranked the earlier launch date above its replacement. Similarity
 alone does not resolve which fact is current. Check the dates and source records
 before treating the highest-ranked result as authoritative.
+
+## Control for explicit corrections
+
+Run `python -m brainhouse.retrieval_probe --corrections` to compare the original
+corpus with a version in which the update explicitly replaces the earlier date.
+Both variants insert the same six texts. The correction supplies additional
+information about which record is current. It removes the old record from
+the ranking pool for every query, regardless of the expected answer.
+
+With lexical recall, the revised date moved from second to first. The library
+query also improved because the old date had been an unrelated false match.
+Top-one accuracy changed from 2/6 to 4/6. The number of correct results in the
+first three stayed at 4/6, and both missing-answer queries still returned hits.
+This is a test of an explicit revision link, not automatic detection of updates.
