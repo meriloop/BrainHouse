@@ -2,6 +2,10 @@
 
 import json
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -567,3 +571,129 @@ def test_episode_receipt_can_isolate_an_interrupted_round(tmp_path):
         assert reopened.retire_episode(receipts["east"])
         assert reopened.read_episode(receipts["east"])["retired"]
         assert {hit["id"] for hit in reopened.recall("pilot")} == {previous, later}
+
+
+def test_round_lookup_survives_process_exit_before_receipt(tmp_path):
+    interrupted = uuid4()
+    child = """
+import os
+import sys
+from uuid import UUID
+sys.path.insert(0, sys.argv[1])
+from brainhouse import Agent, House, run_council
+
+class ExitAfterCommit(Agent):
+    def learn(self, *args, **kwargs):
+        super().learn(*args, **kwargs)
+        os._exit(23)
+
+def reply(*args):
+    return "pilot"
+
+house = House(sys.argv[2])
+with (
+    ExitAfterCommit(house.apartment("east"), respond=reply) as east,
+    Agent(house.apartment("west"), respond=reply) as west,
+):
+    run_council("pilot", [east, west], arbitrate=reply, round_id=UUID(sys.argv[3]),
+                on_episode=lambda *_: os._exit(24))
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            child,
+            str(Path(__file__).resolve().parents[1]),
+            str(tmp_path),
+            interrupted.hex,
+        ],
+        timeout=15,
+    )
+    assert result.returncode == 23
+
+    house = House(tmp_path)
+    prompts, events, receipts = [], [], {}
+
+    def reply(stage, prompt):
+        prompts.append(prompt)
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=reply, recall_kinds=("fact",)) as east,
+        Agent(house.apartment("west"), respond=reply) as west,
+    ):
+        assert east.episode_for_round(interrupted) == 1
+        assert west.episode_for_round(interrupted) is None
+        # Reversing the order must still detect an existing receipt before inference.
+        with pytest.raises(ValueError, match="already recorded"):
+            run_council("pilot", [west, east], arbitrate=reply, round_id=interrupted)
+        assert not prompts
+        current = uuid4()
+        result = run_council(
+            "pilot",
+            [east, west],
+            arbitrate=reply,
+            round_id=current,
+            observe=events.append,
+            on_episode=receipts.__setitem__,
+        )
+        assert result["episodes"] == receipts == {"east": 2, "west": 1}
+        assert east.episode_for_round(current) == 2
+        assert west.episode_for_round(current) == 1
+        assert east.read_episode(1)["text"] == east.read_episode(2)["text"]
+        public = json.dumps([prompts, events, result, east.read_episode(2)])
+        for key in (interrupted, current):
+            assert key.hex not in public and str(key) not in public
+        assert east.retire_episode(1)
+        assert [hit["id"] for hit in east.recall("pilot", reinforce=False)] == [2]
+        assert east.episode_for_round(interrupted) == 1
+        assert east.episode_for_round(current) == 2
+        assert east.brain.db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+def test_round_collision_rolls_back_episode_and_links(tmp_path):
+    key = uuid4()
+    home = House(tmp_path).apartment("east")
+    with Agent(home) as writer, Agent(home) as other:
+        assert other.episode_for_round(key) is None
+        first = writer.learn("pilot", "episode", round_id=key)
+        before = other.brain.stats()
+        with pytest.raises(sqlite3.IntegrityError):
+            other.learn("pilot", "episode", round_id=key)
+        assert other.brain.stats() == before
+        assert other.episode_for_round(key) == first
+        assert not other.brain.db.in_transaction
+        failed = uuid4()
+        other.brain.db.execute("""CREATE TEMP TRIGGER refuse BEFORE INSERT ON council_rounds
+                                   BEGIN SELECT RAISE(ABORT,'fixture'); END""")
+        with pytest.raises(sqlite3.IntegrityError):
+            other.learn("pilot", "episode", round_id=failed)
+        assert other.episode_for_round(failed) is None
+        assert other.brain.stats() == before
+        with pytest.raises(ValueError, match="Only episodes"):
+            other.learn("pilot", round_id=uuid4())
+        other.brain.db.execute("PRAGMA query_only=ON")
+        assert other.episode_for_round(key) == first
+
+
+def test_round_requires_random_id_and_compatible_storage(tmp_path):
+    class Legacy(Agent):
+        def learn(self, text, kind="fact"):
+            return super().learn(text, kind)
+
+    house = House(tmp_path)
+
+    def unexpected(*args):
+        pytest.fail("validation must precede inference")
+
+    with (
+        Agent(house.apartment("east"), respond=unexpected) as east,
+        Agent(house.apartment("west"), respond=unexpected) as west,
+        Legacy(house.apartment("old"), respond=unexpected) as old,
+    ):
+        for invalid in ("pilot", True, UUID(int=0), uuid4().hex):
+            with pytest.raises(ValueError, match="UUID4"):
+                run_council("pilot", [east, west], arbitrate=unexpected, round_id=invalid)
+        with pytest.raises(TypeError, match="round IDs"):
+            run_council("pilot", [east, old], arbitrate=unexpected, round_id=uuid4())

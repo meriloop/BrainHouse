@@ -282,6 +282,54 @@ and propagates to the caller. The observer event sequence stays unchanged.
 An in-memory mapping cannot recover from process termination or a crash
 between commit and callback. Check each store before retrying in those cases.
 
+### Recover after a restart
+
+For a persistent house, generate a fresh `uuid4()` and save it with the
+participant list in your local job store **before** calling the council.
+Pass the UUID object as `round_id`. Each built-in agent commits its episode
+and the lookup key in the same SQLite transaction. After a crash you can
+recover the receipts without replaying model calls or matching decision text.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import UUID, uuid4
+from brainhouse import Agent, House, run_council
+
+def reply(stage, prompt):
+    return "Review the pilot."
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    key = uuid4()
+    job = Path(root) / "round.txt"
+    job.write_text(key.hex, encoding="ascii")
+    with (
+        Agent(house.apartment("east"), respond=reply) as east,
+        Agent(house.apartment("west"), respond=reply) as west,
+    ):
+        run_council("Pilot", [east, west], arbitrate=reply, round_id=key)
+
+    recovered = UUID(job.read_text(encoding="ascii"))
+    for name in ("east", "west"):
+        with Agent(house.apartment(name)) as reader:
+            local_id = reader.episode_for_round(recovered)
+            assert local_id is not None
+            assert not reader.read_episode(local_id)["retired"]
+```
+
+A missing local receipt returns `None`. Lookups include retired episodes
+and leave weights unchanged. The key stays out of model prompts, observer
+events and the result. Keep it private because it links participants.
+Rounds without a key remain unindexed. Custom stores must accept
+`learn(..., round_id=...)` and implement `episode_for_round`.
+
+If any participant already has a receipt, the council rejects reuse before
+inference. A unique constraint also prevents duplicate local writes in a
+race. Independent files still commit separately. Concurrent calls can run
+inference twice or leave different participants with different decisions.
+Use a single coordinator per round and inspect partial results before retrying.
+
 ## Observe a live session
 
 Pass `observe=events.append` to `run_council` to collect event dictionaries.

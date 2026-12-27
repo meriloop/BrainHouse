@@ -13,6 +13,7 @@ from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
+from uuid import UUID
 
 from .semantic import Encoder, SemanticIndex
 
@@ -80,6 +81,12 @@ def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
     return references
 
 
+def _round_key(round_id: UUID) -> bytes:
+    if type(round_id) is not UUID or round_id.version != 4:
+        raise ValueError("Expected a random UUID4 for this round")
+    return round_id.bytes
+
+
 class _EpisodeStatus(NamedTuple):
     retired: frozenset[int]
     dependent: frozenset[int]
@@ -119,6 +126,8 @@ class Brain:
             CHECK(next_id > previous_id));
         CREATE TABLE IF NOT EXISTS episode_retirements(
             seq INTEGER PRIMARY KEY, episode_id INTEGER NOT NULL UNIQUE REFERENCES nodes(id));
+        CREATE TABLE IF NOT EXISTS council_rounds(
+            round_id BLOB PRIMARY KEY NOT NULL, episode_id INTEGER NOT NULL UNIQUE REFERENCES nodes(id));
         CREATE TABLE IF NOT EXISTS edges(
             src INTEGER, dst INTEGER, type TEXT DEFAULT 'similar',
             confidence REAL, relevance REAL DEFAULT 1.0, shadow INTEGER DEFAULT 0,
@@ -293,9 +302,31 @@ class Brain:
             self._decay(factor)
             return {"new_patterns": new_patterns, **self.stats()}
 
-    def add(self, text: str, kind: str = "thought", meta: dict | None = None) -> int:
+    def add(
+        self,
+        text: str,
+        kind: str = "thought",
+        meta: dict | None = None,
+        *,
+        round_id: UUID | None = None,
+    ) -> int:
+        if round_id is not None and kind != "episode":
+            raise ValueError("Only episodes can have a round ID")
         with self._write():
-            return self._insert(text, kind, meta)
+            key = self._insert(text, kind, meta)
+            if round_id is not None:
+                self.db.execute(
+                    "INSERT INTO council_rounds(round_id, episode_id) VALUES (?, ?)",
+                    (_round_key(round_id), key),
+                )
+            return key
+
+    def episode_for_round(self, round_id: UUID) -> int | None:
+        """Look up the local receipt without reading or reinforcing the decision."""
+        row = self.db.execute(
+            "SELECT episode_id FROM council_rounds WHERE round_id=?", (_round_key(round_id),)
+        ).fetchone()
+        return row[0] if row else None
 
     def episode_sources(self, episode_id: int) -> list[dict] | None:
         """Read ranked proposal references without reinforcement. None means unrecorded."""

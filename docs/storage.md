@@ -352,11 +352,12 @@ and tracked descendants from recall and new similarity links. The original
 text, sources, old links and other apartments remain intact. Independent
 copies of the same text still qualify for recall.
 
-Version 0.2.0 adds `fact_revisions`, `episode_retirements` and a `nodes_by_kind` index on
+Version 0.2.0 adds `fact_revisions`, `episode_retirements`,
+[`council_rounds`](council.md#recover-after-a-restart) and a `nodes_by_kind` index on
 open. The index lets SQLite find a small set of facts without reading every
 episode. Existing records remain
 available and require no conversion. Older clients ignore revision links and
-may recall retired facts or decisions. Use readers that support both tables.
+may recall retired facts or decisions. Use readers that support these tables.
 
 This design was informed by [temporal agent memory](https://arxiv.org/abs/2501.13956).
 The chain captures when the application replaced a record. It does not infer

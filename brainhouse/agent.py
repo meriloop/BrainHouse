@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from collections.abc import Callable
+from uuid import UUID
 from .brain import Brain, normalize_kinds, proposal_references
 from .house import Apartment
 from .semantic import Encoder
@@ -63,8 +64,18 @@ class Agent:
         self.respond = respond
         self.skills: dict[str, Callable[[str], str]] = {}
 
-    def learn(self, text: str, kind: str = "fact", *, meta: dict | None = None) -> int:
-        return self.brain.add(text, kind, meta)
+    def learn(
+        self,
+        text: str,
+        kind: str = "fact",
+        *,
+        meta: dict | None = None,
+        round_id: UUID | None = None,
+    ) -> int:
+        return self.brain.add(text, kind, meta, round_id=round_id)
+
+    def episode_for_round(self, round_id: UUID) -> int | None:
+        return self.brain.episode_for_round(round_id)
 
     def episode_sources(self, episode_id: int) -> list[dict] | None:
         return self.brain.episode_sources(episode_id)

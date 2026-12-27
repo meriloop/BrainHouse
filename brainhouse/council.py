@@ -3,6 +3,7 @@
 import inspect
 import json
 from collections.abc import Callable
+from uuid import UUID
 
 from .agent import Agent, Respond, _plain_text
 from .brain import proposal_references
@@ -28,6 +29,7 @@ def run_council(
     arbitrate: Respond,
     observe: Callable[[dict], None] | None = None,
     on_episode: Callable[[str, int], None] | None = None,
+    round_id: UUID | None = None,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
     if on_episode is not None and not callable(on_episode):
@@ -38,6 +40,14 @@ def run_council(
         raise ValueError("provide at least two agents with distinct names")
     if any(a.respond is None for _, a in members):
         raise ValueError("all council members need response functions")
+    if round_id is not None:
+        for _, agent in members:
+            if not _accepts_keyword(agent.learn, "round_id") or not callable(
+                getattr(agent, "episode_for_round", None)
+            ):
+                raise TypeError("Storage must support round IDs")
+            if agent.episode_for_round(round_id) is not None:
+                raise ValueError("A participant already recorded this round")
 
     sequence = 0
 
@@ -107,14 +117,16 @@ def run_council(
             "synthesis": synthesis,
         }
         text = json.dumps(episode, ensure_ascii=False)
+        options = {}
         if name in sources and _accepts_keyword(agent.learn, "meta"):
-            saved[name] = agent.learn(
-                text, kind="episode", meta={"proposal_sources": sources[name]}
-            )
-        else:
-            saved[name] = agent.learn(text, kind="episode")
+            options["meta"] = {"proposal_sources": sources[name]}
+        if round_id is not None:
+            options["round_id"] = round_id
+        saved[name] = agent.learn(text, kind="episode", **options)
         if type(saved[name]) is not int or not 0 < saved[name] < 2**63:
             raise ValueError("Expected a local episode ID from storage")
+        if round_id is not None and agent.episode_for_round(round_id) != saved[name]:
+            raise ValueError("Storage did not confirm the round")
         if on_episode is not None:
             on_episode(name, saved[name])
     emit("saved", episodes=saved.copy())
