@@ -161,6 +161,48 @@ def test_replaced_evidence_does_not_return_via_an_old_council(tmp_path):
         assert db.execute("SELECT energy FROM nodes WHERE id=?", (episode,)).fetchone() == (1,)
 
 
+def test_fact_only_proposals_keep_a_peers_old_decision_out_of_the_next_round(tmp_path):
+    house = House(tmp_path)
+    with (
+        Agent(house.apartment("east"), respond=lambda *_: "Monday") as east,
+        Agent(house.apartment("west"), respond=lambda *_: "After testing") as west,
+    ):
+        first = east.learn("Pilot opens Monday.")
+        condition = west.learn("Pilot opens after testing.")
+        prior = run_council(
+            "Pilot opens", [east, west], arbitrate=lambda *_: "Pilot opens Monday."
+        )
+        episode = prior["episodes"]["west"]
+        east.correct_fact(first, "Pilot opens Thursday.")
+        assert west.read_episode(episode)["has_replaced_source"] is False
+        assert "Monday" in west.read_episode(episode)["text"]
+
+    prompts = []
+
+    def respond(stage, text):
+        if stage == "propose":
+            prompts.append(text)
+        return "review"
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(
+            house.apartment("west"), respond=respond, recall_kinds=("fact",), recall_k=1
+        ) as west,
+    ):
+        result = run_council("Pilot opens", [east, west], arbitrate=respond)
+        assert "Thursday" in prompts[0] and "after testing" in prompts[1]
+        assert all("Monday" not in text for text in prompts)
+        sources = west.episode_sources(result["episodes"]["west"])
+        assert [hit["id"] for hit in sources] == [condition]
+        assert any(
+            "Monday" in hit["text"] for hit in west.recall("Pilot opens", reinforce=False)
+        )
+        assert west.brain.db.execute(
+            "SELECT energy FROM nodes WHERE id=?", (episode,)
+        ).fetchone() == (1,)
+
+
 def test_revision_excludes_dependent_chains_but_keeps_independent_episodes(tmp_path):
     with Agent(House(tmp_path).apartment("planner")) as agent:
 

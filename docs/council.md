@@ -78,6 +78,39 @@ A zero budget returns no memory records. An empty query also returns no hits.
 Check the [planner depth experiment](experiment.md#planner-retrieval-depth)
 before choosing a short query. Removing a phrase can also remove useful context.
 
+## Choose which records reach a proposal
+
+An earlier decision can repeat a date learned from a peer. Correcting that
+peer's fact leaves the other apartments untouched. For a new decision that
+should rely only on each team's own facts, set `recall_kinds=("fact",)` on
+each participating agent.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House
+
+with TemporaryDirectory() as root, Agent(
+    House(root).apartment("planner"),
+    recall_kinds=("fact",),
+    recall_k=1,
+    respond=lambda stage, prompt: prompt,
+) as planner:
+    prior = planner.learn("Pilot opens Monday.", kind="episode")
+    planner.learn("Pilot opens Thursday.")
+    proposal = planner.propose("Pilot opens")
+    assert "Thursday" in proposal and "Monday" not in proposal
+    assert "Monday" in planner.read_episode(prior)["text"]
+```
+
+The selection applies before embedding, ranking and reinforcement. An excluded
+episode consumes no search slots. Omitting the option keeps all eligible kinds.
+An empty list or tuple selects none. Use `agent.recall(query, kinds=("note",))`
+to filter a separate lookup. Direct lookups do not inherit proposal filters.
+
+Record kinds are assigned by the application. An archived statement stored as
+a fact remains eligible until explicitly corrected. The selection only limits
+memory retrieval. It cannot filter the task, skill results or peer messages.
+
 ## Inspect the original recall
 
 Keep the agent name and episode ID together. The same ID in another apartment

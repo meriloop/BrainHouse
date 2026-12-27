@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from collections.abc import Callable
-from .brain import Brain, proposal_references
+from .brain import Brain, normalize_kinds, proposal_references
 from .house import Apartment
 from .semantic import Encoder
 
@@ -18,6 +18,7 @@ class Agent:
         respond: Respond | None = None,
         recall_query: Callable[[str], str] | None = None,
         recall_k: int | None = None,
+        recall_kinds: tuple[str, ...] | list[str] | None = None,
         encoder: Encoder | None = None,
         semantic_floor: float = 0.3,
         lexical_floor: float = 0.0,
@@ -28,6 +29,7 @@ class Agent:
             raise ValueError("recall_k must be a nonnegative integer")
         self.recall_query = recall_query
         self.recall_k = recall_k
+        self.recall_kinds = normalize_kinds(recall_kinds)
         self.home = apartment
         self.name = apartment.tenant_id
         self.persona = persona
@@ -55,9 +57,16 @@ class Agent:
     def fact_history(self, node_id: int) -> list[dict]:
         return self.brain.fact_history(node_id)
 
-    def recall(self, query: str, k: int = 5, *, reinforce: bool = True) -> list[dict]:
-        """Pass reinforce=False to inspect the ranking without changing weights."""
-        return self.brain.recall(query, k, reinforce=reinforce)
+    def recall(
+        self,
+        query: str,
+        k: int = 5,
+        *,
+        kinds: tuple[str, ...] | list[str] | None = None,
+        reinforce: bool = True,
+    ) -> list[dict]:
+        """Filter records before ranking. Use reinforce=False for inspection."""
+        return self.brain.recall(query, k, kinds=kinds, reinforce=reinforce)
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
         """Register a trusted function to run once during each proposal."""
@@ -68,8 +77,12 @@ class Agent:
         query = task if self.recall_query is None else self.recall_query(task)
         if not isinstance(query, str):
             raise TypeError("Expected a text search query")
+        # Keep the one-argument call for existing recall overrides by default.
+        options = {} if self.recall_kinds is None else {"kinds": self.recall_kinds}
         hits = (
-            self.recall(query) if self.recall_k is None else self.recall(query, self.recall_k)
+            self.recall(query, **options)
+            if self.recall_k is None
+            else self.recall(query, self.recall_k, **options)
         )
         notes = [hit["text"] for hit in hits]
         if on_recall:

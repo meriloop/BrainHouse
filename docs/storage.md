@@ -217,8 +217,12 @@ This is conservative. Retrieving a fact does not prove it affected the decision.
 Conversely, a date copied from a peer, a skill or an untracked older episode may
 still appear after a correction. The filter cannot infer dependencies from text
 or traverse another apartment. Correct each team's own records explicitly.
+For proposals that should skip all historical episodes, use the
+[record kind filter](council.md#choose-which-records-reach-a-proposal).
 
-Version 0.2.0 adds the `fact_revisions` table on open. Existing records remain
+Version 0.2.0 adds the `fact_revisions` table and a `nodes_by_kind` index on
+open. The index lets SQLite find a small set of facts without reading every
+episode. Existing records remain
 available and require no conversion. Older clients ignore revision links and
 may recall retired facts. Use 0.2.0 readers for a house that contains corrections.
 

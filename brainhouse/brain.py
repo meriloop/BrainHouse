@@ -36,6 +36,17 @@ def cos(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def normalize_kinds(kinds: tuple[str, ...] | list[str] | None) -> tuple[str, ...] | None:
+    """An empty selection must never silently widen to all records."""
+    if kinds is None:
+        return None
+    if not isinstance(kinds, (list, tuple)) or any(
+        not isinstance(kind, str) or not kind.strip() for kind in kinds
+    ):
+        raise ValueError("Expected a list or tuple of nonempty record kinds")
+    return tuple(kinds)
+
+
 def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
     """Copy only public numeric fields, including for custom proposal callbacks."""
     if not isinstance(hits, list):
@@ -79,6 +90,7 @@ class Brain:
         CREATE TABLE IF NOT EXISTS nodes(
             id INTEGER PRIMARY KEY, kind TEXT, text TEXT, vec TEXT,
             energy REAL DEFAULT 1.0, created REAL, meta TEXT DEFAULT '{}');
+        CREATE INDEX IF NOT EXISTS nodes_by_kind ON nodes(kind);
         CREATE TABLE IF NOT EXISTS fact_revisions(
             previous_id INTEGER PRIMARY KEY REFERENCES nodes(id),
             next_id INTEGER NOT NULL UNIQUE REFERENCES nodes(id),
@@ -351,13 +363,19 @@ class Brain:
                 )
 
     def recall(
-        self, query: str, k: int = 5, kinds: tuple | None = None, *, reinforce: bool = True
+        self,
+        query: str,
+        k: int = 5,
+        kinds: tuple[str, ...] | list[str] | None = None,
+        *,
+        reinforce: bool = True,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
         k = operator.index(k)
+        kinds = normalize_kinds(kinds)
         if k < 1 or kinds == () or not query.strip():
             return []
         sql = """SELECT id, kind, text, vec, energy FROM nodes
@@ -366,7 +384,7 @@ class Brain:
         if kinds:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
-        rows = self.db.execute(sql, args).fetchall()
+        rows = self.db.execute(sql + " ORDER BY id", args).fetchall()
         check_episodes = any(row[1] == "episode" for row in rows)
         if check_episodes:
             revision_sql = "SELECT MAX(next_id) FROM fact_revisions"

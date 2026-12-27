@@ -41,6 +41,50 @@ def test_existing_store_and_cache(tmp_path):
         assert reopened.brain.last_retrieval == "lexical"
 
 
+@pytest.mark.parametrize("fallback", [False, True])
+def test_proposal_kinds_apply_before_encoding_and_ranking(tmp_path, fallback):
+    calls = []
+
+    def encode(batch):
+        calls.append(batch)
+        if fallback:
+            raise ValueError
+        return [[1]] * len(batch)
+
+    kinds = ["fact"]
+    with Agent(
+        House(tmp_path).apartment("planner"),
+        encoder=encode,
+        recall_kinds=kinds,
+        recall_k=1,
+        respond=lambda stage, prompt: prompt,
+    ) as agent:
+        kinds.append("episode")
+        agent.learn("pilot", "episode")
+        agent.learn("pilot note", "note")
+        old = agent.learn("pilot Monday")
+        current = agent.correct_fact(old, "pilot Thursday")
+        sources = []
+        assert "Thursday" in agent.propose("pilot", on_recall=sources.extend)
+        assert calls == [["pilot", "pilot Thursday"]]
+        assert [hit["id"] for hit in sources] == [current]
+        assert agent.brain.last_retrieval == ("lexical-fallback" if fallback else "semantic")
+        assert agent.recall("pilot", kinds=[], reinforce=False) == []
+        assert len(calls) == 1
+
+
+def test_empty_proposal_selection_does_not_recall_everything(tmp_path):
+    home = House(tmp_path).apartment("planner")
+    with Agent(home, recall_kinds=[], respond=lambda stage, prompt: prompt) as agent:
+        fact = agent.learn("pilot schedule")
+        assert "schedule" not in agent.propose("pilot")
+        assert agent.recall("pilot", kinds=("fact",), reinforce=False)[0]["id"] == fact
+        assert agent.brain.db.execute("SELECT energy FROM nodes").fetchone() == (1,)
+    for invalid in ("fact", [None], [""]):
+        with pytest.raises(ValueError):
+            Agent(home, recall_kinds=invalid)
+
+
 def test_changed_text_at_same_id_replaces_vector():
     from brainhouse.semantic import SemanticIndex
 
