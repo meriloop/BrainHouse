@@ -168,7 +168,7 @@ function render(n) {
     if (e.stage==="recall") {
       row.append("Retrieved ", ...e.hits.map(hit => sourceButton(e.agent,hit.id)));
     } else {
-      row.append(e.stage==="saved" ? "Episode stored in each agent’s memory." :
+      row.append(e.stage==="saved" ? "Both agents recorded the decision in temporary memory. Export JSON to keep it." :
         e.text.replace(/ cap=\d+$/, ""));
     }
     if (e.stage==="synthesize") {
@@ -211,7 +211,10 @@ function startTimeline(events, imported) {
 
 function state(message,busy=false) {
   $("status").textContent=message;
-  $("partial").hidden = !frames.length || frames.at(-1).stage === "saved" || message === "Running";
+  const last = frames.at(-1)?.stage;
+  $("partial").hidden = !last || last === "saved" || message === "Running";
+  $("partial").textContent = last === "synthesize" ?
+    " · Partial · Save unconfirmed" : " · Partial";
   for(const id of ["run","support","servers","open","file"]) $(id).disabled=busy;
   $("stop").disabled=!busy;
   for(const id of ["seek","replay","save"]) $(id).disabled=busy || !frames.length;

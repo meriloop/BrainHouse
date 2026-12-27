@@ -49,6 +49,12 @@ pausing playback or failing to open a file leaves them intact. **Partial**
 means the captured sequence ends before the save event. Moving the slider
 back on a complete recording does not make it partial.
 
+If the decision arrived but the save event did not, Studio shows **Save
+unconfirmed**. The number remains visible and exportable. The timeline cannot
+establish which agents finished writing, so the graph shows no decision node.
+This distinction survives reopening the file. Even a complete run uses
+temporary databases. Export the JSON to keep a copy after the session ends.
+
 **Stop** disconnects the live stream or pauses playback. The slider shows the graph
 as of the selected event. **Export JSON** saves the entire captured sequence, including
 events after the slider position. Stopped runs may contain only a prefix.

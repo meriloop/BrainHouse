@@ -4,7 +4,7 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from unittest.mock import Mock
 
 import pytest
@@ -151,6 +151,50 @@ def test_model_error_preserves_public_prefix(endpoint):
         assert len(endpoint.calls) == 10
 
 
+def test_stop_after_decision_reopens_without_save_confirmation(studio_page, monkeypatch):
+    from playwright.sync_api import expect
+
+    from brainhouse.studio import Handler
+
+    # Widen only the final reading interval. The real HTTP disconnect must end it.
+    publish = Handler.publish
+    stopped = Event()
+
+    def pause_after_decision(handler, event):
+        if event["stage"] != "synthesize":
+            return publish(handler, event)
+        handler.server.interval = 4
+        try:
+            publish(handler, event)
+        except ConnectionAbortedError:
+            stopped.set()
+            raise
+
+    monkeypatch.setattr(Handler, "publish", pause_after_decision)
+    page = studio_page
+    page.click("#run")
+    expect(page.locator("#decision")).to_have_text("12")
+    page.click("#stop")
+    expect(page.locator("#status")).to_have_text("Stopped")
+    assert stopped.wait(3)
+    expect(page.locator("#partial")).to_contain_text("Save unconfirmed")
+    with page.expect_download() as event:
+        page.click("#save")
+    recording = event.value.path()
+    log = json.loads(recording.read_bytes())
+    assert len(log) == 10 and log[-1]["stage"] == "synthesize"
+    assert all("episodes" not in frame for frame in log)
+    page.reload()
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Verified · partial")
+    expect(page.locator("#partial")).to_contain_text("Save unconfirmed")
+    expect(page.locator("#decision")).to_have_text("12")
+    for team in ("support", "servers"):
+        page.select_option("#agent", team)
+        expect(page.locator("#graph g")).to_have_count(6)
+        expect(page.locator("#graph")).not_to_contain_text("Decision")
+
+
 def test_keyboard_graph_and_three_digit_limits_on_small_screens(studio_page):
     from playwright.sync_api import expect
 
@@ -196,6 +240,8 @@ def test_pilot_round_trip(studio_page):
     page.click("#run")
     expect(status).to_have_text("Complete")
     expect(page.locator("#feed")).to_contain_text("Invite 25 users.")
+    expect(page.locator("#feed")).to_contain_text("temporary memory. Export JSON to keep it.")
+    expect(page.locator("#partial")).to_be_hidden()
     expect(page.locator("#support-vote")).to_have_text("38 \u2192 25")
     expect(page.locator("#decision")).to_have_text("25")
     expect(page.locator("#difference")).to_contain_text("gap of 13")

@@ -1,6 +1,7 @@
 """The observer sees outputs and scoped references, never raw model inputs."""
 
 import json
+import sqlite3
 
 import pytest
 
@@ -63,3 +64,36 @@ def test_stop_before_inference(tmp_path):
         with pytest.raises(InterruptedError):
             run_council("pilot", [east, west], arbitrate=unexpected, observe=stop)
         assert all(a.brain.stats()["nodes"] == 0 for a in (east, west))
+
+
+@pytest.mark.parametrize(
+    "boundary,expected", [("synthesize", [0, 0]), ("second_write", [1, 0]), ("saved", [1, 1])]
+)
+def test_episode_commit_boundaries(tmp_path, boundary, expected):
+    house = House(tmp_path)
+    stages = []
+
+    def observe(event):
+        stages.append(event["stage"])
+        if event["stage"] == boundary:
+            raise InterruptedError
+
+    def respond(stage, prompt):
+        return stage
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        if boundary == "second_write":
+            west.brain.db.execute("""CREATE TRIGGER fail BEFORE INSERT ON nodes
+                WHEN NEW.kind='episode' BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
+        error = sqlite3.IntegrityError if boundary == "second_write" else InterruptedError
+        with pytest.raises(error):
+            run_council("pilot", [east, west], arbitrate=respond, observe=observe)
+
+    assert stages[-1] == ("saved" if boundary == "saved" else "synthesize")
+    for name, count in zip(("east", "west"), expected, strict=True):
+        with Agent(house.apartment(name)) as reopened:
+            rows = reopened.brain.db.execute("SELECT text FROM nodes WHERE kind='episode'")
+            assert [json.loads(row[0])["synthesis"] for row in rows] == ["synthesize"] * count
