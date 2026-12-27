@@ -516,6 +516,35 @@ def _paired_wins(pairs):
     }
 
 
+def _first_vs_vote(pairs):
+    """Compare the first scheduled reply to voting, regardless of council failures."""
+    votes = [pair["vote"] for pair in pairs if pair["vote"]["complete"]]
+    outcomes = Counter()
+    for vote in votes:
+        first = vote["trials"][0]
+        if vote["answer"] is None:
+            outcomes["split_after_correct" if first["correct"] else "split_after_wrong"] += 1
+        elif vote["answer"] == first["answer"]:
+            outcomes["unchanged"] += 1
+        elif first["correct"]:
+            outcomes["changed_to_wrong"] += 1
+        else:
+            outcomes["changed_to_correct" if vote["correct"] else "changed_between_wrong"] += 1
+    return {
+        "included": len(votes),
+        "excluded": len(pairs) - len(votes),
+        "unanimous": sum(v["distinct_answers"] == 1 for v in votes),
+        "first_correct": sum(v["trials"][0]["correct"] for v in votes),
+        "vote_correct": sum(v["correct"] for v in votes),
+        "unchanged": outcomes["unchanged"],
+        "changed_to_correct": outcomes["changed_to_correct"],
+        "changed_to_wrong": outcomes["changed_to_wrong"],
+        "changed_between_wrong": outcomes["changed_between_wrong"],
+        "split_after_correct": outcomes["split_after_correct"],
+        "split_after_wrong": outcomes["split_after_wrong"],
+    }
+
+
 def matched_calls(model: PilotModel | None = None) -> dict:
     """Compare seven fresh planner responses with one two-member council."""
     pairs = []
@@ -543,16 +572,21 @@ def matched_calls(model: PilotModel | None = None) -> dict:
                 "initial_readings": sum(row["current_seen"] for row in rows),
                 "trials": rows,
             }
-        # A split vote is a completed experiment even when it produces no majority.
-        pair["complete"] = all(
-            run["calls"] == 7
-            and (model is None or run["model_requests"] == 7)
-            and all(
-                t["both_limits_seen"] and t["error"] is None and t["answer"] is not None
-                for t in run["trials"]
+            run = pair[name]
+            run["complete"] = (
+                run["calls"] == 7
+                and (model is None or run["model_requests"] == 7)
+                and all(
+                    t["both_limits_seen"] and t["error"] is None and t["answer"] is not None
+                    for t in rows
+                )
             )
-            for run in (pair["vote"], pair["council"])
-        )
+            if name == "vote":
+                run["valid_answers"] = counts.total()
+                run["distinct_answers"] = len(counts)
+                run["largest_group"] = max(counts.values(), default=0)
+        # Seven valid replies can split without a majority.
+        pair["complete"] = pair["vote"]["complete"] and pair["council"]["complete"]
         pairs.append(pair)
     complete = [p for p in pairs if p["complete"]]
     summary = {}
@@ -574,6 +608,7 @@ def matched_calls(model: PilotModel | None = None) -> dict:
         "mode": "local" if model else "rules",
         "summary": summary,
         **_paired_wins(pairs),
+        "first_vs_vote": _first_vs_vote(pairs),
         "complete_pairs": {
             "included": len(complete),
             "excluded": len(pairs) - len(complete),

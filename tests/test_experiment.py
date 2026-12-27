@@ -261,6 +261,9 @@ def test_matched_calls_use_seven_responses_per_case(capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["mode"] == "rules"
     assert report["only_vote_correct"] == report["only_council_correct"] == 0
+    comparison = report["first_vs_vote"]
+    assert comparison["unanimous"] == comparison["unchanged"] == len(CASES)
+    assert comparison["first_correct"] == comparison["vote_correct"] == len(CASES)
     assert report["complete_pairs"]["included"] == len(CASES)
     assert report["complete_pairs"]["excluded"] == 0
     assert [p["first"] for p in report["pairs"]] == ["vote", "council"] * 4
@@ -299,6 +302,43 @@ def test_matched_call_sizes_match_local_http_messages(monkeypatch, endpoint):
         assert marker not in json.dumps(report)
 
 
+def test_first_vs_vote_distinguishes_changes_from_missing_replies(monkeypatch):
+    votes = [
+        [0, 0, 0, 1, 1, 2, 2],
+        [1, 0, 0, 0, 0, 2, 2],
+        [0, 1, 1, 1, 1, 2, 2],
+        [1, 2, 2, 2, 2, 0, 0],
+        [0, 0, 0, 0, 2, 2, 2],
+        [ProviderError("fixture-only") for _ in range(7)],
+    ]
+    monkeypatch.setattr("brainhouse.experiment.CASES", ((0, 8),) * len(votes))
+    provider = Mock(mode="local")
+    council = [0, 8, 0, 8, 0, 0, 0]
+    provider.count.side_effect = [
+        count
+        for i, vote in enumerate(votes)
+        for count in (vote + council if i % 2 == 0 else council + vote)
+    ]
+    report = matched_calls(provider)
+    assert provider.count.call_count == 14 * len(votes)
+    assert report["first_vs_vote"] == {
+        "included": 5,
+        "excluded": 1,
+        "unanimous": 0,
+        "first_correct": 3,
+        "vote_correct": 2,
+        "unchanged": 1,
+        "changed_to_correct": 1,
+        "changed_to_wrong": 1,
+        "changed_between_wrong": 1,
+        "split_after_correct": 1,
+        "split_after_wrong": 0,
+    }
+    failed = report["pairs"][-1]["vote"]
+    assert failed["valid_answers"] == failed["distinct_answers"] == failed["largest_group"] == 0
+    assert failed["answer"] is None and not failed["complete"]
+
+
 def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
     monkeypatch.setattr("brainhouse.experiment.CASES", ((12, 25), (0, 8)))
     provider = Mock(mode="local")
@@ -333,6 +373,10 @@ def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
     assert second["vote"]["answer"] == 0 and second["council"]["answer"] == 1
     assert report["only_vote_correct"] == report["only_council_correct"] == 1
     assert not first["complete"] and second["complete"]
+    assert first["vote"]["valid_answers"] == 6
+    assert first["vote"]["largest_group"] == first["vote"]["distinct_answers"] == 3
+    assert report["first_vs_vote"]["excluded"] == 1
+    assert report["first_vs_vote"]["split_after_correct"] == 0
     assert report["complete_pairs"]["only_vote_correct"] == 1
     assert report["complete_pairs"]["only_council_correct"] == 0
     assert report["summary"]["vote"]["errors"] == {"provider": 1}
@@ -372,6 +416,10 @@ def test_complete_pairs_keep_splits_but_exclude_short_or_missing_inputs(monkeypa
     monkeypatch.setattr(Agent, "recall", omit_once)
     report = matched_calls(provider)
     short, split, incomplete = report["pairs"]
+    # A council outage does not invalidate the seven complete planner calls.
+    assert report["first_vs_vote"]["included"] == 2
+    assert report["first_vs_vote"]["unanimous"] == 1
+    assert report["first_vs_vote"]["split_after_wrong"] == 1
     assert short["council"]["model_requests"] == 1 and not short["complete"]
     assert split["vote"]["answer"] is None and split["complete"]
     assert incomplete["vote"]["initial_readings"] == 12 and not incomplete["complete"]

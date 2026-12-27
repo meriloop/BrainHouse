@@ -148,6 +148,26 @@ seven statistically independent observations. Matching calls leaves the
 amount of text, distribution of evidence, setup time and aggregation rule
 different. This comparison cannot isolate the causal effect of debate.
 
+### Did six more votes help?
+
+Read `first_vs_vote` to compare the first scheduled planner response with
+the majority of all seven, including that first response. This reuses the
+existing calls. It includes only complete planner runs. A council failure
+does not remove an otherwise complete planner run from this comparison.
+
+In each pair, `vote.valid_answers` counts numeric replies,
+`vote.distinct_answers` counts different numbers and `vote.largest_group`
+reports the highest frequency. Seven identical answers count as unanimous.
+A 4/3 vote can keep the first answer without being unanimous.
+
+In all eight offline cases the first answer was correct, every subsequent
+answer was identical and the majority changed nothing. The extra 48 rule
+calls produced no accuracy gain. Local runs can differ. Compare
+`changed_to_correct` with `changed_to_wrong`. A change between two wrong
+numbers counts separately. A split after a correct first answer loses a
+correct result without returning a wrong number. The two split counts
+exclude failures. Check `excluded` for incomplete planner runs.
+
 ## What varies
 
 - Each team has one current and one archived limit. The archive stays fixed
