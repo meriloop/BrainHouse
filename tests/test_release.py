@@ -1,6 +1,8 @@
 """Check source archives and wheel manifests without a Git checkout."""
 
 import io
+import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -11,6 +13,53 @@ from pathlib import Path
 import pytest
 
 release = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "release.py"))
+
+
+def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    monkeypatch.setenv("brainhouse_origin", "unused")
+    monkeypatch.setenv("BRAINHOUSE_BROWSER", "chromium")
+    environment = release["build_environment"]()
+    assert environment["BRAINHOUSE_BROWSER"] == "chromium"
+    assert not any(k.upper() in {"BRAINHOUSE_MODEL", "BRAINHOUSE_ORIGIN"} for k in environment)
+    calls = []
+    changes = {
+        "model_requests": 0,
+        "policies": {
+            name: {"scheduled": 64, "runs": [{"rounds": [None] * 8}] * 8}
+            for name in ("fresh", "distinct", "four_facts", "retire_peer", "facts")
+        },
+    }
+
+    def capture(command, *, cwd, env):
+        assert cwd == tmp_path
+        assert not any(k.upper() in {"BRAINHOUSE_MODEL", "BRAINHOUSE_ORIGIN"} for k in env)
+        assert command[:3] == ["python", "-I", "-m"]
+        calls.append(" ".join(command[3:]))
+        if "--changing-limits" in command:
+            return json.dumps(changes)
+        return json.dumps(
+            {
+                "summary": [None] * 4,
+                "total_pairs": 1_000_000,
+                "baseline": {"scores": {"lexical": {"answerable": 6}}},
+                "backend": "words" if "--words" in command else "lexical",
+                "cases": [None] * 16,
+            }
+        )
+
+    monkeypatch.setattr(subprocess, "check_output", capture)
+    release["check_readme_commands"]("python", tmp_path)
+    for path in Path(__file__).resolve().parents[1].glob("README*.md"):
+        commands = re.findall(
+            r"^python -m (brainhouse\.(?:experiment|retrieval_probe)\b.*)$",
+            path.read_text(encoding="utf8"),
+            re.MULTILINE,
+        )
+        assert sorted(calls) == sorted(commands)
+    changes["policies"]["distinct"]["runs"].pop()
+    with pytest.raises(ValueError, match="changing-limit"):
+        release["check_readme_commands"]("python", tmp_path)
 
 
 @pytest.mark.skipif(not shutil.which("git"), reason="requires a temporary Git repository")

@@ -26,13 +26,22 @@ BASE = "meriloop_brainhouse-" + VERSION
 EPOCH = 946684800
 
 
+def build_environment():
+    """Keep provider settings out of build, test and example processes."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("BRAINHOUSE_") or key.upper() == "BRAINHOUSE_BROWSER"
+    }
+
+
 def run(*args, cwd):
     subprocess.run(
         args,
         cwd=cwd,
         check=True,
         env={
-            **os.environ,
+            **build_environment(),
             "PYTHONPATH": "",
             "PIP_NO_INDEX": "1",
             "PIP_DISABLE_PIP_VERSION_CHECK": "1",
@@ -44,10 +53,11 @@ def run(*args, cwd):
 def stage(target, *, root=ROOT, tree="HEAD"):
     """Read a single committed tree, ignoring checkout filters and local edits."""
     git = ["git", "--no-replace-objects"]
-    top = subprocess.check_output([*git, "rev-parse", "--show-toplevel"], cwd=root)
+    env = build_environment()
+    top = subprocess.check_output([*git, "rev-parse", "--show-toplevel"], cwd=root, env=env)
     if not os.path.samefile(os.fsdecode(top.rstrip(b"\r\n")), root):
         raise ValueError("Run the release build from a BrainHouse Git checkout")
-    listing = subprocess.check_output([*git, "ls-tree", "-rz", tree], cwd=root)
+    listing = subprocess.check_output([*git, "ls-tree", "-rz", tree], cwd=root, env=env)
     objects = {}
     for entry in filter(None, listing.split(b"\0")):
         header, raw = entry.split(b"\t", 1)
@@ -65,6 +75,7 @@ def stage(target, *, root=ROOT, tree="HEAD"):
         subprocess.check_output(
             [*git, "cat-file", "--batch"],
             cwd=root,
+            env=env,
             input=b"".join(oid + b"\n" for oid in objects.values()),
         )
     )
@@ -226,7 +237,7 @@ assert "sentence_transformers" not in sys.modules
 
 def check_readme_commands(python, folder):
     """Exercise the offline CLI from the installed wheel, outside the source tree."""
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BRAINHOUSE_")}
+    env = build_environment()
 
     def report(module, *args):
         return json.loads(
@@ -239,6 +250,19 @@ def check_readme_commands(python, folder):
         raise ValueError("Missing experiment conditions")
     if report("experiment", "--studio-depth")["total_pairs"] != 1_000_000:
         raise ValueError("Incomplete Studio coverage")
+    changes = report("experiment", "--changing-limits")
+    policies = changes["policies"]
+    if (
+        changes["model_requests"] != 0
+        or set(policies) != {"fresh", "distinct", "four_facts", "retire_peer", "facts"}
+        or any(
+            arm["scheduled"] != 64
+            or len(arm["runs"]) != 8
+            or any(len(run["rounds"]) != 8 for run in arm["runs"])
+            for arm in policies.values()
+        )
+    ):
+        raise ValueError("Incomplete changing-limit comparison")
     if report("retrieval_probe")["baseline"]["scores"]["lexical"]["answerable"] != 6:
         raise ValueError("Unexpected retrieval baseline")
     for flags, backend in (([], "lexical"), (["--words"], "words")):
