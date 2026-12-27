@@ -49,8 +49,12 @@ its members and metadata, builds a wheel from the extracted files, verifies
 the wheel contents and installs it into a fresh virtual environment without
 network access. Each wheel file must appear exactly once in `RECORD`, with
 matching SHA-256 and size fields except for the manifest's own empty fields.
-The check rejects extra ZIP metadata and comments. It checks consistency
-within this build and does not authenticate the distributor.
+The check rejects extra ZIP metadata and comments. It also checks the
+generated source and wheel package headers against the committed project
+settings and compares the long description with the English README. Extra
+contact fields, project links and undeclared dependencies stop the build.
+These checks establish internal consistency. They cannot authenticate the
+distributor.
 Both artifacts appear in `dist/` after
 the smoke checks pass. The command replaces existing artifacts of the same
 version. It never publishes packages.

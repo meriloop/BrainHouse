@@ -15,6 +15,60 @@ import pytest
 release = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "release.py"))
 
 
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n"])
+def test_project_metadata_allows_only_declared_fields_and_description(ending):
+    tracked = {
+        "README.md": b"Example\n",
+        "pyproject.toml": b"""[project]
+name = "fixture"
+version = "1.0"
+description = "Example package"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = []
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+""",
+    }
+    headers = [
+        b"Metadata-Version: 2.4",
+        b"Name: fixture",
+        b"Version: 1.0",
+        b"Summary: Example package",
+        b"Requires-Python: >=3.11",
+        b"License-Expression: MIT",
+        b"License-File: LICENSE",
+        b"Description-Content-Type: text/markdown",
+        b"Provides-Extra: dev",
+        b'Requires-Dist: pytest<10,>=8; extra == "dev"',
+    ]
+
+    def check(fields, body=b"Example"):
+        raw = ending.join([*fields, b"", body, b""])
+        release["verify_project_metadata"](raw, tracked)
+
+    check(headers)
+    check([*headers, b"Dynamic: license-file"])
+    for injected in (
+        b"Author: fixture",
+        b"Maintainer-email: fixture",
+        b"Project-URL: fixture",
+        b"Name: fixture",
+        b"Dynamic: author",
+        b"Requires-Dist: unrelated",
+        b"Requires-Dist: invalid fixture",
+        b" continuation",
+    ):
+        with pytest.raises(ValueError, match="package") as exc:
+            check([*headers, injected])
+        assert "fixture" not in str(exc.value)
+    for index in range(len(headers)):
+        with pytest.raises(ValueError, match="package"):
+            check(headers[:index] + headers[index + 1 :])
+    with pytest.raises(ValueError, match="description"):
+        check(headers, b"Different")
+
+
 def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
     monkeypatch.setenv("brainhouse_origin", "unused")

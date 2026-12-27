@@ -8,14 +8,18 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tomllib
 import zipfile
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+
+from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -98,6 +102,55 @@ def stage(target, *, root=ROOT, tree="HEAD"):
     return files
 
 
+def verify_project_metadata(data, tracked):
+    """Only ship the public project fields and the committed long description."""
+    project = tomllib.loads(tracked["pyproject.toml"].decode("utf8"))["project"]
+    headers, separator, body = data.replace(b"\r\n", b"\n").partition(b"\n\n")
+    if not separator or body != tracked["README.md"].replace(b"\r\n", b"\n"):
+        raise ValueError("Unexpected package description")
+    expected = Counter(
+        {
+            ("Name", project["name"]): 1,
+            ("Version", project["version"]): 1,
+            ("Summary", project["description"]): 1,
+            ("Requires-Python", project["requires-python"]): 1,
+            ("License-Expression", project["license"]): 1,
+            ("License-File", "LICENSE"): 1,
+            ("Description-Content-Type", "text/markdown"): 1,
+        }
+    )
+    dependencies = Counter(Requirement(spec) for spec in project["dependencies"])
+    for extra, specs in project["optional-dependencies"].items():
+        expected["Provides-Extra", extra] += 1
+        for spec in specs:
+            dependencies[Requirement(f'{spec}; extra == "{extra}"')] += 1
+
+    fields = Counter()
+    requirements = Counter()
+    for line in headers.decode("utf8").split("\n"):
+        key, delimiter, value = line.partition(": ")
+        if not delimiter:
+            raise ValueError("Unexpected package header")
+        if key == "Requires-Dist":
+            try:
+                requirements[Requirement(value)] += 1
+            except ValueError:
+                raise ValueError("Invalid package requirement") from None
+        elif key == "Metadata-Version" and re.fullmatch(r"2\.[0-9]", value):
+            fields["format"] += 1
+        elif key == "Dynamic" and value.lower() == "license-file":
+            fields["license"] += 1
+        else:
+            fields[key, value] += 1
+    if (
+        fields.pop("format", 0) != 1
+        or fields.pop("license", 0) > 1
+        or fields != expected
+        or requirements != dependencies
+    ):
+        raise ValueError("Unexpected package metadata")
+
+
 def normalize(source, output, tracked):
     """Read only regular files. Rebuild headers without user, group or host timestamps."""
     generated = {
@@ -133,11 +186,13 @@ def normalize(source, output, tracked):
             data = archive.extractfile(member).read()
             if name in tracked and data != tracked[name]:
                 raise ValueError("Packaged source differs from Git snapshot")
+            if PurePosixPath(name).name == "PKG-INFO":
+                verify_project_metadata(data, tracked)
             clean = tarfile.TarInfo(f"{BASE}/{name}")
             clean.size = len(data)
             clean.mtime = EPOCH
             normalized.addfile(clean, io.BytesIO(data))
-    if not tracked.keys() <= seen:
+    if "PKG-INFO" not in seen or not tracked.keys() <= seen:
         raise ValueError("Missing tracked sources")
     return seen
 
@@ -198,6 +253,7 @@ def verify_wheel(wheel, tracked):
         if archive.comment or any(entry.comment or entry.extra for entry in archive.infolist()):
             raise ValueError("Unexpected wheel metadata")
         verify_record(archive, info + "RECORD")
+        verify_project_metadata(archive.read(info + "METADATA"), tracked)
         for name in expected:
             if name.startswith("brainhouse/") and archive.read(name) != tracked[name]:
                 raise ValueError("Packaged module differs from Git snapshot")
