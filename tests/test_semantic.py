@@ -153,14 +153,51 @@ def test_local_encoder_uses_only_offline_cpu_options(tmp_path, monkeypatch):
     assert package.SentenceTransformer.call_count == 1
 
 
+@pytest.mark.parametrize("corrections", [False, True])
+def test_partial_fallback_compares_the_same_inputs(corrections):
+    from brainhouse.retrieval_probe import QUERIES, _paired_scores, probe
+
+    def intermittent(batch):
+        if batch[0] == QUERIES[0][0]:
+            return [[1]] * len(batch)
+        if batch[0] == QUERIES[-1][0]:
+            return [[-1]] + [[1]] * (len(batch) - 1)
+        raise RuntimeError
+
+    baseline = probe(corrections=corrections)
+    candidate = probe(intermittent, corrections=corrections)
+    paired = _paired_scores(baseline, candidate)
+    assert paired["total"] == 8
+    assert paired["paired"] == 2
+    assert candidate["fallbacks"] == 6
+    for key in ("lexical_on_paired", "semantic_on_paired"):
+        assert paired[key]["answerable"] == paired[key]["unanswerable"] == 1
+        assert paired[key]["hit_at_1"] == 1
+    assert paired["lexical_on_paired"]["empty_at_3"] == 0
+    assert paired["semantic_on_paired"]["empty_at_3"] == 1
+    combined = paired["candidate_with_fallback"]
+    assert combined["hit_at_1"] == baseline["scores"]["lexical"]["hit_at_1"] < 1
+    assert combined["empty_at_3"] == 0.5
+    with pytest.raises(ValueError, match="revision"):
+        _paired_scores(baseline, dict(candidate, corrections=not corrections))
+    candidate["cases"].reverse()
+    with pytest.raises(ValueError, match="cases"):
+        _paired_scores(baseline, candidate)
+
+
 def test_probe_reports_fallback_separately():
-    from brainhouse.retrieval_probe import probe
+    from brainhouse.retrieval_probe import _paired_scores, probe
 
     baseline = probe()
     failed = probe(lambda batch: [])
     assert baseline["scores"]["lexical"] == failed["scores"]["lexical-fallback"]
     assert failed["fallbacks"] == len(failed["cases"])
     assert "semantic" not in failed["scores"]
+    paired = _paired_scores(baseline, failed)
+    assert paired["paired"] == 0
+    assert paired["lexical_on_paired"]["hit_at_1"] is None
+    assert paired["semantic_on_paired"]["empty_at_3"] is None
+    assert paired["candidate_with_fallback"] == baseline["scores"]["lexical"]
     tied = probe(lambda batch: [[1] for _ in batch])
     scores = tied["scores"]["semantic"]
     assert scores["hit_at_1"] == 2 / 6

@@ -139,6 +139,44 @@ def word_overlap() -> dict:
     return {"facts": facts, "original_facts": FACTS, "groups": groups}
 
 
+def _scores(cases):
+    positive = [c for c in cases if c["expected"] is not None]
+    negative = [c for c in cases if c["expected"] is None]
+    ranks = [
+        c["ranked"].index(c["expected"]) + 1 for c in positive if c["expected"] in c["ranked"]
+    ]
+    return {
+        "answerable": len(positive),
+        "hit_at_1": ranks.count(1) / len(positive) if positive else None,
+        "hit_at_3": len(ranks) / len(positive) if positive else None,
+        "mrr_at_3": sum(1 / rank for rank in ranks) / len(positive) if positive else None,
+        "unanswerable": len(negative),
+        "empty_at_3": sum(not c["ranked"] for c in negative) / len(negative)
+        if negative
+        else None,
+    }
+
+
+def _paired_scores(baseline, candidate):
+    """Compare the same queries when a local encoder fails partway through a run."""
+    if baseline["corrections"] != candidate["corrections"]:
+        raise ValueError("Mismatched revision settings")
+    lexical, semantic = [], []
+    for left, right in zip(baseline["cases"], candidate["cases"], strict=True):
+        if (left["query"], left["expected"]) != (right["query"], right["expected"]):
+            raise ValueError("Mismatched retrieval cases")
+        if right["backend"] == "semantic":
+            lexical.append(left)
+            semantic.append(right)
+    return {
+        "total": len(candidate["cases"]),
+        "paired": len(semantic),
+        "lexical_on_paired": _scores(lexical),
+        "semantic_on_paired": _scores(semantic),
+        "candidate_with_fallback": _scores(candidate["cases"]),
+    }
+
+
 def probe(
     encoder: Encoder | None = None,
     *,
@@ -178,26 +216,10 @@ def probe(
                         scores=[hit["score"] for hit in hits],
                     )
                 )
-    scores = {}
-    for backend in counts:
-        subset = [c for c in cases if c["backend"] == backend]
-        positive = [c for c in subset if c["expected"] is not None]
-        negative = [c for c in subset if c["expected"] is None]
-        ranks = [
-            c["ranked"].index(c["expected"]) + 1
-            for c in positive
-            if c["expected"] in c["ranked"]
-        ]
-        scores[backend] = {
-            "answerable": len(positive),
-            "hit_at_1": ranks.count(1) / len(positive) if positive else None,
-            "hit_at_3": len(ranks) / len(positive) if positive else None,
-            "mrr_at_3": sum(1 / rank for rank in ranks) / len(positive) if positive else None,
-            "unanswerable": len(negative),
-            "empty_at_3": sum(not c["ranked"] for c in negative) / len(negative)
-            if negative
-            else None,
-        }
+    scores = {
+        backend: _scores([case for case in cases if case["backend"] == backend])
+        for backend in counts
+    }
     return {
         "corrections": corrections,
         "lexical_floor": lexical_floor,
@@ -253,6 +275,10 @@ if __name__ == "__main__":
     if directory:
         encoder = LocalEncoder(directory)
         report["candidate"] = probe(encoder)
+        report["comparison"] = _paired_scores(report["baseline"], report["candidate"])
         if args.corrections:
             report["candidate_corrected"] = probe(encoder, corrections=True)
+            report["comparison_corrected"] = _paired_scores(
+                report["baseline_corrected"], report["candidate_corrected"]
+            )
     print(json.dumps(report, indent=2))

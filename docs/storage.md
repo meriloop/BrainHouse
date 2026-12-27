@@ -108,6 +108,22 @@ encoder. Fallback cases appear separately. Timings include initial model loading
 and document encoding on fresh stores, excluding database setup. Each query gets
 the same six synthetic records at initial energy. The model object is reused.
 
+When a local encoder is configured, read `comparison` before comparing
+accuracy. `paired` counts queries that completed semantic search out of
+`total`, including searches that correctly or incorrectly returned no hits.
+
+- `lexical_on_paired` and `semantic_on_paired` score the same queries.
+  If difficult queries trigger fallback, this subset can be easier than the
+  full set. A metric with no eligible questions is `null`.
+- Compare `candidate_with_fallback` against `baseline.scores.lexical` to
+  measure what callers receive across **all** queries. With a missing model
+  directory, all eight queries fall back, the two overall results agree and
+  the paired sample is empty.
+
+With `--corrections`, use `comparison_corrected` and
+`baseline_corrected.scores.lexical` for the revised store. These summaries
+reuse the recorded rankings and require no extra inference.
+
 The eight queries include paraphrases, a changed date and two missing answers.
 The update and abstention checks draw on [LongMemEval](https://arxiv.org/abs/2410.10813).
 These are original smoke tests, far too small to establish model quality.
