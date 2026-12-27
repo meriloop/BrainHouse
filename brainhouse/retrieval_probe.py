@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from collections import Counter
 from contextlib import closing
 from itertools import combinations
@@ -237,6 +238,82 @@ def probe(
     }
 
 
+def _route_query(task: str) -> str:
+    match = re.fullmatch(r"Which shipment leaves (\w+) for (\w+)\?", task)
+    if not match:
+        raise ValueError("Expected the synthetic route template")
+    return f"from {match[1]} to {match[2]}"
+
+
+def _departure(stage: str, prompt: str) -> str:
+    # The responder has no timetable. Copy only the departure from the retrieved note.
+    times = re.findall(r"^Cargo .* departs at (\w+)\.$", prompt, re.MULTILINE)
+    return times[0] if len(times) == 1 else "unknown"
+
+
+def route_probe() -> dict:
+    """Counterbalance direction, departure assignment and insertion order."""
+    pairs = (
+        ("port", "warehouse"),
+        ("mill", "market"),
+        ("depot", "station"),
+        ("quarry", "factory"),
+    )
+    templates = {
+        "direct": "When does cargo travel from {0} to {1}?",
+        "destination_first": "When does cargo travel to {1} from {0}?",
+        "paraphrase": "Which shipment leaves {0} for {1}?",
+    }
+    templates["structured"] = templates["paraphrase"]
+    cases = []
+    with TemporaryDirectory() as root:
+        house = House(root)
+        for left, right in pairs:
+            for forward, backward in (("noon", "dusk"), ("dusk", "noon")):
+                routes = [(left, right, forward), (right, left, backward)]
+                for order in (routes, routes[::-1]):
+                    home = house.apartment(f"route-{len(cases)}")
+                    with Agent(home) as writer:
+                        notes = {}
+                        for a, b, time in order:
+                            text = f"Cargo from {a} to {b} departs at {time}."
+                            notes[writer.learn(text)] = text
+                    for mode in ("hashed", "words"):
+                        cases.extend(_route_cases(home, mode, templates, routes, notes))
+    summary = {}
+    for mode in ("hashed", "words"):
+        summary[mode] = {}
+        for name in templates:
+            rows = [c for c in cases if c["mode"] == mode and c["group"] == name]
+            summary[mode][name] = {
+                "trials": len(rows),
+                "correct": sum(c["answer"] == c["expected"] for c in rows),
+                "unknown": sum(c["answer"] == "unknown" for c in rows),
+            }
+    return {"summary": summary, "cases": cases}
+
+
+def _route_cases(home, mode, templates, routes, notes):
+    with Agent(home, respond=_departure, recall_k=1, lexical_mode=mode) as agent:
+        agent.brain.db.execute("PRAGMA query_only=ON")
+        for name, template in templates.items():
+            agent.recall_query = _route_query if name == "structured" else None
+            for a, b, expected in routes:
+                task = template.format(a, b)
+                hits = []
+                answer = agent.propose(task, reinforce=False, on_recall=hits.extend)
+                yield {
+                    "mode": mode,
+                    "group": name,
+                    "task": task,
+                    "query": _route_query(task) if agent.recall_query else task,
+                    "records": notes,
+                    "expected": expected,
+                    "answer": answer,
+                    "hits": hits,
+                }
+
+
 def _history_questions(names):
     for left, right in combinations(names, 2):
         pair = [left, right]
@@ -374,7 +451,21 @@ if __name__ == "__main__":
         action="store_true",
         help="Test word frequencies offline, optionally with --history",
     )
+    parser.add_argument(
+        "--routes", action="store_true", help="Test opposite directions offline"
+    )
     args = parser.parse_args()
+    if args.routes:
+        if (
+            args.words
+            or args.history
+            or args.corrections
+            or args.lexical_sweep
+            or args.word_overlap
+        ):
+            parser.error("Run --routes as a standalone comparison")
+        print(json.dumps(route_probe(), indent=2))
+        raise SystemExit
     if args.words and (args.lexical_sweep or args.word_overlap):
         parser.error("--words cannot be combined with --lexical-sweep or --word-overlap")
     if args.history:

@@ -35,6 +35,10 @@ Pass `reinforce=False` when comparing queries or inspecting a live agent's
 records. The search uses the current weights and skips the database updates.
 Normal proposals still reinforce their hits.
 
+For repeated comparisons, `agent.propose(task, reinforce=False)` skips that
+weight update. Skills, skill event logging, recall callbacks and the responder
+still run. Use a disposable store and a local responder for experiments.
+
 ```python
 from tempfile import TemporaryDirectory
 from brainhouse import Agent, House
@@ -226,6 +230,31 @@ This mode was selected after inspecting these examples. It loses information
 about phrases. On the separate `python -m brainhouse.retrieval_probe --words`
 probe it scored 3/6 at three versus 4/6 with hashing. Both returned matches
 on both unanswerable questions. Both commands ignore encoder settings.
+
+### Opposite directions
+
+Run `python -m brainhouse.retrieval_probe --routes` to test whether the first
+record actually answers a directional question. Each store contains two
+departures between the same places in opposite directions. Four pairs of
+places, two directions, two assignments of departure times and two insertion
+orders give 32 trials per condition. Both readers reopen the same stores with
+SQLite writes disabled during proposals. Each proposal gets one record.
+The local responder copies its departure time or returns `unknown`.
+
+| Question or transformation | Hashed | Words |
+| --- | ---: | ---: |
+| From A to B | 32/32 | 16/32 |
+| To B from A | 32/32 | 16/32 |
+| Which shipment leaves A for B? | 14/32 | 16/32 |
+| Same question, search for “from A to B” | 32/32 | 16/32 |
+
+The last row uses `recall_query` with a fixed template parser. Only the
+search changes. The responder sees the original task. The parser has no
+access to the timetable. Word counts cannot distinguish these directions
+and the earlier record always wins. The JSON contains both records, the
+retrieved ID, score, question, search text, expected time and proposal.
+These are repeated controls on four routes, with no language model or
+general-purpose question parser.
 
 ## Correct a fact without erasing its source
 

@@ -44,7 +44,8 @@ def _word_vector(text: str) -> dict[str, float]:
 
 
 def _word_similarity(query: dict[str, float], text: str) -> float:
-    return sum(query.get(word, 0.0) * value for word, value in _word_vector(text).items())
+    # A permutation of identical counts must not win a tie due to summation order.
+    return math.fsum(query.get(word, 0.0) * value for word, value in _word_vector(text).items())
 
 
 def normalize_kinds(kinds: tuple[str, ...] | list[str] | None) -> tuple[str, ...] | None:

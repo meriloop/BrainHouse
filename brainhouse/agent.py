@@ -90,13 +90,23 @@ class Agent:
         """Register a trusted function to run once during each proposal."""
         self.skills[name] = fn
 
-    def propose(self, task: str, *, on_recall: Callable[[list], None] | None = None) -> str:
-        """Search with the optional query transform but keep the original task intact."""
+    def propose(
+        self,
+        task: str,
+        *,
+        on_recall: Callable[[list], None] | None = None,
+        reinforce: bool = True,
+    ) -> str:
+        """Optionally skip recall reinforcement. Skills and the responder still run."""
+        if type(reinforce) is not bool:
+            raise TypeError("reinforce must be a boolean")
         query = task if self.recall_query is None else self.recall_query(task)
         if not isinstance(query, str):
             raise TypeError("Expected a text search query")
         # Keep the one-argument call for existing recall overrides by default.
         options = {} if self.recall_kinds is None else {"kinds": self.recall_kinds}
+        if not reinforce:
+            options["reinforce"] = False
         if self.recall_min_facts:
             options["min_facts"] = self.recall_min_facts
         hits = (

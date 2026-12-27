@@ -478,3 +478,48 @@ def test_word_search_tradeoff():
     assert probe(lexical_mode="words")["scores"]["words"]["hit_at_3"] == 3 / 6
     failed = probe(Mock(side_effect=ValueError), lexical_mode="words")
     assert failed["fallbacks"] == len(failed["cases"])
+
+
+def test_word_permutations_keep_insertion_order(tmp_path):
+    with Agent(House(tmp_path).apartment("colors"), lexical_mode="words") as agent:
+        first = agent.learn("green green green red blue")
+        second = agent.learn("red blue green green green")
+        hits = agent.recall("red blue green", reinforce=False)
+        assert [h["id"] for h in hits] == [first, second]
+
+
+def test_proposal_can_skip_reinforcement(tmp_path):
+    responder = Mock(return_value="ok")
+    with Agent(House(tmp_path).apartment("dispatch"), respond=responder) as agent:
+        key = agent.learn("cargo")
+        hits = []
+        with pytest.raises(TypeError, match="reinforce"):
+            agent.propose("cargo", reinforce=0)
+        responder.assert_not_called()
+        for flag in (False, False, True, False):
+            assert agent.propose("cargo", reinforce=flag, on_recall=hits.extend) == "ok"
+        assert responder.call_count == 4
+        assert [hit["id"] for hit in hits] == [key] * 4
+        assert [hit["score"] for hit in hits] == [1, 1, 1, 1.05]
+
+
+def test_opposite_routes_use_actual_proposal_evidence():
+    from brainhouse.retrieval_probe import route_probe
+
+    report = route_probe()
+    assert len(report["cases"]) == 256
+    for case in report["cases"]:
+        (hit,) = case["hits"]
+        assert case["records"][hit["id"]].endswith(f" at {case['answer']}.")
+        if case["mode"] == "words":
+            assert hit["id"] == 1
+        if case["group"] == "structured":
+            assert case["query"].startswith("from ")
+            assert case["expected"] not in case["query"]
+        else:
+            assert case["task"] == case["query"]
+    for mode, expected in (("hashed", [32, 32, 14, 32]), ("words", [16] * 4)):
+        summary = report["summary"][mode]
+        groups = ("direct", "destination_first", "paraphrase", "structured")
+        for name, correct in zip(groups, expected, strict=True):
+            assert summary[name] == {"trials": 32, "correct": correct, "unknown": 0}
