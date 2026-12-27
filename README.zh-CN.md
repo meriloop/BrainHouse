@@ -2,9 +2,32 @@
 
 <h1 align="center">BrainHouse</h1>
 <p align="center">每个智能体用独立的 SQLite 数据库保存记忆，需要决策时再一起讨论。</p>
-<p align="center"><samp>Python 3.11+ &nbsp; / &nbsp; 仅依赖标准库 &nbsp; / &nbsp; MIT</samp></p>
+<p align="center"><samp>0.2.0 &nbsp; / &nbsp; Python 3.11+ &nbsp; / &nbsp; 仅依赖标准库 &nbsp; / &nbsp; MIT</samp></p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <strong>简体中文</strong></p>
+
+## 实时观察智能体讨论
+
+[观看 36 秒演示](docs/studio.mp4) · [英文操作指南](docs/studio.md)
+
+在项目根目录下或安装 wheel 包后，运行以下命令。
+
+```sh
+python -m brainhouse.studio
+```
+
+打开 [BrainHouse Studio](http://127.0.0.1:8765)，点击 **Run council**。记忆图旁会实时显示提案、互评和修订。切换智能体，选择节点查看来源，再点击决策节点查看检索到的记录。将 Support 的上限从 12 调到 40，重新运行，最终名额将从 12 变为 25。
+
+默认使用本地规则和临时 SQLite 数据库。点击 **Export JSON** 保存记录，使用 **Open JSON** 重新打开。回放不会调用模型。通过[服务器端配置](docs/studio.md#optional-model-mode)可以连接 Basalt 等兼容的本地服务，也可以显式启用云端服务。
+
+## 衡量效果
+
+```sh
+python -m brainhouse.experiment
+python -m brainhouse.retrieval_probe
+```
+
+在[基于规则的对照实验](docs/experiment.md)中，四种条件下的八个案例全部答对。智能体小组调用响应函数的次数是单个智能体的七倍。[检索测试](docs/storage.md#reproduce-the-retrieval-probe)展示了词汇检索的局限。要评估语义检索，请安装可选的 `semantic` 依赖并指定本地编码模型。
 
 ## 离线试用
 
@@ -78,7 +101,7 @@ with Agent(house.apartment("alice")) as alice:
 
 BrainHouse 是一个实验性 Python 库，适用于可信环境中的小型应用。检索时，系统对单词和相邻词对进行哈希计算，并扫描本地数据库中的记录。它可能漏掉同义表达，也可能返回无关结果。中文等没有空格分词的文本需要额外评估。
 
-**请使用新目录。** 当前版本的向量编码与早期原型不同，不会自动迁移已有向量。
+**存储兼容性。** 0.2.0 可以直接读取 0.1.0 的数据库。对于使用其他向量格式的早期原型，请使用新目录。
 
 每个智能体只查询自己的数据库文件。拥有文件系统访问权限的代码仍可能读取其他文件，模型也可能在共享提案中透露本地信息。建议用虚构数据进行实验。
 

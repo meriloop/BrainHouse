@@ -42,3 +42,28 @@ with TemporaryDirectory() as root:
 ## Cost and failures
 
 For n agents the round makes n proposals, n × (n − 1) critiques, n revisions and one synthesis. Work grows quadratically. The library does not retry calls. A failed responder stops the round and propagates its exception. Side effects such as skill calls and recall updates can remain. Final episode writes commit independently across SQLite files.
+
+## Observe a live session
+
+Pass `observe=events.append` to `run_council` to collect event dictionaries.
+For live rendering, pass a synchronous function that handles each event as it
+arrives. Sequence numbers start at one. A two-member run emits eleven events.
+
+| Stage | Payload beyond `seq` and `stage` |
+| --- | --- |
+| `task` | Task text |
+| `recall` | Agent name and hits with apartment-local IDs and scores |
+| `propose` | Agent name and public proposal |
+| `critique` | Reviewer, target and public review |
+| `revise` | Agent name and public revision |
+| `synthesize` | Public decision |
+| `saved` | Mapping from each agent name to its local episode ID |
+
+Only publish task text and callback replies that are suitable for the audience.
+The observer omits raw prompts and retrieved bodies. A callback can still repeat
+its inputs. If the observer raises, execution stops at that boundary. Already
+committed reinforcement and episodes remain. Reaching `synthesize` does not
+guarantee that all episode writes succeeded. Wait for `saved` to confirm that.
+
+The [studio](studio.md) adds snapshots from a new synthetic house. Its export
+format is specific to the pilot and never reads an existing user's apartments.

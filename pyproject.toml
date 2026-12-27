@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meriloop-brainhouse"
-version = "0.1.0"
+version = "0.2.0"
 description = "Per-agent SQLite memory and a four-stage council for Python agents"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -14,7 +14,7 @@ dependencies = []
 
 [project.optional-dependencies]
 semantic = ["sentence-transformers>=5.2,<6"]
-dev = ["pytest>=8", "ruff>=0.9"]
+dev = ["pytest>=8", "ruff>=0.9", "build>=1.2", "setuptools>=77"]
 
 [tool.setuptools]
 packages = ["brainhouse"]

@@ -2,9 +2,32 @@
 
 <h1 align="center">BrainHouse</h1>
 <p align="center">Give each agent its own SQLite memory. Bring them together for a decision.</p>
-<p align="center"><samp>Python 3.11+ &nbsp; / &nbsp; standard library &nbsp; / &nbsp; MIT</samp></p>
+<p align="center"><samp>0.2.0 &nbsp; / &nbsp; Python 3.11+ &nbsp; / &nbsp; standard library &nbsp; / &nbsp; MIT</samp></p>
 
 <p align="center"><strong>English</strong> · <a href="README.es.md">Español</a> · <a href="README.zh-CN.md">简体中文</a></p>
+
+## Watch the council work
+
+[Watch the 36-second demo](docs/studio.mp4) · [Studio guide](docs/studio.md)
+
+Run this command from the repository root or after installing the wheel.
+
+```sh
+python -m brainhouse.studio
+```
+
+Open [BrainHouse Studio](http://127.0.0.1:8765) and select **Run council**. Follow the proposals, reviews and revisions beside the live memory graph. Switch agents, inspect a source and select the decision node to revisit recalled records. Change Support from 12 to 40 and run again. The decision moves from 12 to 25.
+
+The default pilot uses local rules and disposable SQLite stores. Save a timeline with **Export JSON** and reopen it with **Open JSON**. Replay makes no model calls. [Server-side model settings](docs/studio.md#optional-model-mode) support compatible local endpoints such as Basalt and explicitly enabled cloud providers.
+
+## Measure the effect
+
+```sh
+python -m brainhouse.experiment
+python -m brainhouse.retrieval_probe
+```
+
+In the [paired rule-based experiment](docs/experiment.md), all four conditions solved eight of eight cases. The council used seven times as many response calls as one planner. The [retrieval probe](docs/storage.md#reproduce-the-retrieval-probe) also shows where lexical search fails. Install the optional `semantic` extra and provide a local encoder to test semantic retrieval.
 
 ## Try it offline
 
@@ -78,7 +101,7 @@ A three-agent council makes **13 calls** to response functions. [See the callbac
 
 BrainHouse is an experimental library for small, trusted Python applications. Recall uses hashed words and adjacent word pairs. It scans the local database on each query and can miss paraphrases or return unrelated matches.
 
-**Use a fresh directory.** This edition changes the vector encoding from the original prototype. Existing vectors have no automatic migration.
+**Storage compatibility.** Version 0.2.0 reads 0.1.0 databases directly. Use a new directory for stores from earlier prototypes with different vector formats.
 
 Separate files keep routine searches scoped to one agent. Code with filesystem access can still read other files. A model callback can also pass information into a shared proposal. Use synthetic data when experimenting.
 

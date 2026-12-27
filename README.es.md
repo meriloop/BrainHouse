@@ -2,9 +2,32 @@
 
 <h1 align="center">BrainHouse</h1>
 <p align="center">Cada agente tiene su propia memoria en SQLite. Cuando toca decidir, los agentes deliberan juntos.</p>
-<p align="center"><samp>Python 3.11+ &nbsp; / &nbsp; biblioteca estándar &nbsp; / &nbsp; MIT</samp></p>
+<p align="center"><samp>0.2.0 &nbsp; / &nbsp; Python 3.11+ &nbsp; / &nbsp; biblioteca estándar &nbsp; / &nbsp; MIT</samp></p>
 
 <p align="center"><a href="README.md">English</a> · <strong>Español</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+
+## Observa el consejo en directo
+
+[Vídeo de 36 segundos](docs/studio.mp4) · [Guía en inglés](docs/studio.md)
+
+Ejecuta este comando desde la raíz del proyecto o después de instalar el paquete wheel.
+
+```sh
+python -m brainhouse.studio
+```
+
+Abre [BrainHouse Studio](http://127.0.0.1:8765) y pulsa **Run council**. Sigue las propuestas, las críticas y las revisiones junto al grafo de memoria. Cambia de agente, inspecciona una fuente y selecciona el nodo de la decisión para ver los registros recuperados. Sube el límite de Support de 12 a 40 y repite la prueba. El resultado pasa de 12 a 25.
+
+Por defecto, la demo usa reglas locales y bases de datos SQLite temporales. Guarda la sesión con **Export JSON** y ábrela con **Open JSON**. La reproducción no llama a ningún modelo. La [configuración del servidor](docs/studio.md#optional-model-mode) permite conectar servidores locales compatibles como Basalt o activar explícitamente un proveedor en la nube.
+
+## Mide los resultados
+
+```sh
+python -m brainhouse.experiment
+python -m brainhouse.retrieval_probe
+```
+
+En el [experimento con reglas](docs/experiment.md), las cuatro condiciones acertaron los ocho casos. El consejo hizo siete veces más llamadas a las funciones de respuesta que un solo agente. La [prueba de recuperación](docs/storage.md#reproduce-the-retrieval-probe) muestra los fallos de la búsqueda léxica. Para evaluar la búsqueda semántica, instala el extra `semantic` y proporciona un codificador local.
 
 ## Prueba sin conexión
 
@@ -78,7 +101,7 @@ Una ronda con tres agentes requiere **13 llamadas** a las funciones de respuesta
 
 BrainHouse es una biblioteca experimental para aplicaciones pequeñas de Python en entornos de confianza. Cada consulta recorre la base local y compara palabras y pares de palabras mediante una función hash. Puede omitir paráfrasis o devolver coincidencias irrelevantes.
 
-**Empieza con un directorio nuevo.** La codificación de vectores ha cambiado desde el prototipo original. No hay migración automática.
+**Compatibilidad de datos.** La versión 0.2.0 abre directamente las bases de la versión 0.1.0. Usa un directorio nuevo para los prototipos anteriores con otro formato de vectores.
 
 Cada agente consulta su propio archivo. El código con acceso al sistema de archivos podría leer otras bases y el modelo podría incluir información local en una propuesta compartida. Usa datos ficticios para las pruebas.
 
