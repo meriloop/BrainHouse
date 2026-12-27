@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from . import Agent, House, RecallPolicy, run_council
 from ._cli import CommandParser
+from ._json import parse_wire_json
 from .brain import Brain
 from .model import TAGGED_CAPACITY as CURRENT
 from .model import (
@@ -22,7 +23,6 @@ from .model import (
     PilotModel,
     ProviderError,
     decision_prompt,
-    parse_wire_json,
     pilot_messages,
 )
 from .pilot import MissingCapacity, Reviewer, decide

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 from uuid import UUID
 
+from ._json import parse_wire_json
 from .semantic import Encoder, SemanticIndex
 
 DIM = 256
@@ -79,6 +80,14 @@ def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
             raise ValueError("Invalid episode references")
         references.append({"id": node_id, "score": score})
     return references
+
+
+def _episode_references(raw, episode_id):
+    metadata = parse_wire_json(raw or "{}")
+    if not isinstance(metadata, dict):
+        raise ValueError("Invalid episode metadata")
+    sources = metadata.get("proposal_sources")
+    return None if sources is None else proposal_references(sources, before=episode_id)
 
 
 def _round_key(round_id: UUID) -> bytes:
@@ -195,12 +204,15 @@ class Brain:
         episodes = {nid for nid, kind in rows if kind == "episode"}
         return not episodes or episodes.isdisjoint(self._outdated_episodes())
 
+    def _memory_version(self) -> tuple[int, int]:
+        return self.db.total_changes, self.db.execute("PRAGMA data_version").fetchone()[0]
+
     def _episode_status(self) -> _EpisodeStatus:
         # total_changes tracks this connection. data_version tracks commits on
         # other connections. A transaction can have a private or older snapshot.
         if self.db.in_transaction:
             return self._scan_outdated_episodes()
-        version = (self.db.total_changes, self.db.execute("PRAGMA data_version").fetchone()[0])
+        version = self._memory_version()
         if self._episode_cache is None or self._episode_cache[0] != version:
             self._episode_cache = (version, self._scan_outdated_episodes())
         return self._episode_cache[1]
@@ -213,23 +225,23 @@ class Brain:
         )
         outdated.update(retired)
         episodes = set()
-        if not outdated:
-            return _EpisodeStatus(retired, frozenset())
-        # Valid references point backwards. One ascending pass covers chains
-        # of episodes, including decisions saved after a concurrent correction.
+        # Only earlier, eligible records can support an episode. This also
+        # catches a missing ancestor in a restored store without revision rows.
+        available = None
         for nid, raw in self.db.execute(
-            "SELECT id, meta FROM nodes WHERE kind='episode' AND id>? ORDER BY id",
-            (min(outdated),),
+            "SELECT id, meta FROM nodes WHERE kind='episode' ORDER BY id"
         ):
             try:
-                meta = json.loads(raw or "{}")
-                if not isinstance(meta, dict) or meta.get("proposal_sources") is None:
+                refs = _episode_references(raw, nid)
+                if not refs:
                     continue
-                refs = proposal_references(meta["proposal_sources"], before=nid)
             except (TypeError, ValueError, RecursionError):
-                # Legacy and custom episodes can lack verifiable references.
+                episodes.add(nid)
+                outdated.add(nid)
                 continue
-            if any(ref["id"] in outdated for ref in refs):
+            if available is None:
+                available = {key for (key,) in self.db.execute("SELECT id FROM nodes")}
+            if any(ref["id"] not in available or ref["id"] in outdated for ref in refs):
                 episodes.add(nid)
                 outdated.add(nid)
         return _EpisodeStatus(retired, frozenset(episodes))
@@ -360,13 +372,7 @@ class Brain:
         ).fetchone()
         if row is None:
             raise ValueError("Expected an episode in this apartment")
-        metadata = json.loads(row[0] or "{}")
-        if not isinstance(metadata, dict):
-            raise ValueError("Invalid episode metadata")
-        sources = metadata.get("proposal_sources")
-        if sources is None:
-            return None
-        return proposal_references(sources, before=episode_id)
+        return _episode_references(row[0], episode_id)
 
     def read_episode(self, episode_id: int) -> dict:
         """Read a historical decision without ranking it or changing its weight."""
@@ -516,12 +522,10 @@ class Brain:
         if kinds:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
+        version = self._memory_version()
         rows = self.db.execute(sql + " ORDER BY id", args).fetchall()
         check_episodes = any(row[1] == "episode" for row in rows)
         if check_episodes:
-            revision_sql = """SELECT (SELECT MAX(next_id) FROM fact_revisions),
-                                     (SELECT MAX(seq) FROM episode_retirements)"""
-            revision = self.db.execute(revision_sql).fetchone()
             outdated = self._outdated_episodes()
             rows = [row for row in rows if row[0] not in outdated]
         if not rows:
@@ -566,10 +570,22 @@ class Brain:
         scored.sort(key=lambda x: (-x[0], x[1][0]))
         hits = []
         with self._write() if reinforce and scored else nullcontext():
-            if check_episodes:
-                if self.db.execute(revision_sql).fetchone() != revision:
-                    outdated = self._outdated_episodes()
-                    scored = [item for item in scored if item[1][0] not in outdated]
+            if scored and self._memory_version() != version:
+                # Recheck only candidates. Avoid loading unrelated text from
+                # record kinds the caller excluded when another writer commits.
+                current = set(
+                    self.db.execute(
+                        """SELECT n.id, n.kind, n.text FROM json_each(?) AS candidate
+                           JOIN nodes AS n ON n.id=candidate.value""",
+                        (json.dumps([row[0] for _, row in scored]),),
+                    )
+                )
+                outdated = self._outdated_episodes() if check_episodes else set()
+                scored = [
+                    (score, row)
+                    for score, row in scored
+                    if row[:3] in current and row[0] not in outdated
+                ]
             # Reserve only for eligible facts. A writer may have corrected
             # a candidate during encoding, so count against the current snapshot.
             other_slots = k

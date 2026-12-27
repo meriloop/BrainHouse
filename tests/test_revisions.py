@@ -11,6 +11,82 @@ from brainhouse import Agent, House, RecallPolicy, StaleProposal, inspect_round,
 from brainhouse.retrieval_probe import FACTS
 
 
+@pytest.mark.parametrize("damage", ["missing", "malformed", "duplicate"])
+def test_broken_chain_excluded_after_restart_before_semantic_search(tmp_path, damage):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    east, west = house.apartment("east"), house.apartment("west")
+    first, second = uuid4(), uuid4()
+    for home in (east, west):
+        with Agent(home) as agent:
+            fact = agent.learn("pilot fact")
+            parent = fact
+            for key, label in ((first, "first"), (second, "second")):
+                parent = agent.learn(
+                    json.dumps({"task": "pilot", "synthesis": label}),
+                    "episode",
+                    round_id=key,
+                    meta={"proposal_sources": [{"id": parent, "score": 1}]},
+                )
+            legacy = agent.learn("pilot legacy", "episode")
+            if home == east:
+                with agent.brain.db as db:
+                    if damage == "missing":
+                        db.execute("DELETE FROM nodes WHERE id=?", (fact,))
+                    else:
+                        raw = (
+                            '{"proposal_sources":[{}]}'
+                            if damage == "malformed"
+                            else ('{"proposal_sources":[{}],"proposal_sources":[]}')
+                        )
+                        db.execute("UPDATE nodes SET meta=? WHERE id=2", (raw,))
+
+    batches = []
+
+    def encode(texts):
+        batches.append(texts)
+        return [[1] for _ in texts]
+
+    with Agent(east, encoder=encode) as a, Agent(west) as b:
+        direct = inspect_round(first, [a, b])["participants"]
+        assert direct["east"]["status"] == ("outdated" if damage == "missing" else "invalid")
+        indirect = inspect_round(second, [a, b])["participants"]
+        assert indirect["east"]["status"] == "outdated"
+        assert indirect["west"]["status"] == "current"
+        assert a.read_episode(parent)["has_replaced_source"] is True
+        assert a.read_episode(legacy)["has_replaced_source"] is None
+        hits = a.recall("pilot", kinds=("episode",))
+        assert [hit["id"] for hit in hits] == [legacy]
+        assert batches == [["pilot", "pilot legacy"]]
+        assert a.brain.sources_current((legacy,))
+        assert not a.brain.sources_current((parent,))
+        independent = a.learn("pilot", "note")
+        assert not a.brain.db.execute(
+            "SELECT 1 FROM edges WHERE src=? AND dst IN (2,3)", (independent,)
+        ).fetchall()
+
+
+@pytest.mark.parametrize("reinforce", [False, True])
+def test_source_disappears_during_encoding(tmp_path, reinforce):
+    home = House(tmp_path).apartment("east")
+    with Agent(home) as writer:
+        fact = writer.learn("pilot")
+        writer.learn(
+            "pilot old", "episode", meta={"proposal_sources": [{"id": fact, "score": 1}]}
+        )
+        independent = writer.learn("pilot legacy", "episode")
+
+        def encode(texts):
+            with writer.brain.db as db:
+                db.execute("DELETE FROM nodes WHERE id=?", (fact,))
+            return [[1] for _ in texts]
+
+        with Agent(home, encoder=encode) as reader:
+            hits = reader.recall("pilot", k=1, reinforce=reinforce, min_facts=1)
+            assert [hit["id"] for hit in hits] == [independent]
+
+
 @pytest.mark.parametrize("facts_only", [False, True])
 def test_inspect_round_after_delayed_peer_retirement(tmp_path, facts_only):
     from uuid import uuid4

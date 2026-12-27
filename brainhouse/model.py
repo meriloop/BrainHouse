@@ -12,6 +12,8 @@ from threading import Event, Thread
 from typing import Protocol
 from urllib.parse import urlsplit
 
+from ._json import parse_wire_json
+
 _LOCAL = re.compile(r"http://127[.]0[.]0[.]1(?::[0-9]{1,5})?/?")
 _CLOUD = re.compile(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/?")
 _MAX_BYTES = 65536
@@ -63,18 +65,6 @@ def _reply_length(headers) -> int | None:
     if size > _MAX_BYTES:
         raise ValueError("Response too large")
     return size
-
-
-def parse_wire_json(data: bytes, *, parse_float=float):
-    """Require unique object fields in Studio requests and provider replies."""
-
-    def unique(pairs):
-        fields = dict(pairs)
-        if len(fields) != len(pairs):
-            raise ValueError("Duplicate JSON field")
-        return fields
-
-    return json.loads(data, object_pairs_hook=unique, parse_float=parse_float)
 
 
 class ProviderError(Exception):

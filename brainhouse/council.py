@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable
 from uuid import UUID
 
+from ._json import parse_wire_json
 from .agent import Agent, RecallPolicy, Respond, _plain_text
 from .brain import _round_key, proposal_references
 
@@ -22,8 +23,6 @@ def _members(agents):
 
 def inspect_round(round_id: UUID, agents: list[Agent]) -> dict:
     """Compare local receipts without returning text, changing memory or invoking agents."""
-    from .model import parse_wire_json
-
     _round_key(round_id)
     members = _members(agents)
     participants = {}
@@ -40,7 +39,7 @@ def inspect_round(round_id: UUID, agents: list[Agent]) -> dict:
             episode = agent.read_episode(key)
             if not isinstance(episode["text"], str):
                 raise ValueError
-            content = parse_wire_json(episode["text"].encode("utf-8"))
+            content = parse_wire_json(episode["text"])
             task, decision = content["task"], content["synthesis"]
             if not isinstance(task, str) or not isinstance(decision, str):
                 raise ValueError

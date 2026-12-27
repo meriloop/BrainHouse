@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
 from ._cli import CommandParser
-from .model import PilotModel, ProviderError, parse_wire_json
+from ._json import parse_wire_json
+from .model import PilotModel, ProviderError
 from .session import (
     EndOfRecording,
     RecordedModel,

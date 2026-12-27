@@ -319,8 +319,9 @@ Use `agent.read_episode(episode_id)` to inspect the original text, ranked
 references and two status flags without reinforcing anything. `retired` records
 whether someone [retired this decision](storage.md#retire-a-decision-in-one-apartment)
 explicitly. A true `has_replaced_source` means a recorded local source was
-corrected or retired, directly or through another
-episode. A false flag means no such path was found. An episode without
+corrected, retired or missing, directly or through another episode.
+The flag is also true if an ancestor has malformed references.
+A false flag means no such path was found. An episode without
 recorded references returns `None` for the flag. An explicitly empty list
 of sources returns false. These checks describe recorded dependencies only.
 The historical text can contain sensitive material. Keep it local.

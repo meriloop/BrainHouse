@@ -359,6 +359,15 @@ New similarity links skip these records. The check follows local IDs in
 insertion order and leaves the original episode and its references intact.
 Use [read_episode](council.md#inspect-the-original-recall) for historical review.
 
+In an incomplete restore, a source ID can point to a missing record.
+Recall also excludes episodes with such gaps or malformed reference lists
+and follows the dependency chain through later decisions. This applies
+even if no correction was recorded. A legacy episode with no source list
+remains searchable. Its dependencies are unknown. An explicit empty list
+means no records were reported. These checks cannot identify a different
+record restored under the same ID. Keep each SQLite store intact and use
+the correction and retirement methods for routine changes.
+
 Repeated inspections on one connection reuse the set of episode IDs with
 replaced sources. Local writes and commits from other connections invalidate
 that set on the next check. Open transactions bypass it. Ordinary recall can
