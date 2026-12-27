@@ -175,6 +175,36 @@ queries and in the first three for 4 of 6. Mean reciprocal rank at three was
 0.50, counting misses as zero. Both missing-answer queries returned unrelated
 matches. A retrieved record alone is insufficient evidence for a decision.
 
+### Can a search recover both sources?
+
+Run `python -m brainhouse.retrieval_probe --history` offline. Four synthetic
+councils share a Support apartment with limit 40 and five distractors from
+Studio. Each partner has a different limit (12, 25, 8 or 32). Support uses
+facts alone during deliberation so earlier decisions cannot steer later ones.
+The probe reopens Support's database and runs 16 lexical queries without
+reinforcement. The JSON includes local record IDs, required pairs and rankings.
+
+Each cell counts questions where **both** required IDs appear within the
+indicated prefix of a five-hit search. A separate two-hit search can differ
+when reserving slots. Only four decisions exist, so the shorter prefix tests
+whether an episodes-only search ranks the right pair first.
+
+| Question | Prefix | Default | Reserve 1 fact | Reserve 4 facts | Episodes only | Facts only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two decisions, “Pilot capacity” | 2 | 0/6 | 0/6 | 0/6 | 6/6 | 0/6 |
+| Same questions | 5 | 3/6 | 3/6 | 0/6 | 6/6 | 0/6 |
+| Same pairs, “invitation counts” | 2 and 5 | 6/6 | 6/6 | 6/6 | 6/6 | 0/6 |
+| Current limit and one decision | 2 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| Same mixed questions | 5 | 2/4 | 2/4 | 3/4 | 0/4 | 0/4 |
+
+Reserving four places can leave room for just one decision. Unused places
+remain available when fewer facts match. A mixed-only control splits each
+template at “with the” and searches separately for up to two facts and three
+episodes. It missed the numeric fact in all four cases. The two lists have
+no shared ranking, so only the combined five-slot result is scored.
+These counts measure evidence retrieval only. Answer quality remains untested
+by this probe.
+
 ## Correct a fact without erasing its source
 
 A later note about the same topic may describe a different event. BrainHouse

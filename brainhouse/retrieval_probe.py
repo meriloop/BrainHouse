@@ -1,17 +1,20 @@
-"""Small synthetic recall probe. Each query starts with fresh, equal weights."""
+"""Synthetic recall probes with fresh stores or a shared council history."""
 
 import argparse
 import json
 import os
 from collections import Counter
 from contextlib import closing
+from itertools import combinations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from . import Agent, House, LocalEncoder
+from . import Agent, House, LocalEncoder, run_council
 from .brain import Brain, _WORD
+from .pilot import Reviewer, decide
 from .semantic import Encoder
+from .session import seed_memory
 
 FACTS = {
     "flight": "The aircraft departs at noon.",
@@ -230,6 +233,99 @@ def probe(
     }
 
 
+def _history_questions(names):
+    for left, right in combinations(names, 2):
+        pair = [left, right]
+        yield (
+            "pair",
+            f"Pilot capacity: compare the decisions for the {left} and {right} pilots.",
+            pair,
+        )
+        yield (
+            "paraphrase",
+            f"What invitation counts did the {left} and {right} pilot councils recommend?",
+            pair,
+        )
+    for name in names:
+        yield (
+            "mixed",
+            f"Compare the current support capacity with the {name} pilot decision.",
+            ["capacity", name],
+        )
+
+
+def history_probe(*, reverse=False) -> dict:
+    """Check whether all required records survive a shared five-hit budget."""
+    limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
+    policies = {
+        "default": {},
+        "one_fact": {"min_facts": 1},
+        "four_facts": {"min_facts": 4},
+        "episodes": {"kinds": ("episode",)},
+        "facts": {"kinds": ("fact",)},
+    }
+    ids = {}
+    cases = []
+    with TemporaryDirectory() as root:
+        house = House(root)
+        home = house.apartment("support")
+        for name in reversed(limits) if reverse else limits:
+            with (
+                Agent(home, respond=Reviewer(), recall_kinds=("fact",)) as member,
+                Agent(house.apartment(name), respond=Reviewer()) as peer,
+            ):
+                if not ids:
+                    seed_memory(member.brain, "support", 40)
+                    ids["capacity"] = member.brain.db.execute(
+                        "SELECT id FROM nodes WHERE text='Pilot capacity: 40'"
+                    ).fetchone()[0]
+                peer.learn(f"Pilot capacity: {limits[name]}")
+                task = f"Pilot capacity: how many users can we invite for the {name} pilot?"
+                result = run_council(task, [member, peer], arbitrate=decide)
+                ids[name] = result["episodes"]["support"]
+
+        with Agent(home) as reader:
+            for group, query, required in _history_questions(limits):
+                ranked = {
+                    policy: [
+                        hit["id"] for hit in reader.recall(query, 5, reinforce=False, **options)
+                    ]
+                    for policy, options in policies.items()
+                }
+                if group == "mixed":
+                    fact, episode = query.split(" with the ")
+                    ranked["split"] = [
+                        hit["id"]
+                        for part, kind, budget in ((fact, "fact", 2), (episode, "episode", 3))
+                        for hit in reader.recall(part, budget, kinds=(kind,), reinforce=False)
+                    ]
+                cases.append(
+                    {
+                        "group": group,
+                        "query": query,
+                        "required": [ids[key] for key in required],
+                        "ranked": ranked,
+                    }
+                )
+    summary = {}
+    for group in ("pair", "paraphrase", "mixed"):
+        rows = [row for row in cases if row["group"] == group]
+        summary[group] = {
+            "queries": len(rows),
+            **{
+                f"complete_at_{k}": {
+                    policy: sum(
+                        set(row["required"]).issubset(row["ranked"][policy][:k]) for row in rows
+                    )
+                    for policy in rows[0]["ranked"]
+                    if k == 5 or policy != "split"
+                }
+                for k in (2, 5)
+            },
+        }
+    return {"backend": "lexical", "record_ids": ids, "summary": summary, "cases": cases}
+
+
 def lexical_sweep(*, corrections: bool = False) -> list[dict]:
     """Compare fresh searches, separating unrelated and same-topic missing answers."""
     return [
@@ -259,7 +355,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Compare lexical results with and without a shared-word requirement",
     )
+    parser.add_argument(
+        "--history",
+        action="store_true",
+        help="Test multi-record retrieval from saved councils offline",
+    )
     args = parser.parse_args()
+    if args.history:
+        if args.corrections or args.lexical_sweep or args.word_overlap:
+            parser.error("Run --history as a standalone comparison")
+        print(json.dumps(history_probe(), indent=2))
+        raise SystemExit
     if args.word_overlap:
         if args.corrections or args.lexical_sweep:
             parser.error("Run --word-overlap as a standalone comparison")

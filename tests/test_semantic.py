@@ -392,3 +392,47 @@ def test_shared_word_control_preserves_paired_questions_and_rank_order():
                 assert words.intersection(facts[label].lower().rstrip(".").split())
             retained = [label for label in case["baseline"] if label in case["overlap"]]
             assert retained == case["overlap"][: len(retained)]
+
+
+def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
+    from brainhouse.retrieval_probe import history_probe
+
+    original = Agent.recall
+    reads = []
+
+    def inspect(agent, *args, **kwargs):
+        if kwargs.get("reinforce") is False:
+            agent.brain.db.execute("PRAGMA query_only=ON")
+            reads.append(agent)
+        return original(agent, *args, **kwargs)
+
+    monkeypatch.setattr(Agent, "recall", inspect)
+    report = history_probe()
+    assert len(reads) == 16 * 5 + 4 * 2
+    assert all(agent is reads[0] for agent in reads)
+    summary = report["summary"]
+    assert summary["pair"]["complete_at_5"] == {
+        "default": 3,
+        "one_fact": 3,
+        "four_facts": 0,
+        "episodes": 6,
+        "facts": 0,
+    }
+    assert summary["pair"]["complete_at_2"]["default"] == 0
+    assert summary["pair"]["complete_at_2"]["episodes"] == 6
+    assert summary["paraphrase"]["complete_at_2"]["default"] == 6
+    assert summary["mixed"]["complete_at_5"] == {
+        "default": 2,
+        "one_fact": 2,
+        "four_facts": 3,
+        "episodes": 0,
+        "facts": 0,
+        "split": 0,
+    }
+    assert "split" not in summary["mixed"]["complete_at_2"]
+    for case in report["cases"]:
+        assert len(set(case["required"])) == 2
+        assert all(len(ids) <= 5 for ids in case["ranked"].values())
+    reverse = history_probe(reverse=True)
+    assert reverse["record_ids"] != report["record_ids"]
+    assert reverse["summary"] == summary
