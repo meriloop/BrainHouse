@@ -126,9 +126,10 @@ seven public counts.
 | Decision | | | 14 |
 
 The first discrepancy appeared in the server proposal. The final count exceeded
-the support limit by two. A well-formed numeric reply can still violate a hard
-constraint. Studio flags the conflict and preserves the original number for
-inspection. No invitations are actually sent.
+the support limit by two. The revised positions still differed by three.
+Studio shows that the decision matched Support's revision while also warning
+that it exceeded measured capacity. A match is a numerical comparison. It
+cannot tell us why the arbiter chose that answer. No invitations are sent.
 
 Download the [reconstructed pilot](pilot-over-capacity.json) and choose **Open JSON**
 in [Studio](studio.md). The file rebuilds the event stream from the synthetic

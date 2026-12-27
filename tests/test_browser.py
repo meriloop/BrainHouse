@@ -354,7 +354,10 @@ def test_recorded_model_import_without_provider(studio_page):
             "Reconstructed" if length == 11 else "Reconstructed · partial"
         )
     expect(page.locator("#feed")).to_contain_text("Invite 9 users.")
-    expect(page.locator("#difference")).to_contain_text("3 unused")
+    expect(page.locator("#difference")).to_have_text(
+        "Agents agreed on 12. The decision differs by 3."
+    )
+    expect(page.locator("#capacity")).to_have_text("3 unused.")
     expect(page.locator("#partial")).to_be_hidden()
     assert len(posted) == 3
     for (endpoint, data), n in zip(posted, (0, 3, 7), strict=True):
@@ -370,8 +373,10 @@ def test_replay_preserves_over_capacity_decision(studio_page):
     page.set_input_files("#file", recording)
     expect(page.locator("#status")).to_have_text("Reconstructed")
     expect(page.locator("#decision")).to_have_text("14")
-    expect(page.locator("#difference")).to_have_text("Exceeds measured capacity by 2.")
-    expect(page.locator("#difference")).to_have_class("warning")
+    gap = "Revised positions differ by 3."
+    expect(page.locator("#difference")).to_have_text(gap + " Decision matches Support.")
+    expect(page.locator("#capacity")).to_have_text("Exceeds measured capacity by 2.")
+    expect(page.locator("#capacity")).to_have_class("warning")
     page.set_viewport_size({"width": 360, "height": 760})
     expect(page.locator("#mode")).to_be_visible()
     expect(page.locator("#origin")).to_be_visible()
@@ -379,16 +384,54 @@ def test_replay_preserves_over_capacity_decision(studio_page):
     expect(page.locator("#details")).to_contain_text("Pilot capacity: 12")
     expect(page.locator("#details")).to_be_in_viewport()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#seek").press("ArrowLeft")
+    page.locator("#seek").press("ArrowLeft")
+    expect(page.locator("#difference")).to_have_text(gap)
+    expect(page.locator("#capacity")).to_be_empty()
+    expect(page.locator("#capacity")).not_to_have_class("warning")
     page.locator("#seek").press("Home")
     expect(page.locator("#feed button")).to_have_count(0)
-    expect(page.locator("#difference")).not_to_have_class("warning")
+    expect(page.locator("#difference")).to_contain_text("Waiting")
     page.locator("#seek").press("End")
     page.locator("#feed button", has_text="Servers 25").click()
     expect(page.locator("#details")).to_contain_text("Load test")
-    expect(page.locator("#difference")).to_have_class("warning")
+    expect(page.locator("#capacity")).to_have_class("warning")
+    expect(page.locator("#difference")).to_have_text(gap + " Decision matches Support.")
     with page.expect_download() as event:
         page.click("#save")
     assert json.loads(event.value.path().read_bytes()) == json.loads(recording.read_bytes())
+
+
+def test_decision_comparison_handles_zero_and_equal_revisions(studio_page):
+    from playwright.sync_api import expect
+
+    from brainhouse.session import RecordedModel, session
+
+    page = studio_page
+    for x, y, decision, comparison, capacity in [
+        (4, 0, 0, "Revised positions differ by 4. Decision matches Servers.", ""),
+        (
+            4,
+            2,
+            1,
+            "Revised positions differ by 2. Decision matches neither agent.",
+            "Exceeds measured capacity by 1.",
+        ),
+        (2, 2, 2, "Initial gap of 4 resolved in review.", "Exceeds measured capacity by 2."),
+    ]:
+        frames = []
+        session(4, 0, frames.append, model=RecordedModel("local", [4, 0, 4, 0, x, y, decision]))
+        page.set_input_files(
+            "#file",
+            {
+                "name": "pilot.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(frames).encode(),
+            },
+        )
+        expect(page.locator("#difference")).to_have_text(comparison)
+        expect(page.locator("#capacity")).to_have_text(capacity)
+        expect(page.locator("#decision")).to_have_text(str(decision))
 
 
 def test_recording_origin_survives_status_changes(studio_page):

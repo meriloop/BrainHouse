@@ -73,7 +73,9 @@ footer{margin-bottom:30px}
 #origin{color:var(--aqua);font-weight:600}
 #partial{color:var(--accent)}
 #difference{font-size:14px;color:var(--aqua);padding:8px 0}
-#difference.warning{color:var(--accent);font-weight:700}
+#capacity{font-size:14px;color:var(--muted)}
+#capacity:not(:empty){padding-bottom:8px}
+#capacity.warning{color:var(--accent);font-weight:700}
 #positions:not([hidden])+#feed{height:282px}
 .entry{overflow-wrap:anywhere}
 @media(min-width:761px) and (max-height:850px){

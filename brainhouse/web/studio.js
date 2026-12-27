@@ -135,15 +135,24 @@ function comparePositions(history) {
   const [a,b] = proposals;
   const [x,y] = revisions;
   const limit = Math.min(history[0].limits.support,history[0].limits.servers);
-  diff.classList.toggle("warning",decision !== null && decision > limit);
-  if (decision !== null && decision > limit) {
-    diff.textContent = "Exceeds measured capacity by "+(decision-limit)+".";
-  } else if (x !== null && y !== null) {
+  const capacity = $("capacity");
+  capacity.classList.toggle("warning",decision !== null && decision > limit);
+  capacity.textContent = decision === null || decision === limit ? "" :
+    decision > limit ? "Exceeds measured capacity by "+(decision-limit)+"." :
+    (limit-decision)+" unused.";
+  if (x !== null && y !== null) {
     const delta = Math.abs(a-b);
-    diff.textContent = x === y ?
-      (delta ? "Initial gap of "+delta+" resolved in review." : "Both agents agree.") :
-      "Revised positions still differ by "+Math.abs(x-y)+".";
-    if (decision !== null && decision < limit) diff.textContent += " "+(limit-decision)+" unused.";
+    if (x === y) {
+      diff.textContent = decision !== null && decision !== x ?
+        "Agents agreed on "+x+". The decision differs by "+Math.abs(decision-x)+"." :
+        delta ? "Initial gap of "+delta+" resolved in review." : "Both agents agree.";
+    } else {
+      diff.textContent = "Revised positions differ by "+Math.abs(x-y)+".";
+      if (decision !== null) {
+        const match = decision === x ? "Support" : decision === y ? "Servers" : "neither agent";
+        diff.textContent += " Decision matches "+match+".";
+      }
+    }
   } else if (a !== null && b !== null) {
     diff.textContent = a===b ? "Initial proposals agree." : "Initial gap of "+Math.abs(a-b)+" invitations.";
   } else {
