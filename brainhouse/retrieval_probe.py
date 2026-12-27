@@ -5,6 +5,7 @@ import os
 import re
 from collections import Counter
 from contextlib import closing
+from functools import partial
 from itertools import combinations
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -556,6 +557,11 @@ def lexical_sweep(*, corrections: bool = False) -> list[dict]:
 def main(argv=None):
     parser = CommandParser("brainhouse.retrieval_probe", __doc__)
     parser.add_argument(
+        "--related-missing",
+        action="store_true",
+        help="Use six familiar topics with missing details instead of the original queries",
+    )
+    parser.add_argument(
         "--corrections", action="store_true", help="Also test explicit fact revisions"
     )
     parser.add_argument(
@@ -587,6 +593,14 @@ def main(argv=None):
         help="Answer paired questions after council updates offline",
     )
     args = parser.parse_args(argv)
+    if args.related_missing and (
+        args.lexical_sweep
+        or args.word_overlap
+        or args.history
+        or args.routes
+        or args.history_answers
+    ):
+        parser.diagnostic("Use --related-missing alone or with --words or --corrections")
     if args.history_answers:
         if any(value for name, value in vars(args).items() if name != "history_answers"):
             parser.diagnostic("Run --history-answers on its own")
@@ -622,22 +636,23 @@ def main(argv=None):
     if args.lexical_sweep:
         print(json.dumps(lexical_sweep(corrections=args.corrections), indent=2))
         return
-    report = {"baseline": probe()}
+    search = partial(probe, queries=RELATED_MISSING if args.related_missing else QUERIES)
+    report = {"baseline": search()}
     if args.corrections:
-        report["baseline_corrected"] = probe(corrections=True)
+        report["baseline_corrected"] = search(corrections=True)
     if args.words:
-        report["words"] = probe(lexical_mode="words")
+        report["words"] = search(lexical_mode="words")
         if args.corrections:
-            report["words_corrected"] = probe(lexical_mode="words", corrections=True)
+            report["words_corrected"] = search(lexical_mode="words", corrections=True)
         print(json.dumps(report, indent=2))
         return
     directory = os.environ.get("BRAINHOUSE_ENCODER_DIR")
     if directory:
         encoder = LocalEncoder(directory)
-        report["candidate"] = probe(encoder)
+        report["candidate"] = search(encoder)
         report["comparison"] = _paired_scores(report["baseline"], report["candidate"])
         if args.corrections:
-            report["candidate_corrected"] = probe(encoder, corrections=True)
+            report["candidate_corrected"] = search(encoder, corrections=True)
             report["comparison_corrected"] = _paired_scores(
                 report["baseline_corrected"], report["candidate_corrected"]
             )

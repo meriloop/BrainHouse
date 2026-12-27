@@ -197,6 +197,16 @@ With `--corrections`, use `comparison_corrected` and
 `baseline_corrected.scores.lexical` for the revised store. These summaries
 reuse the recorded rankings and require no extra inference.
 
+Run `python -m brainhouse.retrieval_probe --related-missing` to replace the
+eight questions with six that mention familiar topics but ask for absent
+details. This uses the same paired comparison when a local encoder is set.
+Add `--words` for an offline word comparison that ignores encoder settings.
+Both variants support `--corrections`. Only `empty_at_3` applies because no
+question has a target record. Both lexical modes returned at least one hit
+on all six questions before and after the correction. A related record can
+still be useful context. This measure cannot tell whether an agent would
+invent an answer or recognize that the requested detail is missing.
+
 The eight queries include paraphrases, a changed date and two missing answers.
 The update and abstention checks draw on [LongMemEval](https://arxiv.org/abs/2410.10813).
 These are original smoke tests, far too small to establish model quality.

@@ -359,6 +359,35 @@ def test_inspection_preserves_lexical_fallback_and_filters(tmp_path):
         assert agent.brain.last_retrieval == "lexical-fallback"
 
 
+def test_related_missing_pairs_only_completed_searches(monkeypatch, capsys):
+    from brainhouse import retrieval_probe as probe
+
+    def intermittent(batch):
+        if batch[0] == probe.RELATED_MISSING[0][0]:
+            return ["1"] * len(batch)
+        return [[-1]] + [[1]] * (len(batch) - 1)
+
+    monkeypatch.setenv("BRAINHOUSE_ENCODER_DIR", "unused")
+    factory = Mock(return_value=intermittent)
+    monkeypatch.setattr(probe, "LocalEncoder", factory)
+    probe.main(["--related-missing", "--corrections"])
+    report = json.loads(capsys.readouterr().out)
+    for suffix in ("", "_corrected"):
+        comparison = report["comparison" + suffix]
+        assert comparison["total"] == 6
+        assert comparison["paired"] == 5
+        assert comparison["semantic_on_paired"]["empty_at_3"] == 1
+        assert comparison["candidate_with_fallback"]["empty_at_3"] == 5 / 6
+        assert comparison["candidate_with_fallback"]["hit_at_1"] is None
+        assert report["candidate" + suffix]["fallbacks"] == 1
+    probe.main(["--related-missing", "--words"])
+    words = json.loads(capsys.readouterr().out)
+    assert words["words"]["scores"]["words"]["unanswerable"] == 6
+    factory.assert_called_once()
+    with pytest.raises(SystemExit):
+        probe.main(["--related-missing", "--routes"])
+
+
 def test_probe_reports_fallback_separately():
     from brainhouse.retrieval_probe import _paired_scores, probe
 
