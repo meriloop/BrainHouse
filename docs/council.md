@@ -61,6 +61,11 @@ Use `agent.fact_history(hit["id"])` to follow its revisions. Hits can also
 include notes or prior episodes. Retrieval records what was available at
 proposal time. It cannot establish which inputs caused the decision.
 
+Custom agents with the older `propose(task)` or `learn(text, kind)` signatures
+can still participate. A proposal without the `on_recall` callback emits no
+recall event. Recording references requires both a proposal that reports its
+hits and a storage method that accepts and saves the `meta` keyword.
+
 ## Cost and failures
 
 For n agents the round makes n proposals, n × (n − 1) critiques, n revisions and one synthesis. Work grows quadratically. The library does not retry calls. A failed responder stops the round and propagates its exception. Side effects such as skill calls and recall updates can remain. Final episode writes commit independently across SQLite files.
@@ -69,7 +74,7 @@ For n agents the round makes n proposals, n × (n − 1) critiques, n revisions 
 
 Pass `observe=events.append` to `run_council` to collect event dictionaries.
 For live rendering, pass a synchronous function that handles each event as it
-arrives. Sequence numbers start at one. A two-member run emits eleven events.
+arrives. Sequence numbers start at one. Two standard agents emit eleven events.
 
 | Stage | Payload beyond `seq` and `stage` |
 | --- | --- |

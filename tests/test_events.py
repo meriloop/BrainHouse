@@ -110,6 +110,31 @@ def test_reopened_episode_preserves_ranked_local_sources(tmp_path, observed):
         assert west.episode_sources(result["episodes"]["west"]) == []
 
 
+def test_legacy_agent_overrides_keep_old_call_contract(tmp_path):
+    class OldProposal(Agent):
+        def propose(self, task):
+            return "original"
+
+    class OldStorage(Agent):
+        def learn(self, text, kind="fact"):
+            return super().learn(text, kind)
+
+    def respond(stage, prompt):
+        return stage
+
+    house = House(tmp_path)
+    events = []
+    with (
+        OldProposal(house.apartment("east"), respond=respond) as east,
+        OldStorage(house.apartment("west"), respond=respond) as west,
+    ):
+        result = run_council("pilot", [east, west], arbitrate=respond, observe=events.append)
+        assert result["proposals"]["east"] == "original"
+        assert [e["agent"] for e in events if e["stage"] == "recall"] == ["west"]
+        for agent in (east, west):
+            assert agent.episode_sources(result["episodes"][agent.name]) is None
+
+
 def test_unknown_episode_sources_are_distinct_from_empty_recall(tmp_path):
     with Agent(House(tmp_path).apartment("east")) as agent:
         fact = agent.learn("pilot")

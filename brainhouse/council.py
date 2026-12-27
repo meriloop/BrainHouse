@@ -1,8 +1,22 @@
 """A synchronous council with explicit handoffs between stages."""
 
+import inspect
 import json
 from collections.abc import Callable
 from .agent import Agent, Respond
+
+
+def _accepts_keyword(method, name: str) -> bool:
+    """Check legacy overrides before invoking callbacks that may have side effects."""
+    try:
+        params = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind == p.VAR_KEYWORD
+        or (p.name == name and p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD))
+        for p in params.values()
+    )
 
 
 def run_council(
@@ -36,7 +50,12 @@ def run_council(
         emit("recall", agent=name, hits=hits)
 
     for a in agents:
-        answer = a.propose(task, on_recall=lambda hits, name=a.name: record_recall(name, hits))
+        if _accepts_keyword(a.propose, "on_recall"):
+            answer = a.propose(
+                task, on_recall=lambda hits, name=a.name: record_recall(name, hits)
+            )
+        else:
+            answer = a.propose(task)
         proposals[a.name] = answer
         emit("propose", agent=a.name, text=answer)
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
@@ -71,11 +90,13 @@ def run_council(
             "critiques_received": critiques[a.name],
             "synthesis": synthesis,
         }
-        saved[a.name] = a.learn(
-            json.dumps(episode, ensure_ascii=False),
-            kind="episode",
-            meta={"proposal_sources": sources[a.name]},
-        )
+        text = json.dumps(episode, ensure_ascii=False)
+        if a.name in sources and _accepts_keyword(a.learn, "meta"):
+            saved[a.name] = a.learn(
+                text, kind="episode", meta={"proposal_sources": sources[a.name]}
+            )
+        else:
+            saved[a.name] = a.learn(text, kind="episode")
     emit("saved", episodes=saved.copy())
     return {
         "proposals": proposals,
