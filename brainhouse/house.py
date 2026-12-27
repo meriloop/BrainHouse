@@ -33,7 +33,7 @@ class Apartment:
         """Resolve a path relative to this agent only."""
         p = (self._root / name).resolve()
         if self._root != p and self._root not in p.parents:
-            raise IsolationError(f"{self.tenant_id}: path {name!r} leaves the agent directory")
+            raise IsolationError("Requested path leaves the agent directory")
         return p
 
 
@@ -45,12 +45,15 @@ class House:
         (self.base / "apartments").mkdir(parents=True, exist_ok=True)
 
     def apartment(self, tenant_id: str) -> Apartment:
-        if not _TENANT_RE.fullmatch(tenant_id or ""):
-            raise IsolationError(f"invalid agent ID: {tenant_id!r}")
+        if not isinstance(tenant_id, str) or not _TENANT_RE.fullmatch(tenant_id):
+            raise IsolationError(
+                "Use 2–41 lowercase ASCII letters, digits, hyphens or underscores "
+                "for the agent ID, starting with a letter or digit"
+            )
         if tenant_id in {"con", "prn", "aux", "nul"} or re.fullmatch(
             r"(com|lpt)[1-9]", tenant_id
         ):
-            raise IsolationError(f"reserved device name: {tenant_id!r}")
+            raise IsolationError("Agent ID is a reserved device name")
         directory = self.base / "apartments" / tenant_id
         if directory.resolve() != directory:
             raise IsolationError("expected a regular agent directory")

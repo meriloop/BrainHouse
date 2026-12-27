@@ -19,6 +19,21 @@ def test_reject_invalid_names(house, name):
         house.apartment(name)
 
 
+def test_diagnostics_omit_supplied_names_and_paths(house):
+    marker = "synthetic-marker"
+    for value in [marker + " extra", [marker], marker.encode()]:
+        with pytest.raises(IsolationError) as problem:
+            house.apartment(value)
+        assert marker not in str(problem.value)
+    apartment = house.apartment(marker)
+    with pytest.raises(IsolationError) as problem:
+        apartment._path("../other/fixture.txt")
+    assert marker not in str(problem.value) and "fixture.txt" not in str(problem.value)
+    with Agent(apartment) as agent, pytest.raises(ValueError) as missing:
+        agent.ask("propose", "task")
+    assert marker not in str(missing.value)
+
+
 def test_paths(house):
     apt = house.apartment("alice")
     assert apt.skills_dir().is_dir()

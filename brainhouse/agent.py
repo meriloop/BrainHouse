@@ -58,7 +58,7 @@ class Agent:
 
     def ask(self, stage: str, task: str, *notes: str) -> str:
         if self.respond is None:
-            raise ValueError(f"{self.name} needs a response function")
+            raise ValueError("Agent needs a response function")
         return self.respond(stage, "\n".join([self.persona, task, *notes]))
 
     def close(self) -> None:
