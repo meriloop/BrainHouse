@@ -2,6 +2,7 @@
 
 from tempfile import TemporaryDirectory
 from . import Agent, House, run_council
+from ._cli import CommandParser, storage_errors
 
 
 def demo():
@@ -47,4 +48,6 @@ def demo():
 
 
 if __name__ == "__main__":
-    demo()
+    CommandParser("brainhouse", __doc__).parse_args()
+    with storage_errors():
+        demo()

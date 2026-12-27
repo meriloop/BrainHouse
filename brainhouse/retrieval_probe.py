@@ -1,6 +1,5 @@
 """Synthetic recall probes with fresh stores or a shared council history."""
 
-import argparse
 import json
 import os
 import re
@@ -12,6 +11,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from . import Agent, House, LocalEncoder, run_council
+from ._cli import CommandParser, storage_errors
 from .brain import Brain, _WORD
 from .pilot import Reviewer, decide
 from .semantic import Encoder
@@ -426,8 +426,8 @@ def lexical_sweep(*, corrections: bool = False) -> list[dict]:
     ]
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = CommandParser("brainhouse.retrieval_probe", __doc__)
     parser.add_argument(
         "--corrections", action="store_true", help="Also test explicit fact revisions"
     )
@@ -454,7 +454,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--routes", action="store_true", help="Test opposite directions offline"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.routes:
         if (
             args.words
@@ -463,28 +463,28 @@ if __name__ == "__main__":
             or args.lexical_sweep
             or args.word_overlap
         ):
-            parser.error("Run --routes as a standalone comparison")
+            parser.diagnostic("Run --routes as a standalone comparison")
         print(json.dumps(route_probe(), indent=2))
-        raise SystemExit
+        return
     if args.words and (args.lexical_sweep or args.word_overlap):
-        parser.error("--words cannot be combined with --lexical-sweep or --word-overlap")
+        parser.diagnostic("--words cannot be combined with --lexical-sweep or --word-overlap")
     if args.history:
         if args.corrections or args.lexical_sweep or args.word_overlap:
-            parser.error("Run --history as a standalone comparison")
+            parser.diagnostic("Run --history as a standalone comparison")
         print(
             json.dumps(
                 history_probe(lexical_mode="words" if args.words else "hashed"), indent=2
             )
         )
-        raise SystemExit
+        return
     if args.word_overlap:
         if args.corrections or args.lexical_sweep:
-            parser.error("Run --word-overlap as a standalone comparison")
+            parser.diagnostic("Run --word-overlap as a standalone comparison")
         print(json.dumps(word_overlap(), indent=2))
-        raise SystemExit
+        return
     if args.lexical_sweep:
         print(json.dumps(lexical_sweep(corrections=args.corrections), indent=2))
-        raise SystemExit
+        return
     report = {"baseline": probe()}
     if args.corrections:
         report["baseline_corrected"] = probe(corrections=True)
@@ -493,7 +493,7 @@ if __name__ == "__main__":
         if args.corrections:
             report["words_corrected"] = probe(lexical_mode="words", corrections=True)
         print(json.dumps(report, indent=2))
-        raise SystemExit
+        return
     directory = os.environ.get("BRAINHOUSE_ENCODER_DIR")
     if directory:
         encoder = LocalEncoder(directory)
@@ -505,3 +505,8 @@ if __name__ == "__main__":
                 report["baseline_corrected"], report["candidate_corrected"]
             )
     print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    with storage_errors():
+        main()

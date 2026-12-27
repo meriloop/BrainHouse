@@ -1,6 +1,5 @@
 """Paired pilot controls. Only --local can enable model requests, never cloud."""
 
-import argparse
 import json
 import re
 import sqlite3
@@ -13,6 +12,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from . import Agent, House, run_council
+from ._cli import CommandParser
 from .brain import Brain
 from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt, parse_wire_json
 from .pilot import MissingCapacity, Reviewer, decide
@@ -722,7 +722,7 @@ def _report(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = CommandParser("brainhouse.experiment", __doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--local", action="store_true", help="Use up to 128 local model calls")
     group.add_argument(
@@ -765,21 +765,21 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if args.vary_wording and not args.repeat_council:
-        parser.error("--vary-wording requires --repeat-council")
+        parser.diagnostic("--vary-wording requires --repeat-council")
     if args.measurements_first and not (args.compare_arbiters and args.local):
-        parser.error("--measurements-first requires --local and --compare-arbiters")
+        parser.diagnostic("--measurements-first requires --local and --compare-arbiters")
     if (args.compare_arbiters or args.omit_limit) and (
         args.studio_depth or args.planner_depth or args.repeat_council
     ):
-        parser.error("Offline sweeps run on their own")
+        parser.diagnostic("Offline sweeps run on their own")
     if args.revisions_only and not args.local:
-        parser.error("--revisions-only requires --local")
+        parser.diagnostic("--revisions-only requires --local")
     try:
         report = _report(args)
     except (OSError, sqlite3.DatabaseError, StorageSetupError):
-        parser.error("Temporary storage unavailable or cleanup failed")
+        parser.diagnostic("Temporary storage unavailable or cleanup failed")
     except ValueError as exc:
-        parser.error(str(exc))
+        parser.diagnostic(str(exc))
     print(json.dumps(report, indent=2))
 
 

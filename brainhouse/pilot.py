@@ -9,6 +9,7 @@ import re
 from tempfile import TemporaryDirectory
 
 from . import Agent, House, run_council
+from ._cli import CommandParser, storage_errors
 
 
 class MissingCapacity(ValueError):
@@ -59,6 +60,8 @@ def pilot(support: int, servers: int) -> dict:
 
 
 if __name__ == "__main__":
-    for seats in (12, 40):
-        result = pilot(support=seats, servers=25)
-        print(f"Support {seats} / Servers 25 -> {result['synthesis']}")
+    CommandParser("brainhouse.pilot", __doc__).parse_args()
+    with storage_errors():
+        for seats in (12, 40):
+            result = pilot(support=seats, servers=25)
+            print(f"Support {seats} / Servers 25 -> {result['synthesis']}")

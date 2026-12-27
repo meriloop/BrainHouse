@@ -14,6 +14,13 @@ Use synthetic examples and temporary directories. Keep tests offline and determi
 
 Keep keys, personal prompts, database files and local environment files out of commits and bug reports. Report reproducible issues with the Python version, operating system, steps, expected behavior and observed output.
 
+Use full option names with the packaged commands. For example, only
+`--local` enables a local model in the experiment. Shortened options such
+as `--l` are rejected. Use `--help` to list the supported arguments.
+Parsing errors omit the supplied arguments. The offline demos and retrieval
+probe also omit operating system paths and SQLite details on storage errors.
+This does not clear shell history or change exceptions raised by library calls.
+
 ## Release assets
 
 The mountain house cover was generated with AI. Its published PNG preserves the

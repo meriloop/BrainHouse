@@ -1,6 +1,5 @@
 """Loopback studio. Offline by default. Run with python -m brainhouse.studio."""
 
-import argparse
 import json
 import os
 import select
@@ -10,6 +9,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
+from ._cli import CommandParser
 from .model import PilotModel, ProviderError, parse_wire_json
 from .session import (
     EndOfRecording,
@@ -224,7 +224,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Run the local BrainHouse studio")
+    parser = CommandParser("brainhouse.studio", "Run the local BrainHouse studio")
     parser.add_argument("--mode", choices=("offline", "local", "cloud"), default="offline")
     parser.add_argument("--port", default="8765", help="Loopback port, 0 for a free port")
     args = parser.parse_args(argv)
@@ -234,15 +234,15 @@ def main(argv=None):
         and len(args.port) <= 5
         and int(args.port) <= 65535
     ):
-        parser.error("Choose a port from 0 to 65535")
+        parser.diagnostic("Choose a port from 0 to 65535")
     try:
         provider = PilotModel.configured(args.mode)
     except ValueError as exc:
-        parser.error(str(exc))
+        parser.diagnostic(str(exc))
     try:
         server = Studio(port=int(args.port), model=provider)
     except OSError:
-        parser.error("Cannot open the local port. Try --port 0 for a free port.")
+        parser.diagnostic("Cannot open the local port. Try --port 0 for a free port.")
     with server:
         print(f"BrainHouse Studio ({server.mode}) - http://{server.host}", flush=True)
         try:
