@@ -7,7 +7,15 @@ from contextlib import closing
 
 import pytest
 
-from brainhouse import Agent, House, RecallPolicy, StaleProposal, inspect_round, run_council
+from brainhouse import (
+    Agent,
+    House,
+    RecallPolicy,
+    StaleProposal,
+    inspect_round,
+    read_round_decision,
+    run_council,
+)
 from brainhouse.retrieval_probe import FACTS
 
 
@@ -87,6 +95,104 @@ def test_source_disappears_during_encoding(tmp_path, reinforce):
             assert [hit["id"] for hit in hits] == [independent]
 
 
+@pytest.mark.parametrize("separate_connection", [False, True])
+def test_read_round_decision_declines_a_change_during_inspection(
+    tmp_path, monkeypatch, separate_connection
+):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    key = uuid4()
+    with (
+        Agent(house.apartment("east")) as a,
+        Agent(house.apartment("west")) as b,
+        Agent(a.home) as other,
+    ):
+        for agent in (a, b):
+            fact = agent.learn("pilot fact")
+            agent.learn(
+                '{"task":"pilot","synthesis":"0"}',
+                "episode",
+                round_id=key,
+                meta={"proposal_sources": [{"id": fact, "score": 1}]},
+            )
+        assert read_round_decision(key, [a, b], expected_task="pilot") == "0"
+        read = b.read_episode
+
+        def change_after_first_copy(episode):
+            writer = other if separate_connection else a
+            writer.retire_episode(writer.episode_for_round(key))
+            return read(episode)
+
+        monkeypatch.setattr(b, "read_episode", change_after_first_copy)
+        assert read_round_decision(key, [a, b], expected_task="pilot") is None
+
+
+def test_read_round_decision_does_not_fall_back_after_partial_update(tmp_path):
+    from uuid import uuid4
+
+    from brainhouse.pilot import Reviewer, decide
+
+    home = House(tmp_path)
+    original, updated = uuid4(), uuid4()
+    task = "Pilot capacity"
+
+    def interrupt(name, key):
+        raise RuntimeError("Interrupted after first receipt")
+
+    with (
+        Agent(home.apartment("support"), respond=Reviewer()) as a,
+        Agent(home.apartment("servers"), respond=Reviewer()) as b,
+    ):
+        old = a.learn("Pilot capacity: 12")
+        b.learn("Pilot capacity: 25")
+        run_council(task, [a, b], arbitrate=decide, round_id=original)
+        assert read_round_decision(original, [a, b], expected_task=task) == "Invite 12 users."
+        assert read_round_decision(original, [a, b], expected_task="Other") is None
+        a.correct_fact(old, "Pilot capacity: 3")
+        with pytest.raises(RuntimeError, match="Interrupted"):
+            run_council(task, [a, b], arbitrate=decide, round_id=updated, on_episode=interrupt)
+
+    with Agent(a.home) as east, Agent(b.home) as west:
+        for agent in (east, west):
+            agent.brain.db.execute("PRAGMA query_only=ON")
+        assert west.episode_for_round(updated) is None
+        assert east.episode_for_round(updated) is not None
+        assert west.recall(task, kinds=("episode",), reinforce=False)
+        for key in (original, updated, uuid4()):
+            assert read_round_decision(key, [east, west], expected_task=task) is None
+
+
+@pytest.mark.parametrize(
+    "defect", ["untracked", "empty", "conflict", "task", "blank", "invalid", "retired"]
+)
+def test_read_round_decision_requires_agreement_and_current_sources(tmp_path, defect):
+    from uuid import uuid4
+
+    key = uuid4()
+    house = House(tmp_path)
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+        for agent in (a, b):
+            fact = agent.learn("pilot fact")
+            meta = {"proposal_sources": [{"id": fact, "score": 1}]}
+            text = {"task": "pilot", "synthesis": " " if defect == "blank" else "0"}
+            if agent is b:
+                if defect == "untracked":
+                    meta = None
+                elif defect == "empty":
+                    meta = {"proposal_sources": []}
+                elif defect == "conflict":
+                    text["synthesis"] = "1"
+                elif defect == "task":
+                    text["task"] = "another pilot"
+                elif defect == "invalid":
+                    del text["synthesis"]
+            episode = agent.learn(json.dumps(text), "episode", round_id=key, meta=meta)
+        if defect == "retired":
+            b.retire_episode(episode)
+        assert read_round_decision(key, [a, b], expected_task="pilot") is None
+
+
 @pytest.mark.parametrize("facts_only", [False, True])
 def test_inspect_round_after_delayed_peer_retirement(tmp_path, facts_only):
     from uuid import uuid4
@@ -133,6 +239,9 @@ def test_inspect_round_after_delayed_peer_retirement(tmp_path, facts_only):
         assert (
             bool(west.recall("Pilot capacity", kinds=("episode",), reinforce=False))
             == facts_only
+        )
+        assert read_round_decision(second, [east, west], expected_task="Pilot capacity") == (
+            "Invite 3 users." if facts_only else None
         )
         for text in (str(second), second.hex, "Invite", "Pilot capacity"):
             assert text not in json.dumps(report)

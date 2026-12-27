@@ -482,6 +482,50 @@ when facts alone suffice. The [TRACE study](https://arxiv.org/abs/2609.33517)
 motivates checking both retention and withdrawal when an agent returns.
 This example uses explicit local references and a manual withdrawal.
 
+### Read a decision for a known round
+
+Use `read_round_decision` when the application has a trusted record of the
+round it needs, the exact task and the original roster. Store the new key
+before starting the next council. If a write stops halfway, keep that key
+as the pending round. Looking up the previous key could return an older
+decision that still has valid local evidence.
+
+```python
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+from brainhouse import Agent, House, read_round_decision, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    key = uuid4()
+    task = "Pilot capacity"
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+    ):
+        members = [support, servers]
+        fact = support.learn("Pilot capacity: 12")
+        servers.learn("Pilot capacity: 25")
+        run_council(task, members, arbitrate=decide, round_id=key)
+        assert read_round_decision(key, members, expected_task=task) == "Invite 12 users."
+        support.correct_fact(fact, "Pilot capacity: 3")
+        assert read_round_decision(key, members, expected_task=task) is None
+```
+
+The function returns only the agreed, nonblank synthesis. All copies must
+match the expected task and have `current` status. Missing, inconsistent or
+withdrawn evidence returns `None`. Use `inspect_round` for diagnostics.
+Invalid arguments, open transactions and database errors still raise.
+Reading never invokes responders, searches for an alternative or changes
+weights. The application must supply the round key. Random UUIDs have no
+chronological order.
+
+The reader compares SQLite change counters on each connection before and
+after inspecting the copies. A detected write, even to an unrelated record,
+can cause a conservative refusal. The check gives no lock across stores.
+Serialize decisions with writes if the result must remain valid during use.
+
 ## Observe a live session
 
 Pass `observe=events.append` to `run_council` to collect event dictionaries.

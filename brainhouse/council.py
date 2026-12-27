@@ -23,8 +23,37 @@ def _members(agents):
 
 def inspect_round(round_id: UUID, agents: list[Agent]) -> dict:
     """Compare local receipts without returning text, changing memory or invoking agents."""
-    _round_key(round_id)
+    report, _, _ = _inspect_round(round_id, _members(agents))
+    return report
+
+
+def _store_versions(members):
+    # data_version covers commits from other connections. total_changes covers
+    # writes through this connection, including writes that later roll back.
+    versions = []
+    for _, agent in members:
+        db = agent.brain.db
+        versions.append((db, db.total_changes, db.execute("PRAGMA data_version").fetchone()[0]))
+    return versions
+
+
+def read_round_decision(
+    round_id: UUID, agents: list[Agent], *, expected_task: str
+) -> str | None:
+    """Read the agreed synthesis for one externally selected round, or decline reuse."""
+    task = _plain_text(expected_task, "expected task")
     members = _members(agents)
+    before = _store_versions(members)
+    report, saved_task, synthesis = _inspect_round(round_id, members)
+    if saved_task != task or not synthesis or not synthesis.strip():
+        return None
+    if not all(row["status"] == "current" for row in report["participants"].values()):
+        return None
+    return synthesis if before == _store_versions(members) else None
+
+
+def _inspect_round(round_id, members):
+    _round_key(round_id)
     participants = {}
     tasks, decisions = [], []
     for name, agent in members:
@@ -60,11 +89,14 @@ def inspect_round(round_id: UUID, agents: list[Agent]) -> dict:
         else:
             row["status"] = "current"
     complete = len(tasks) == len(members)
-    return {
+    report = {
         "participants": participants,
         "same_task": len(set(tasks)) == 1 if complete else None,
         "same_synthesis": len(set(decisions)) == 1 if complete else None,
     }
+    task = tasks[0] if report["same_task"] else None
+    synthesis = decisions[0] if report["same_synthesis"] else None
+    return report, task, synthesis
 
 
 def _accepts_keyword(method, name: str) -> bool:
