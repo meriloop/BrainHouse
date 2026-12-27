@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 
 from . import Agent, House, run_council
+from ._json import parse_wire_json
 from .brain import Brain
 from .model import ModelReviewer, PilotModel, decision_prompt
 from .pilot import Reviewer, decide
@@ -63,7 +64,7 @@ def _temporary_house(stack: ExitStack) -> House:
 
 
 class SourceMismatch(ValueError):
-    """Stored proposal references could not be confirmed."""
+    """Stored episode or proposal references could not be confirmed."""
 
 
 class RecordedModel:
@@ -167,27 +168,57 @@ def session(
             raise StorageSetupError("Temporary storage unavailable") from None
         sources = {a.name: seed_memory(a.brain, a.name, limits[a.name]) for a in agents}
         recalled = {}
+        revisions = {}
+        reviews = {name: [] for name in limits}
+        decision = None
 
         def observe(event):
-            if event["stage"] == "recall":
+            nonlocal decision
+            stage = event["stage"]
+            if stage == "recall":
                 recalled[event["agent"]] = [hit.copy() for hit in event["hits"]]
-            if event["stage"] == "saved":
-                for agent in agents:
-                    try:
-                        stored = agent.episode_sources(event["episodes"][agent.name])
-                    except ValueError:
-                        raise SourceMismatch("Invalid saved sources") from None
-                    if stored != recalled[agent.name]:
-                        raise SourceMismatch("Saved sources differ from proposal recall")
-            if event["stage"] == "task":
+            elif stage == "critique":
+                reviews[event["target"]].append(f"{event['agent']}: {event['text']}")
+            elif stage == "revise":
+                revisions[event["agent"]] = event["text"]
+            elif stage == "synthesize":
+                decision = event["text"]
+            if stage == "task":
                 event.update(
                     schema=1,
                     mode=model.mode if model else "offline",
                     sources=sources,
                     limits=limits.copy(),
                 )
-            if event["stage"] in ("task", "recall", "saved"):
+            if stage in ("task", "recall", "saved"):
                 event["memory"] = {a.name: _snapshot(a) for a in agents}
+            if stage == "saved":
+                for agent in agents:
+                    name = agent.name
+                    key = event["episodes"][name]
+                    # Check exactly the text that the browser will display and export.
+                    nodes = event["memory"][name]["nodes"]
+                    episodes = [n for n in nodes if n["kind"] == "episode"]
+                    if (
+                        len(episodes) != 1
+                        or episodes[0]["id"] != key
+                        or not isinstance(episodes[0]["text"], str)
+                    ):
+                        raise SourceMismatch("Unexpected episode in saved memory")
+                    try:
+                        stored = agent.episode_sources(key)
+                        content = parse_wire_json(episodes[0]["text"])
+                    except (TypeError, ValueError, RecursionError):
+                        raise SourceMismatch("Invalid saved episode") from None
+                    if stored != recalled[name]:
+                        raise SourceMismatch("Saved sources differ from proposal recall")
+                    if content != {
+                        "task": TASK,
+                        "my_final": revisions[name],
+                        "critiques_received": reviews[name],
+                        "synthesis": decision,
+                    }:
+                        raise SourceMismatch("Saved episode differs from discussion")
             publish(event)
 
         def arbitrate(stage, prompt):

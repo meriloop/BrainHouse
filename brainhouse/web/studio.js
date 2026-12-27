@@ -97,9 +97,21 @@ function draw(animate = false) {
       const title = document.createElement("small");
       title.textContent = (frames[0].sources[name][selected] || "Council episode") +
         " · Energy "+node.energy.toFixed(2)+(hit?" · Recalled · Score "+hit.score:"");
-      const text = node.kind === "episode" ? JSON.parse(node.text).synthesis : node.text;
-      $("details").replaceChildren(title,document.createElement("br"),text);
-      if (node.kind === "episode") {
+      const episode = node.kind === "episode" ? JSON.parse(node.text) : null;
+      $("details").replaceChildren(title,document.createElement("br"),episode?.synthesis ?? node.text);
+      if (episode) {
+        const savedLine = (label, message) => {
+          const line = document.createElement("div"), heading = document.createElement("b");
+          heading.textContent = label+" · ";
+          line.append(heading,message.replace(/ cap=\d+$/, ""));
+          $("details").append(line);
+        };
+        for (const review of episode.critiques_received) {
+          const split = review.indexOf(": ");
+          const peer = review.slice(0,split);
+          savedLine("Review from "+(peer === "support" ? "Support" : "Servers"),review.slice(split+2));
+        }
+        savedLine((name === "support" ? "Support" : "Servers")+" revision",episode.my_final);
         const trace = document.createElement("div");
         trace.append("Dotted · recalled before proposal: ");
         for (const source of hits) {
@@ -365,7 +377,7 @@ $("controls").onsubmit=async e=>{
           return state("Storage error");
         }
         if(frame.code==="sources") {
-          $("notice").textContent="Saved sources could not be verified. Export JSON keeps the discussion and decision.";
+          $("notice").textContent="Saved decision or sources could not be verified. Export JSON keeps the discussion and decision.";
           return state("Source mismatch");
         }
         if(frame.code==="provider") {

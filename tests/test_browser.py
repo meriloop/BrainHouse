@@ -566,6 +566,9 @@ def test_pilot_round_trip(studio_page):
     page.select_option("#agent", "servers")
     page.locator("#graph g").last.press("Enter")
     expect(page.locator("#details")).to_contain_text("Council episode")
+    expect(page.locator("#details")).to_contain_text("Review from Support")
+    expect(page.locator("#details")).to_contain_text("Servers revision")
+    expect(page.locator("#details")).not_to_contain_text("cap=")
     expect(page.locator("#graph .trace")).to_have_count(5)
     page.locator("#details button").first.click()
     expect(page.locator("#graph .trace")).to_have_count(0)
@@ -870,6 +873,23 @@ def test_replay_preserves_over_capacity_decision(studio_page):
     page.set_viewport_size({"width": 360, "height": 760})
     expect(page.locator("#mode")).to_be_visible()
     expect(page.locator("#origin")).to_be_visible()
+    for team, peer, review, revision in (
+        ("Support", "Servers", 16, 14),
+        ("Servers", "Support", 14, 17),
+    ):
+        page.select_option("#agent", team.lower())
+        page.locator("#graph g").last.press("Enter")
+        details = page.locator("#details")
+        expect(details).to_contain_text("Invite 14 users.")
+        expect(details).to_contain_text(
+            f"Review from {peer} · My recommended upper bound is {review}"
+        )
+        expect(details).to_contain_text(f"{team} revision · My revised position is {revision}")
+        expect(details.locator("button")).to_have_count(5)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#seek").press("ArrowLeft")
+    expect(page.locator("#details")).not_to_contain_text("Review from")
+    page.locator("#seek").press("End")
     page.locator("#feed button", has_text="Support 12").click()
     expect(page.locator("#details")).to_contain_text("Pilot capacity: 12")
     expect(page.locator("#details")).to_be_in_viewport()

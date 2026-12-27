@@ -33,6 +33,7 @@ g:hover circle,g:focus circle,.chosen circle{stroke-width:5}
 text{fill:var(--ink);font:bold 13px monospace;text-anchor:middle}
 #details,#legend,#feed p{color:var(--muted);font-size:14px}
 #details{margin-top:12px;overflow-wrap:anywhere;min-height:80px}
+#details b{color:var(--ink);font-weight:600}
 #legend{font-size:12px}
 #feed{height:410px;overflow:auto;padding-right:10px}
 .entry{padding:13px 0;border-bottom:1px solid var(--line);animation:enter .25s ease-out}

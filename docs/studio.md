@@ -44,8 +44,11 @@ entire recording even if playback is paused.
    Under the council's decision, **Measured limits** links to the two original
    capacity records, even if a model proposed a different number. Editing the
    next run's inputs leaves these links unchanged.
-4. Select the **Decision** node after the final save. Its buttons revisit the records recalled
-   before the proposal. Retrieval alone does not establish that a record influenced
+4. Select the **Decision** node after the final save. It shows the shared
+   decision, the review received from the other agent and the selected
+   agent's own revision. These fields come from the saved episode. Switch
+   agents and select **Decision** again to compare their copies. The numbered
+   buttons revisit the records recalled before the proposal. Retrieval alone does not establish that a record influenced
    the outcome. The offline rules use the numeric capacity record.
 5. Raise Support to 40 and run again. The binding constraint moves to Servers.
    Each run starts from a fresh pair of stores. The delay between events is for reading,
@@ -60,7 +63,11 @@ graph. This leaves the replay position and exported events unchanged.
 In the [recorded pilot](pilot-over-capacity.json), Servers proposed 20
 against a measured 25 at step 5. At step 6 Support recommended 14 against
 its own limit of 12. The final decision also exceeded capacity by two.
-These comparisons locate discrepancies in public replies. They cannot
+In the Servers decision node, **Review from Support** shows 14 and
+**Servers revision** shows 17. In the Support copy, the review from
+Servers shows 16 and the revision shows 14. Both copies record the same
+final count of 14. The differences shown above the timeline are calculated
+from the replies and limits. They cannot
 establish what caused the final decision.
 
 For a fact, **Similarity** lists its neighbors from highest to lowest cosine
@@ -95,7 +102,9 @@ back on a complete recording does not make it partial.
 
 Before confirming a save, Studio reads both episodes back from SQLite and
 compares the record IDs, order and scores with each agent's original recall.
-If either list differs or contains invalid references, Studio reports
+It also checks each saved task, received review, revision and shared
+decision against the discussion before sending the final graph. If a
+record differs or its source references are invalid, Studio reports
 **Source mismatch** and withholds the save event. Export keeps the public
 events through the decision. The warning itself stays out of the recording.
 

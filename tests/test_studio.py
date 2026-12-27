@@ -164,6 +164,33 @@ def test_unconfirmed_save_on_changed_sources(monkeypatch, team, change):
     assert all(event["stage"] != "saved" for event in frames)
 
 
+@pytest.mark.parametrize("team", ["support", "servers"])
+@pytest.mark.parametrize(
+    "field", ["task", "synthesis", "my_final", "critiques_received", "extra", "duplicate"]
+)
+def test_unconfirmed_save_on_changed_episode(monkeypatch, team, field):
+    learn = Agent.learn
+
+    def altered(agent, text, kind="fact", *, meta=None):
+        if agent.name == team and kind == "episode":
+            episode = json.loads(text)
+            if field == "duplicate":
+                text = '{"task":"discard-me",' + text[1:]
+            else:
+                episode[field] = (
+                    ["discard-me"] if field == "critiques_received" else "discard-me"
+                )
+                text = json.dumps(episode)
+        return learn(agent, text, kind, meta=meta)
+
+    monkeypatch.setattr(Agent, "learn", altered)
+    frames = []
+    with pytest.raises(SourceMismatch) as exc:
+        session(12, 25, frames.append)
+    assert len(frames) == 10 and frames[-1]["stage"] == "synthesize"
+    assert "discard-me" not in json.dumps(frames) + str(exc.value)
+
+
 def test_studio_loopback():
     with Studio(0, interval=0) as server:
         thread = Thread(target=server.serve_forever, args=(0.01,))
