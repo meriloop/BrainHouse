@@ -80,9 +80,15 @@ be created, no new timeline exists. **Export JSON** still refers to the
 previous timeline, if any. Check the displayed limits before exporting.
 Studio omits local paths and database error text from the file.
 
-**Stop** disconnects the live stream or pauses playback. The slider shows the graph
-as of the selected event. **Export JSON** saves the entire captured sequence, including
-events after the slider position. Stopped runs may contain only a prefix.
+**Stop** disconnects the live stream. **Replay** starts the captured sequence
+from the beginning. During playback, choose **Pause** to inspect a record.
+Use the slider to view the graph at an earlier event, then select **Resume**
+to continue from there. Move the slider to the last event to replay from the
+beginning. Scrolling up in the discussion keeps your place while events
+arrive. Scroll back to the bottom to follow new entries.
+
+**Export JSON** saves the entire captured sequence, including events after
+the slider position. Stopped runs may contain only a prefix.
 
 **Open JSON** accepts schema 1 pilot exports up to and including 256 KiB.
 The browser rejects larger files, unsupported schemas and duplicate field

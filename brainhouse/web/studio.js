@@ -190,6 +190,9 @@ function render(n) {
   $("count").textContent=n+" / "+frames.length;
   $("seek").max=Math.max(1,frames.length);
   $("seek").value=n;
+  const current = frames[n-1];
+  $("seek").setAttribute("aria-valuetext",
+    [n+" of "+frames.length, labels[current.stage], current.agent].filter(Boolean).join(" · "));
   $("guide").hidden = n > 0;
   const feed=$("feed");
   while(feed.childElementCount>n) feed.lastChild.remove();
@@ -213,7 +216,7 @@ function render(n) {
     }
     feed.append(row);
   }
-  if(!feed.contains(document.activeElement) && (follow || n<=1 || !controller)) {
+  if(!feed.contains(document.activeElement) && follow) {
     feed.scrollTop=feed.scrollHeight;
   }
   draw(true);
@@ -250,6 +253,8 @@ function state(message,busy=false) {
     " · Partial · Save unconfirmed" : " · Partial";
   for(const id of ["run","support","servers","open","file"]) $(id).disabled=busy;
   $("stop").disabled=!busy;
+  $("stop").textContent=message==="Replay" ? "Pause" : "Stop";
+  $("replay").textContent=!busy && cursor<frames.length ? "Resume" : "Replay";
   for(const id of ["seek","replay","save"]) $(id).disabled=busy || !frames.length;
 }
 
@@ -319,9 +324,17 @@ $("stop").onclick=()=>{
   if(controller) controller.abort();
   else {clearInterval(timer); state("Paused");}
 };
-$("seek").oninput=()=>{render(+$("seek").value);state("Review");};
+$("seek").oninput=()=>{
+  follow=true;
+  render(+$("seek").value);
+  state("Review");
+};
 $("replay").onclick=()=>{
-  state("Replay",true); render(1);
+  if(cursor===frames.length) {
+    follow=true;
+    render(1);
+  }
+  state("Replay",true);
   if(frames.length===1) return state("Replay ended");
   timer=setInterval(()=>{
     render(cursor+1);

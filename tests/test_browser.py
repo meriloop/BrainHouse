@@ -527,6 +527,42 @@ def test_recorded_model_import_without_provider(studio_page):
         )
 
 
+def test_resume_from_seek_and_preserve_reading_position(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    posts = []
+    page.on("request", lambda r: posts.append(r.method) if r.method == "POST" else None)
+    for _ in range(4):
+        page.locator("#seek").press("ArrowLeft")
+    expect(page.locator("#count")).to_have_text("7 / 11")
+    expect(page.locator("#seek")).to_have_attribute(
+        "aria-valuetext", "7 of 11 · Review · servers"
+    )
+    expect(page.locator("#replay")).to_have_text("Resume")
+    feed = page.locator("#feed")
+    assert feed.evaluate("el => el.scrollTop > 0")
+    feed.evaluate("el => el.scrollTop = 0")
+    page.click("#replay")
+    expect(page.locator("#stop")).to_have_text("Pause")
+    expect(page.locator("#count")).to_have_text("8 / 11")
+    page.click("#stop")
+    expect(page.locator("#status")).to_have_text("Paused")
+    assert feed.evaluate("el => el.scrollTop") == 0
+    page.click("#replay")
+    expect(page.locator("#count")).to_have_text("9 / 11")
+    expect(page.locator("#status")).to_have_text("Replay ended")
+    expect(page.locator("#decision")).to_have_text("14")
+    expect(page.locator("#replay")).to_have_text("Replay")
+    page.click("#replay")
+    expect(page.locator("#count")).to_have_text("1 / 11")
+    page.click("#stop")
+    assert not posts
+
+
 def test_replay_preserves_over_capacity_decision(studio_page):
     from playwright.sync_api import expect
 
