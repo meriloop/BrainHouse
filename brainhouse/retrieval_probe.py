@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from . import Agent, House, LocalEncoder, RecallPolicy, read_round_decision, run_council
 from ._cli import CommandParser, storage_errors
-from .brain import Brain, _WORD
+from .brain import Brain, _tokens
 from .pilot import Reviewer, decide
 from .semantic import Encoder
 from .session import seed_memory
@@ -102,10 +102,8 @@ def _compare_overlap(facts, queries):
         with closing(Brain(Path(":memory:"))) as brain:
             labels = {brain.add(text, "fact"): label for label, text in facts.items()}
             hits = brain.recall(query, k=len(labels), reinforce=False)
-        words = {w.lower() for w in _WORD.findall(query)}
-        filtered = [
-            hit for hit in hits if any(w.lower() in words for w in _WORD.findall(hit["text"]))
-        ]
+        words = set(_tokens(query))
+        filtered = [hit for hit in hits if any(w in words for w in _tokens(hit["text"]))]
         cases.append(
             {
                 "query": query,

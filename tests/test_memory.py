@@ -28,6 +28,64 @@ def test_sparse_scan_preserves_signed_cosine_and_legacy_dimensions():
                 assert compare(candidate) == cos(vector, candidate)
 
 
+@pytest.mark.parametrize("mode", ["hashed", "words"])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_equivalent_unicode_spelling_in_recall(house, mode, fallback):
+    from unicodedata import normalize
+
+    def unavailable(_):
+        raise ValueError
+
+    with Agent(
+        house.apartment("reader"),
+        lexical_mode=mode,
+        lexical_floor=0.99,
+        encoder=unavailable if fallback else None,
+    ) as agent:
+        for word in (
+            "caf\u00e9",
+            "ma\u00f1ana",
+            "über",
+            "año",
+            "r\u00e9sum\u00e9",
+            "\u00e9t\u00e9",
+        ):
+            expanded = normalize("NFD", word)
+            assert expanded != word
+            key = agent.learn(word)
+            assert agent.recall(expanded, reinforce=False)[0]["id"] == key
+            second = agent.learn(expanded)
+            for query in (word, expanded):
+                hits = agent.recall(query, reinforce=False)
+                assert [(r["id"], r["text"], r["score"]) for r in hits] == [
+                    (key, word, 1.0),
+                    (second, expanded, 1.0),
+                ]
+        assert not agent.recall("cafe", reinforce=False)
+
+
+def test_decomposed_legacy_vector_is_read_without_rewriting(house):
+    from brainhouse.brain import embed
+
+    home = house.apartment("reader")
+    original = "cafe\u0301"
+    with Agent(home) as writer:
+        key = writer.learn(original)
+        # Earlier tokenization dropped the combining acute accent.
+        stored = json.dumps(embed("cafe"))
+        with writer.brain.db as db:
+            db.execute("UPDATE nodes SET vec=? WHERE id=?", (stored, key))
+    with Agent(home) as reader:
+        assert reader.recall("caf\u00e9", reinforce=False)[0]["text"] == original
+        current = reader.learn("caf\u00e9")
+        assert reader.brain.db.execute(
+            "SELECT confidence FROM edges WHERE src=? AND dst=?", (current, key)
+        ).fetchone() == (1.0,)
+        assert reader.brain.db.execute(
+            "SELECT text,vec,energy FROM nodes WHERE id=?", (key,)
+        ).fetchone() == (original, stored, 1.0)
+
+
 def test_graph_and_retrieval_match_full_dot_products(house, monkeypatch):
     import brainhouse.brain as storage
 

@@ -9,6 +9,7 @@ import operator
 import re
 import sqlite3
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -26,15 +27,26 @@ SHADOW_EDGE = 0.35
 _WORD = re.compile(r"[\w']+", re.UNICODE)
 
 
+def _tokens(text: str) -> list[str]:
+    return [word.lower() for word in _WORD.findall(unicodedata.normalize("NFC", text))]
+
+
 def embed(text: str) -> list[float]:
     """Hash tokens and adjacent pairs into a normalized vector."""
     v = [0.0] * DIM
-    words = [w.lower() for w in _WORD.findall(text)]
+    words = _tokens(text)
     for tok in words + [f"{a}_{b}" for a, b in zip(words, words[1:])]:
         h = int.from_bytes(hashlib.blake2b(tok.encode(), digest_size=4).digest(), "big")
         v[h % DIM] += 1.0 if (h // DIM) & 1 else -1.0
     n = math.sqrt(sum(x * x for x in v)) or 1.0
     return [x / n for x in v]
+
+
+def _stored_hash(text: str, raw: str) -> list[float]:
+    # Old vectors may have lost combining marks. Keep historical rows intact.
+    if not unicodedata.is_normalized("NFC", text):
+        return embed(text)
+    return json.loads(raw)
 
 
 def cos(a: list[float], b: list[float]) -> float:
@@ -54,7 +66,7 @@ def _compare_hashes(vector: list[float]) -> Callable[[list[float]], float]:
 
 
 def _word_vector(text: str) -> dict[str, float]:
-    counts = Counter(word.lower() for word in _WORD.findall(text))
+    counts = Counter(_tokens(text))
     norm = math.sqrt(sum(n * n for n in counts.values()))
     return {word: n / norm for word, n in counts.items()}
 
@@ -494,14 +506,14 @@ class Brain:
         if nid in outdated:
             return
         compare = _compare_hashes(vec)
-        for oid, ovec in self.db.execute(
-            """SELECT id, vec FROM nodes WHERE id != ?
+        for oid, text, ovec in self.db.execute(
+            """SELECT id, text, vec FROM nodes WHERE id != ?
                AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
             (nid,),
         ):
             if oid in outdated:
                 continue
-            c = compare(json.loads(ovec))
+            c = compare(_stored_hash(text, ovec))
             if c >= SHADOW_EDGE:
                 self.db.execute(
                     "INSERT OR IGNORE INTO edges(src,dst,confidence,shadow) VALUES(?,?,?,?)",
@@ -566,7 +578,7 @@ class Brain:
                 similarities = [_word_similarity(words, r[2]) for r in rows]
             else:
                 compare = _compare_hashes(embed(query))
-                similarities = [compare(json.loads(r[3])) for r in rows]
+                similarities = [compare(_stored_hash(r[2], r[3])) for r in rows]
         else:
             self.last_retrieval = "semantic"
 

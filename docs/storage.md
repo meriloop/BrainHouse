@@ -19,6 +19,15 @@ Each Agent owns a SQLite connection. Use a context manager or call `close()`. Op
 2. Scan the selected agent’s nodes. Rank by cosine similarity multiplied by a factor derived from each node’s energy. Discard scores at or below 0.05.
 3. Return up to five matches by default, with ID, kind, text and score. By default, each returned node gains 0.1 energy. Reading changes future rankings.
 
+Both lexical modes apply Unicode NFC before splitting queries and records
+into words. For example, a precomposed letter in “über” matches the same
+letter entered as a base character and a combining mark. Accents still
+matter. The original text is preserved in storage, returned hits and
+prompts. For records outside NFC, hashed search and new similarity links
+recompute the vector from the text in memory so older stores work without
+a migration. Existing vectors and links are left intact. An optional
+semantic encoder receives the original text.
+
 For a word-frequency search, open `Agent(home, lexical_mode="words")`.
 This computes cosine similarity directly from counts of lowercased words
 at query time. It ignores word order and drops adjacent pairs. Words must
@@ -167,7 +176,9 @@ Inspect `agent.brain.last_retrieval` after each query.
 | `none` | Empty query, no eligible records or no requested hits |
 | `lexical` | Standard hashing, no encoder configured |
 | `semantic` | Complete encoder batch, possibly no qualifying hits |
-| `lexical-fallback` | Encoder unavailable or invalid batch, whole query reranked lexically |
+| `lexical-fallback` | Encoder unavailable or invalid batch, whole query reranked with hashes |
+| `words` | Word frequencies, no encoder configured |
+| `words-fallback` | Encoder unavailable or invalid batch, whole query reranked by word frequency |
 
 A failed batch clears the document cache. The next query retries the encoder.
 An empty result from a working encoder stays empty. Only returned hits gain energy.
