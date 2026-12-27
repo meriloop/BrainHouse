@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
 from .model import PilotModel, ProviderError
-from .session import session
+from .session import EndOfRecording, RecordedModel, session
 
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -82,7 +82,17 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 128:
                 raise ValueError
             body = json.loads(self.rfile.read(size))
-            if not isinstance(body, dict) or set(body) != {"support", "servers"}:
+            recording = None
+            if not isinstance(body, dict):
+                raise ValueError
+            if self.path == "/reference" and set(body) == {
+                "support",
+                "servers",
+                "mode",
+                "counts",
+            }:
+                recording = RecordedModel(body.pop("mode"), body.pop("counts"))
+            if set(body) != {"support", "servers"}:
                 raise ValueError
             if any(type(n) is not int or not 0 <= n <= 999 for n in body.values()):
                 raise ValueError
@@ -92,10 +102,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(409)
         try:
             if self.path == "/reference":
-                # Only the two numeric limits cross the browser boundary. Always
-                # regenerate with local rules, independent of any model settings.
+                # Never involve the configured provider when reopening a file.
                 frames = []
-                session(**body, publish=frames.append)
+                try:
+                    session(**body, publish=frames.append, model=recording)
+                except EndOfRecording:
+                    pass
                 self.headers_for("application/json")
                 self.wfile.write(json.dumps(frames).encode())
             else:

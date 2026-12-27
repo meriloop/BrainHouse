@@ -16,6 +16,28 @@ SOURCES = {
 }
 
 
+class EndOfRecording(Exception):
+    """A stopped pilot may contain fewer than seven public decisions."""
+
+
+class RecordedModel:
+    """Reconstruct only numeric handoffs. This class has no provider connection."""
+
+    def __init__(self, mode: str, counts: list[int]):
+        if mode not in ("local", "cloud") or not isinstance(counts, list) or len(counts) > 7:
+            raise ValueError("Invalid recording")
+        if any(type(n) is not int or not 0 <= n <= 999 for n in counts):
+            raise ValueError("Invalid recorded decision")
+        self.mode = mode
+        self._counts = iter(tuple(counts))
+
+    def count(self, stage: str, prompt: str) -> int:
+        try:
+            return next(self._counts)
+        except StopIteration:
+            raise EndOfRecording from None
+
+
 def _snapshot(agent: Agent) -> dict:
     # Only for the disposable demo house. Never expose arbitrary apartment contents.
     db = agent.brain.db
@@ -63,7 +85,6 @@ class PilotReviewer(Reviewer):
 
 
 def _decision(stage: str, prompt: str) -> str:
-
     positions = json.loads(prompt.splitlines()[-1])
     caps = {team: text.split()[-1] for team, text in positions.items()}
     return decide(stage, json.dumps(caps))
@@ -74,7 +95,7 @@ def session(
     servers: int,
     publish: Callable[[dict], None],
     *,
-    model: PilotModel | None = None,
+    model: PilotModel | RecordedModel | None = None,
 ) -> dict:
     """Synchronously publish detached frames. Raising in publish stops the run."""
     limits = {"support": support, "servers": servers}

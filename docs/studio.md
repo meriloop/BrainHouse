@@ -23,12 +23,20 @@ to the IPv4 loopback address and accepts one pilot at a time.
 as of the selected event. **Export JSON** saves the entire captured sequence, including
 events after the slider position. Stopped runs may contain only a prefix.
 
-**Open JSON** accepts offline pilot exports up to 256 KiB. The browser sends only
-the two integer limits to the local reference endpoint. It compares all parsed events
-against a fresh deterministic run, including node weights, links and replies. A matching
-prefix is marked partial. On a mismatch the current timeline stays intact. This checks
-reproducibility with the installed rules, not authorship or the origin of a file.
-No arbitrary database, prompt, or provider settings can be loaded from an export.
+**Open JSON** accepts pilot exports up to 256 KiB. For an offline run the browser
+sends the two limits to the loopback reference endpoint. For a model run it also
+sends the mode label and up to seven recorded numbers. No prompt, file path,
+provider configuration or arbitrary reply text is sent. Opening an export never
+calls a model.
+
+The browser compares every parsed event with a local reconstruction, including
+the agent, order, graph, scores and public messages. A matching prefix is marked
+partial. On mismatch the current timeline stays intact.
+
+- **Verified** means the offline rules reproduced the events from the limits.
+- **Reconstructed** means the events were consistent with the recorded numeric
+  replies. The model was not rerun. Someone could create a different consistent
+  recording, so neither status authenticates the sender or validates the decision.
 
 ## Browser regression check
 
@@ -62,8 +70,7 @@ numbers using fixed phrases. It preserves suboptimal answers and stops on malfor
 output without substituting a rule-based decision. The response limit is 64 KiB.
 The socket timeout is 30 seconds per blocking operation. Stop disconnects the browser
 and prevents further steps once the disconnect is observed. An in-flight provider
-request may still finish. Replay in the current tab and JSON export are available.
-Reopening a file currently supports only deterministic offline runs.
+request may still finish. Recorded counts can be replayed and reopened offline.
 
 Cloud mode requires a deliberately configured HTTPS origin and the separate
 `--mode cloud` option. It sends the synthetic inputs and public numeric handoffs to

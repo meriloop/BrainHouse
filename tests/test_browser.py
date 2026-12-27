@@ -98,3 +98,34 @@ def test_pilot_round_trip(studio_page):
     expect(page.locator("#graph g")).to_have_count(6)
     page.click("#stop")
     expect(status).to_have_text("Stopped")
+
+
+def test_recorded_model_import_without_provider(studio_page):
+    from playwright.sync_api import expect
+
+    from brainhouse.session import RecordedModel, session
+
+    page = studio_page
+    counts = [12, 25, 12, 25, 12, 12, 9]
+    frames = []
+    session(12, 25, frames.append, model=RecordedModel("cloud", counts))
+    posted = []
+    page.on("request", lambda r: posted.append((r.url.split("/")[-1], r.post_data)))
+    for length in (2, 6, 11):
+        page.set_input_files(
+            "#file",
+            {
+                "name": "recording.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(frames[:length]).encode(),
+            },
+        )
+        expect(page.locator("#feed .entry")).to_have_count(length)
+        expect(page.locator("#status")).to_have_text(
+            "Reconstructed" if length == 11 else "Reconstructed · partial"
+        )
+    expect(page.locator("#feed")).to_contain_text("Invite 9 users.")
+    assert len(posted) == 3
+    for (endpoint, data), n in zip(posted, (0, 3, 7), strict=True):
+        assert endpoint == "reference"
+        assert json.loads(data) == dict(mode="cloud", counts=counts[:n], support=12, servers=25)

@@ -31,7 +31,7 @@ function draw() {
   const history = frames.slice(0,cursor);
   const snapshot = history.findLast(e => e.memory)?.memory[name];
   if (!snapshot) {
-    $("details").textContent = "Run a council or open a saved offline pilot.";
+    $("details").textContent = "Run a council or open a saved pilot.";
     return;
   }
   const hits = history.findLast(e => e.stage === "recall" && e.agent === name)?.hits || [];
@@ -161,7 +161,7 @@ $("controls").onsubmit=async e=>{
         render(frames.length);
       }
     }
-    if (mode !== "offline") $("notice").textContent="Model runs can be inspected and exported. Open JSON accepts offline rule runs only.";
+    if (mode !== "offline") $("notice").textContent="Export captures the public counts. Replay never calls the model.";
     state(frames.at(-1)?.stage==="saved"?"Complete":"Incomplete");
   } catch(err) { state(err.name==="AbortError"?"Stopped":"Stream interrupted"); }
   finally { controller=null; }
@@ -210,25 +210,39 @@ $("file").onchange = async () => {
   $("notice").textContent = "";
   controller = new AbortController();
   const signal = controller.signal;
-  let failure = "Choose a BrainHouse offline JSON export under 256 KiB.";
+  let failure = "Choose a BrainHouse pilot JSON export up to 256 KiB.";
   try {
     if (file.size > 262144) throw Error();
     const log = JSON.parse(await file.text());
     signal.throwIfAborted();
     if (!Array.isArray(log) || log.length < 1 || log.length > 11 ||
-        log[0]?.schema !== 1 || log[0]?.mode !== "offline") throw Error();
+        log[0]?.schema !== 1 || !["offline","local","cloud"].includes(log[0]?.mode)) throw Error();
     const {support, servers} = log[0].limits;
     if (![support,servers].every(n => Number.isInteger(n) && n >= 0 && n <= 999)) throw Error();
+    const payload = {support,servers};
+    const recorded = log[0].mode !== "offline";
+    if (recorded) {
+      payload.mode = log[0].mode;
+      payload.counts = [];
+      for (const index of [2,4,5,6,7,8,9]) {
+        if (index >= log.length) break;
+        const text = log[index]?.text;
+        if (typeof text !== "string") throw Error();
+        const answer = text.match(/^(?:I propose |My recommended upper bound is |My revised position is |Invite )(\d{1,3}) (?:invitations|users)\.$/);
+        if (!answer) throw Error();
+        payload.counts.push(Number(answer[1]));
+      }
+    }
     failure = "Cannot verify this run. Check the local studio and retry.";
     const response = await fetch("/reference", {
       method:"POST", signal, headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({support,servers})
+      body:JSON.stringify(payload)
     });
     if (!response.ok) throw Error();
     const reference = await response.json();
     signal.throwIfAborted();
     const prefix = reference.slice(0,log.length);
-    failure = "The events differ from this version’s offline pilot. Previous view preserved.";
+    failure = "Events differ from the reconstructed pilot. Previous view preserved.";
     if (!matches(log,prefix)) throw Error();
     frames = prefix;
     selected = 1;
@@ -236,8 +250,11 @@ $("file").onchange = async () => {
     $("servers").value = servers;
     $("feed").replaceChildren();
     render(frames.length);
-    state(frames.length===reference.length ? "Verified" : "Verified · partial");
-    $("notice").textContent = "Viewing verified offline rules with these limits. Replay to inspect each step.";
+    const label = recorded ? "Reconstructed" : "Verified";
+    state(frames.at(-1).stage==="saved" ? label : label+" · partial");
+    $("notice").textContent = recorded ?
+      "Rebuilt from recorded "+payload.mode+" counts. No model contacted. File origin is unverified." :
+      "Viewing verified offline rules with these limits. Replay to inspect each step.";
   } catch (err) {
     state(signal.aborted ? "Stopped" : "Import failed");
     if (!signal.aborted) $("notice").textContent = failure;

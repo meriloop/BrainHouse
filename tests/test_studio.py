@@ -68,3 +68,32 @@ def test_studio_loopback():
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("bad", [None, "1", [True], [-1], [1000], [3.5], [1] * 8])
+def test_replay_numbers_are_bounded(bad):
+    from brainhouse.session import RecordedModel
+
+    with pytest.raises(ValueError):
+        RecordedModel("local", bad)
+    with pytest.raises(ValueError):
+        RecordedModel("offline", [])
+
+
+def test_recording_reconstructs_every_prefix():
+    from brainhouse.session import EndOfRecording, RecordedModel
+
+    counts = [10, 25, 8, 17, 9, 15, 8]
+    original = []
+    session(10, 25, original.append, model=RecordedModel("local", counts))
+    for length in range(1, len(original) + 1):
+        n = sum(
+            e["stage"] in {"propose", "critique", "revise", "synthesize"}
+            for e in original[:length]
+        )
+        copy = []
+        try:
+            session(10, 25, copy.append, model=RecordedModel("local", counts[:n]))
+        except EndOfRecording:
+            assert n < 7
+        assert original[:length] == copy[:length]
