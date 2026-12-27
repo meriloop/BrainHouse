@@ -55,6 +55,8 @@ class RecordedModel:
             raise ValueError("Invalid recorded decision")
         self.mode = mode
         self._counts = iter(tuple(counts))
+        self.revisions_prompt = None
+        self.measurements = {}
 
     def count(self, stage: str, prompt: str) -> int:
         try:
@@ -175,6 +177,11 @@ def session(
                 for name, reviewer in reviewers.items()
                 if reviewer.measurement is not None
             }
+            if isinstance(model, RecordedModel):
+                # Keep the regenerated handoff for an optional paired experiment.
+                # It is never included in a Studio event.
+                model.revisions_prompt = prompt
+                model.measurements = measurements
             count = model.count(stage, decision_prompt(prompt, measurements))
             return f"Invite {count} users."
 

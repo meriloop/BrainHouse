@@ -548,6 +548,7 @@ def test_import_boundaries_preserve_the_verified_timeline(studio_page):
 def test_recorded_model_import_without_provider(studio_page):
     from playwright.sync_api import expect
 
+    from brainhouse.experiment import compare_arbiters
     from brainhouse.session import RecordedModel, session
 
     page = studio_page
@@ -576,6 +577,11 @@ def test_recorded_model_import_without_provider(studio_page):
     )
     expect(page.locator("#capacity")).to_have_text("3 unused.")
     expect(page.locator("#partial")).to_be_hidden()
+    with page.expect_download() as download:
+        page.click("#save")
+    report = compare_arbiters(download.value.path())
+    assert report["recorded_answer"] == 9 and report["model_requests"] == 0
+    assert report["revisions"] == {"support": 12, "servers": 12}
     assert len(posted) == 3
     for (endpoint, data), n, length in zip(posted, (0, 3, 7), (2, 6, 11), strict=True):
         assert endpoint == "reference"

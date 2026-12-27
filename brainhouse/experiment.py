@@ -13,9 +13,9 @@ from time import perf_counter
 
 from . import Agent, House, run_council
 from .brain import Brain
-from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt
+from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt, parse_wire_json
 from .pilot import Reviewer, decide
-from .session import TASK as STUDIO_TASK, seed_memory
+from .session import TASK as STUDIO_TASK, RecordedModel, seed_memory, session
 
 CASES = ((12, 25), (25, 12), (20, 20), (0, 8), (61, 0), (999, 999), (4, 65), (88, 32))
 ARMS = ("single-context", "single-memory", "council-context", "council-memory")
@@ -283,6 +283,92 @@ def evaluate(model: PilotModel | None = None, *, revisions_only=False) -> dict:
     }
 
 
+def _same_recording(actual, expected):
+    # Browser exports serialize whole-valued floats as integers. Booleans must
+    # never stand in for a number, even though Python compares True equal to 1.
+    if isinstance(expected, dict):
+        return (
+            isinstance(actual, dict)
+            and actual.keys() == expected.keys()
+            and all(_same_recording(actual[k], v) for k, v in expected.items())
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(actual, list)
+            and len(actual) == len(expected)
+            and all(_same_recording(a, b) for a, b in zip(actual, expected, strict=True))
+        )
+    if type(expected) in (float, int):
+        return type(actual) in (float, int) and actual == expected
+    return type(actual) is type(expected) and actual == expected
+
+
+def _reconstruct(path: Path):
+    # Only bounded integers from the file enter reconstruction. No provider
+    # calls are possible until every field matches the regenerated session.
+    try:
+        with path.open("rb") as source:
+            data = source.read(262145)
+        if len(data) > 262144:
+            raise ValueError
+        log = parse_wire_json(data)
+        if not isinstance(log, list) or len(log) != 11:
+            raise ValueError
+        limits = log[0]["limits"]
+        support, servers = limits["support"], limits["servers"]
+        counts = []
+        for index in (2, 4, 5, 6, 7, 8, 9):
+            match = re.search(r" ([0-9]{1,3}) (?:invitations|users)\.$", log[index]["text"])
+            if not match:
+                raise ValueError
+            counts.append(int(match[1]))
+        replay = RecordedModel(log[0]["mode"], counts)
+        events = []
+        session(support, servers, events.append, model=replay)
+        if not _same_recording(log, json.loads(json.dumps(events))):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, RecursionError, OSError):
+        raise ValueError(
+            "Expected a complete, matching Studio model recording up to 256 KiB"
+        ) from None
+    return replay, limits, counts
+
+
+def compare_arbiters(path: Path, model: PilotModel | None = None, *, measurements_first=False):
+    """Score two fresh decisions on the same regenerated public revisions."""
+    if model is not None and model.mode != "local":
+        raise ValueError("Only a local provider can compare arbiters")
+    replay, limits, counts = _reconstruct(path)
+    expected = min(limits.values())
+    prompts = {
+        "revisions_only": replay.revisions_prompt,
+        "with_measurements": decision_prompt(replay.revisions_prompt, replay.measurements),
+    }
+    attempts = []
+    if model is not None:
+        for variant in reversed(prompts) if measurements_first else prompts:
+            recorder = _RecordedModel(model, "arbiter", attempts)
+            try:
+                recorder.count("synthesize", prompts[variant])
+            except ProviderError:
+                pass  # The trace keeps the failed attempt. Still try the other variant.
+            entry = attempts[-1]
+            count = entry["count"]
+            entry.update(
+                variant=variant, capacity_delta=None if count is None else count - expected
+            )
+    return {
+        "mode": "local" if model is not None else "offline",
+        "limits": limits,
+        "measurements": replay.measurements,
+        "revisions": {"support": counts[4], "servers": counts[5]},
+        "recorded_answer": counts[6],
+        "expected": expected,
+        "model_requests": len(attempts),
+        "attempts": attempts,
+    }
+
+
 def studio_depth(limits=range(1000)) -> dict:
     """Measure first-recall coverage without running a model or changing Studio."""
     limits = tuple(limits)
@@ -326,12 +412,28 @@ if __name__ == "__main__":
     group.add_argument(
         "--studio-depth", action="store_true", help="Sweep studio recall offline"
     )
-    parser.add_argument(
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument(
         "--revisions-only",
         action="store_true",
         help="With --local, omit measurements from the arbiter prompt",
     )
+    options.add_argument(
+        "--compare-arbiters",
+        type=Path,
+        metavar="FILE",
+        help="Reconstruct a Studio recording offline. Add --local for two new decisions",
+    )
+    parser.add_argument(
+        "--measurements-first",
+        action="store_true",
+        help="Reverse the two local arbitration requests",
+    )
     args = parser.parse_args()
+    if args.measurements_first and not (args.compare_arbiters and args.local):
+        parser.error("--measurements-first requires --local and --compare-arbiters")
+    if args.compare_arbiters and args.studio_depth:
+        parser.error("Choose either --compare-arbiters or --studio-depth")
     if args.revisions_only and not args.local:
         parser.error("--revisions-only requires --local")
     if args.studio_depth:
@@ -339,6 +441,12 @@ if __name__ == "__main__":
         raise SystemExit
     try:
         provider = PilotModel.configured("local" if args.local else "offline")
+        if args.compare_arbiters:
+            report = compare_arbiters(
+                args.compare_arbiters, provider, measurements_first=args.measurements_first
+            )
+            print(json.dumps(report, indent=2))
+            raise SystemExit
     except ValueError as exc:
         parser.error(str(exc))
     print(json.dumps(evaluate(provider, revisions_only=args.revisions_only), indent=2))

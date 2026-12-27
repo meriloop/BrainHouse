@@ -220,6 +220,40 @@ limits and seven observed numbers. It contains no raw prompts or engine metadata
 This is a single observed failure, separate from the paired rule-based results.
 It does not establish a model error rate or a causal effect of deliberation.
 
+## Compare two decisions on one discussion
+
+From the source checkout, inspect the saved example offline first.
+
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
+```
+
+The report shows revisions of 14 and 17, measured limits of 12 and 25, the
+recorded answer of 14 and zero new requests. A complete Studio model export
+of up to 256 KiB also works. The runner reconstructs all eleven events locally
+and compares every field before calling a provider. This checks consistency
+with the pilot, without establishing who created the file. Partial recordings
+and offline rule runs cannot be used for this comparison.
+
+With an explicitly configured local model, request **two new decisions**.
+
+```sh
+python -m brainhouse.experiment --local --compare-arbiters docs/pilot-over-capacity.json
+```
+
+The first request uses the two revised positions. The second adds the measured
+limits and the instruction to prioritize them. Both use the same reconstructed
+Studio discussion. Neither includes the old decision or the scoring target.
+The first six model calls are never repeated. Even a recording labeled cloud
+cannot select a provider. Only the locally configured loopback endpoint is used.
+
+Each attempt reports the variant, count, elapsed time and signed
+`capacity_delta`. A positive delta exceeds the limit. A negative one leaves
+capacity unused. A failed attempt has a null delta and an error category.
+The other request is still attempted. To check for order effects, repeat with
+`--measurements-first` for two more calls in reverse order. Keep the model and
+runtime fixed. A single pair cannot establish a general accuracy improvement.
+
 ## Retrieval results
 
 A separate offline run of the [retrieval probe](storage.md#reproduce-the-retrieval-probe)
