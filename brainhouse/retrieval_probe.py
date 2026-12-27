@@ -185,6 +185,7 @@ def probe(
     *,
     corrections: bool = False,
     lexical_floor: float = 0.0,
+    lexical_mode: str = "hashed",
     queries=QUERIES,
 ) -> dict:
     """Report each actual backend separately so fallback cannot inflate semantic scores."""
@@ -195,7 +196,10 @@ def probe(
         house = House(root)
         for index, (query, expected) in enumerate(queries):
             with Agent(
-                house.apartment(f"case-{index}"), encoder=encoder, lexical_floor=lexical_floor
+                house.apartment(f"case-{index}"),
+                encoder=encoder,
+                lexical_floor=lexical_floor,
+                lexical_mode=lexical_mode,
             ) as agent:
                 ids = {}
                 for label, text in FACTS.items():
@@ -227,7 +231,7 @@ def probe(
         "corrections": corrections,
         "lexical_floor": lexical_floor,
         "scores": scores,
-        "fallbacks": counts["lexical-fallback"],
+        "fallbacks": counts["lexical-fallback"] + counts["words-fallback"],
         "recall_ms_total": round(elapsed * 1000, 2),
         "cases": cases,
     }
@@ -254,7 +258,7 @@ def _history_questions(names):
         )
 
 
-def history_probe(*, reverse=False) -> dict:
+def history_probe(*, reverse=False, lexical_mode="hashed") -> dict:
     """Check whether all required records survive a shared five-hit budget."""
     limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
     policies = {
@@ -284,7 +288,7 @@ def history_probe(*, reverse=False) -> dict:
                 result = run_council(task, [member, peer], arbitrate=decide)
                 ids[name] = result["episodes"]["support"]
 
-        with Agent(home) as reader:
+        with Agent(home, lexical_mode=lexical_mode) as reader:
             for group, query, required in _history_questions(limits):
                 ranked = {
                     policy: [
@@ -323,7 +327,12 @@ def history_probe(*, reverse=False) -> dict:
                 for k in (2, 5)
             },
         }
-    return {"backend": "lexical", "record_ids": ids, "summary": summary, "cases": cases}
+    return {
+        "backend": reader.brain.last_retrieval,
+        "record_ids": ids,
+        "summary": summary,
+        "cases": cases,
+    }
 
 
 def lexical_sweep(*, corrections: bool = False) -> list[dict]:
@@ -360,11 +369,22 @@ if __name__ == "__main__":
         action="store_true",
         help="Test multi-record retrieval from saved councils offline",
     )
+    parser.add_argument(
+        "--words",
+        action="store_true",
+        help="Test word frequencies offline, optionally with --history",
+    )
     args = parser.parse_args()
+    if args.words and (args.lexical_sweep or args.word_overlap):
+        parser.error("--words cannot be combined with --lexical-sweep or --word-overlap")
     if args.history:
         if args.corrections or args.lexical_sweep or args.word_overlap:
             parser.error("Run --history as a standalone comparison")
-        print(json.dumps(history_probe(), indent=2))
+        print(
+            json.dumps(
+                history_probe(lexical_mode="words" if args.words else "hashed"), indent=2
+            )
+        )
         raise SystemExit
     if args.word_overlap:
         if args.corrections or args.lexical_sweep:
@@ -377,6 +397,12 @@ if __name__ == "__main__":
     report = {"baseline": probe()}
     if args.corrections:
         report["baseline_corrected"] = probe(corrections=True)
+    if args.words:
+        report["words"] = probe(lexical_mode="words")
+        if args.corrections:
+            report["words_corrected"] = probe(lexical_mode="words", corrections=True)
+        print(json.dumps(report, indent=2))
+        raise SystemExit
     directory = os.environ.get("BRAINHOUSE_ENCODER_DIR")
     if directory:
         encoder = LocalEncoder(directory)

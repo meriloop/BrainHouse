@@ -24,6 +24,7 @@ class Agent:
         encoder: Encoder | None = None,
         semantic_floor: float = 0.3,
         lexical_floor: float = 0.0,
+        lexical_mode: str = "hashed",
     ):
         if recall_query is not None and not callable(recall_query):
             raise TypeError("recall_query must be callable")
@@ -46,6 +47,7 @@ class Agent:
             encoder=encoder,
             semantic_floor=semantic_floor,
             lexical_floor=lexical_floor,
+            lexical_mode=lexical_mode,
         )
         self.respond = respond
         self.skills: dict[str, Callable[[str], str]] = {}

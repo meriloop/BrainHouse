@@ -9,6 +9,7 @@ import operator
 import re
 import sqlite3
 import time
+from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -34,6 +35,16 @@ def embed(text: str) -> list[float]:
 
 def cos(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
+
+
+def _word_vector(text: str) -> dict[str, float]:
+    counts = Counter(word.lower() for word in _WORD.findall(text))
+    norm = math.sqrt(sum(n * n for n in counts.values()))
+    return {word: n / norm for word, n in counts.items()}
+
+
+def _word_similarity(query: dict[str, float], text: str) -> float:
+    return sum(query.get(word, 0.0) * value for word, value in _word_vector(text).items())
 
 
 def normalize_kinds(kinds: tuple[str, ...] | list[str] | None) -> tuple[str, ...] | None:
@@ -75,7 +86,11 @@ class Brain:
         encoder: Encoder | None = None,
         semantic_floor: float = 0.3,
         lexical_floor: float = 0.0,
+        lexical_mode: str = "hashed",
     ):
+        if lexical_mode not in ("hashed", "words"):
+            raise ValueError("lexical_mode must be hashed or words")
+        self._lexical_mode = lexical_mode
         if not 0 <= semantic_floor <= 1:
             raise ValueError("semantic_floor must be between 0 and 1")
         if not 0 <= lexical_floor <= 1:
@@ -428,8 +443,13 @@ class Brain:
         else:
             self.last_retrieval = "lexical"
         if similarities is None:
-            qv = embed(query)
-            similarities = [cos(qv, json.loads(r[3])) for r in rows]
+            if self._lexical_mode == "words":
+                self.last_retrieval = "words-fallback" if self._index is not None else "words"
+                words = _word_vector(query)
+                similarities = [_word_similarity(words, r[2]) for r in rows]
+            else:
+                qv = embed(query)
+                similarities = [cos(qv, json.loads(r[3])) for r in rows]
         else:
             self.last_retrieval = "semantic"
 

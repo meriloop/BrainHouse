@@ -34,7 +34,11 @@ python -m brainhouse.studio
 python -m brainhouse.experiment
 python -m brainhouse.experiment --studio-depth
 python -m brainhouse.retrieval_probe
+python -m brainhouse.retrieval_probe --history
+python -m brainhouse.retrieval_probe --history --words
 ```
+
+用 `agent.recall(query, kinds=("episode",), reinforce=False)` 查看以往的决策。如果还需要当前事实，请省略 `kinds`。用上面的命令比较两种[历史检索方式](docs/storage.md#retrieving-both-sources)。`--words` 按词频检索，忽略词序。
 
 对比 `accuracy` 和 `joint_accuracy`。后者只统计答案正确且智能体已收到两项当前限额的情况。[检索深度测试](docs/experiment.md#studio-retrieval-depth)展示了 Studio 中每个智能体需要读取多少条记录。
 

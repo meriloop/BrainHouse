@@ -31,6 +31,7 @@ def test_translated_entry_points():
         assert "docs/studio.mp4" in text
         assert "python -m brainhouse.experiment --studio-depth" in text
         assert "`joint_accuracy`" in text
+        assert "python -m brainhouse.retrieval_probe --history --words" in text
 
 
 @pytest.mark.parametrize("path", DOCS, ids=[p.name for p in DOCS])

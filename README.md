@@ -35,7 +35,11 @@ The default pilot uses local rules and disposable SQLite stores. Save a timeline
 python -m brainhouse.experiment
 python -m brainhouse.experiment --studio-depth
 python -m brainhouse.retrieval_probe
+python -m brainhouse.retrieval_probe --history
+python -m brainhouse.retrieval_probe --history --words
 ```
+
+To inspect past decisions, use `agent.recall(query, kinds=("episode",), reinforce=False)`. Omit `kinds` when you also need current facts. Compare both [history searches](docs/storage.md#retrieving-both-sources) above. `--words` uses word frequencies and ignores word order.
 
 Compare `accuracy` with `joint_accuracy`. The second metric counts correct answers only when both current limits reached the planner or the respective council members. The [Studio depth test](docs/experiment.md#studio-retrieval-depth) checks how many search results each agent needs.
 

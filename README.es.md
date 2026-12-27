@@ -35,7 +35,11 @@ Por defecto, la demo usa reglas locales y bases de datos SQLite temporales. Guar
 python -m brainhouse.experiment
 python -m brainhouse.experiment --studio-depth
 python -m brainhouse.retrieval_probe
+python -m brainhouse.retrieval_probe --history
+python -m brainhouse.retrieval_probe --history --words
 ```
+
+Para consultar decisiones anteriores, usa `agent.recall(query, kinds=("episode",), reinforce=False)`. Omite `kinds` si también necesitas datos actuales. Compara las dos [búsquedas en el historial](docs/storage.md#retrieving-both-sources) con los comandos anteriores. `--words` usa la frecuencia de las palabras e ignora su orden.
 
 Compara `accuracy` con `joint_accuracy`. La segunda métrica exige un resultado correcto y que los agentes hayan recibido los dos límites vigentes. La [prueba de profundidad](docs/experiment.md#studio-retrieval-depth) muestra cuántos registros necesita leer cada agente en Studio.
 

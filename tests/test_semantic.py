@@ -436,3 +436,45 @@ def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
     reverse = history_probe(reverse=True)
     assert reverse["record_ids"] != report["record_ids"]
     assert reverse["summary"] == summary
+
+
+def test_word_search_and_fallback_share_existing_store(tmp_path):
+    home = House(tmp_path).apartment("reader")
+    with pytest.raises(ValueError, match="lexical_mode"):
+        Agent(home, lexical_mode="unknown")
+    with Agent(home) as writer:
+        old = writer.learn("red red blue")
+        current = writer.correct_fact(old, "blue red red")
+        writer.learn("blue")
+        writer.learn("...")
+        rows = writer.brain.db.execute("SELECT * FROM nodes ORDER BY id").fetchall()
+
+    for encoder, expected in (
+        (None, "words"),
+        (Mock(side_effect=ValueError), "words-fallback"),
+    ):
+        with Agent(home, lexical_mode="words", encoder=encoder) as reader:
+            hits = reader.recall("RED blue red", reinforce=False)
+            assert reader.brain.last_retrieval == expected
+            assert [hit["score"] for hit in hits] == [1, 0.447]
+            assert hits[0]["id"] == current
+            assert not reader.recall("...", reinforce=False)
+            assert not reader.recall("green", reinforce=False)
+            assert reader.brain.db.execute("SELECT * FROM nodes ORDER BY id").fetchall() == rows
+    with Agent(home, lexical_mode="words", lexical_floor=0.5) as reader:
+        assert len(reader.recall("red red blue")) == 1
+        assert reader.recall("blue red red")[0]["score"] == 1.05
+
+
+def test_word_search_tradeoff():
+    from brainhouse.retrieval_probe import history_probe, probe
+
+    report = history_probe(lexical_mode="words")
+    assert report["backend"] == "words"
+    for group in report["summary"].values():
+        assert group["complete_at_5"]["default"] == group["queries"]
+    assert report["summary"]["mixed"]["complete_at_2"]["default"] == 4
+    assert report["summary"]["pair"]["complete_at_2"]["default"] == 0
+    assert probe(lexical_mode="words")["scores"]["words"]["hit_at_3"] == 3 / 6
+    failed = probe(Mock(side_effect=ValueError), lexical_mode="words")
+    assert failed["fallbacks"] == len(failed["cases"])

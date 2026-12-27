@@ -19,6 +19,16 @@ Each Agent owns a SQLite connection. Use a context manager or call `close()`. Op
 2. Scan the selected agent’s nodes. Rank by cosine similarity multiplied by a factor derived from each node’s energy. Discard scores at or below 0.05.
 3. Return up to five matches by default, with ID, kind, text and score. By default, each returned node gains 0.1 energy. Reading changes future rankings.
 
+For a word-frequency search, open `Agent(home, lexical_mode="words")`.
+This computes cosine similarity directly from counts of lowercased words
+at query time. It ignores word order and drops adjacent pairs. Words must
+match exactly, with no stemming or translation. Stored vectors and graph
+links still use the default hash representation. Both modes share the same
+weights, filters and revision checks. Use `reinforce=False` for comparisons.
+An encoder still takes priority. Check `agent.brain.last_retrieval` for
+`words` or `words-fallback` if an encoder failed. The default mode is
+`lexical_mode="hashed"`.
+
 ### Inspect a ranking without changing weights
 
 Pass `reinforce=False` when comparing queries or inspecting a live agent's
@@ -175,7 +185,7 @@ queries and in the first three for 4 of 6. Mean reciprocal rank at three was
 0.50, counting misses as zero. Both missing-answer queries returned unrelated
 matches. A retrieved record alone is insufficient evidence for a decision.
 
-### Can a search recover both sources?
+### Retrieving both sources
 
 Run `python -m brainhouse.retrieval_probe --history` offline. Four synthetic
 councils share a Support apartment with limit 40 and five distractors from
@@ -204,6 +214,18 @@ episodes. It missed the numeric fact in all four cases. The two lists have
 no shared ranking, so only the combined five-slot result is scored.
 These counts measure evidence retrieval only. Answer quality remains untested
 by this probe.
+
+Run `python -m brainhouse.retrieval_probe --history --words` to change only
+the reader. With no reservations, word frequencies recovered both sources
+in the first five hits for all 16 questions. For the first phrasing, neither
+mode found both decisions in the first two hits. On mixed questions the
+first two hits contained both sources in 4/4 cases with word frequencies
+and 0/4 with hashing.
+
+This mode was selected after inspecting these examples. It loses information
+about phrases. On the separate `python -m brainhouse.retrieval_probe --words`
+probe it scored 3/6 at three versus 4/6 with hashing. Both returned matches
+on both unanswerable questions. Both commands ignore encoder settings.
 
 ## Correct a fact without erasing its source
 
