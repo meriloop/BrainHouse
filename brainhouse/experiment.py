@@ -402,24 +402,53 @@ def _summary(rows):
     }
 
 
-def _paired_latency(trials):
-    """Compare the same inputs, excluding attempts with no numeric decision."""
-    comparisons = {}
+def _comparisons(trials):
     for left, right in (
         ("single-context", "council-context"),
         ("single-memory", "council-memory"),
         ("single-context", "single-memory"),
         ("council-context", "council-memory"),
     ):
-        pairs = []
-        for a, b in zip(trials[left], trials[right], strict=True):
-            if a["limits"] != b["limits"]:
-                raise ValueError("Latency comparison requires matching inputs")
-            if a["answer"] is not None and b["answer"] is not None:
-                pairs.append((a, b))
-        comparisons[f"{right}_minus_{left}"] = {
+        pairs = list(zip(trials[left], trials[right], strict=True))
+        if any(a["limits"] != b["limits"] for a, b in pairs):
+            raise ValueError("Paired comparison requires matching inputs")
+        yield f"{right}_minus_{left}", pairs
+
+
+def _paired_accuracy(trials):
+    """Count changes on identical cases, keeping all attempts in the denominator."""
+    metrics = {
+        "accuracy": lambda r: r["correct"],
+        "joint_accuracy": lambda r: r["correct"] and r["both_limits_seen"],
+        "completed_accuracy": lambda r: r["correct"] and r["error"] is None,
+    }
+    comparisons = {}
+    for name, pairs in _comparisons(trials):
+        result = {"attempts": len(pairs)}
+        for metric, success in metrics.items():
+            counts = Counter((success(a), success(b)) for a, b in pairs)
+            gains, losses = counts[False, True], counts[True, False]
+            result[metric] = {
+                "gains": gains,
+                "losses": losses,
+                "both_succeeded": counts[True, True],
+                "both_failed": counts[False, False],
+                "delta": (gains - losses) / len(pairs) if pairs else None,
+            }
+        comparisons[name] = result
+    return comparisons
+
+
+def _paired_latency(trials):
+    """Compare the same inputs, excluding attempts with no numeric decision."""
+    comparisons = {}
+    for name, attempts in _comparisons(trials):
+        pairs = [
+            (a, b) for a, b in attempts if a["answer"] is not None and b["answer"] is not None
+        ]
+        comparisons[name] = {
             "matched": len(pairs),
-            "excluded": len(trials[left]) - len(pairs),
+            "excluded": len(attempts) - len(pairs),
             **{
                 field: round(median(b[field] - a[field] for a, b in pairs), 3)
                 if pairs
@@ -448,6 +477,7 @@ def evaluate(
         if model
         else None,
         "summary": {arm: _summary(rows) for arm, rows in trials.items()},
+        "paired_accuracy": _paired_accuracy(trials),
         "paired_latency": _paired_latency(trials),
         "trials": trials,
     }

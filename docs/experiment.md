@@ -22,6 +22,26 @@ passed 16 checks each for accidental sharing before proposals. This does not
 establish a privacy boundary against code or a model provider with access to
 both agents. These results measure program behavior on synthetic data.
 
+## When does memory help or hurt?
+
+Read `paired_accuracy.single-memory_minus_single-context` for one planner
+and `paired_accuracy.council-memory_minus_council-context` for a council.
+The other two comparisons switch from one planner to the council while
+keeping the source fixed. In each `B_minus_A` comparison, a gain means
+only B succeeded on the same inputs. A loss means only A succeeded.
+The report also counts cases where both succeeded or both failed.
+The difference in success rates is `(gains - losses) / attempts`.
+Every attempt counts, including missing answers.
+
+Compare three definitions of success. `accuracy` requires the right count.
+`joint_accuracy` also requires that both current limits reached the decision
+process. `completed_accuracy` requires the right count and no recorded error,
+including after the answer. These last two checks are independent.
+In the offline run all four comparisons have eight shared successes and
+zero gains or losses under every definition. A zero difference alone could
+also hide equally many gains and losses. These observations describe this
+small suite and do not establish a causal effect.
+
 ## Does discussion change the answer?
 
 For this task, a simple alternative is to take the smaller of the two

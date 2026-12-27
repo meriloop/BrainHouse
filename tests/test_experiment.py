@@ -11,6 +11,7 @@ from brainhouse.experiment import (
     CASES,
     CURRENT,
     Trial,
+    _paired_accuracy,
     _paired_latency,
     _summary,
     evaluate,
@@ -385,6 +386,31 @@ def test_answer_timer_includes_recall_but_excludes_episode_writes(monkeypatch, r
     assert sum(step["latency_ms"] for step in row["model_trace"]) == calls * 1000
 
 
+def test_paired_accuracy_exposes_offsetting_changes_and_failed_saves():
+    def series(results):
+        return [
+            dict(limits=[i, 20], correct=ok, both_limits_seen=True, error=None)
+            for i, ok in enumerate(results)
+        ]
+
+    trials = {arm: series([True, False, True, False]) for arm in ARMS}
+    rows = trials["single-memory"] = series([False, True, True, False])
+    rows[0]["error"] = "provider"
+    rows[2]["error"] = "storage"
+    pair = _paired_accuracy(trials)["single-memory_minus_single-context"]
+    assert pair["attempts"] == 4
+    assert (
+        pair["accuracy"]
+        == pair["joint_accuracy"]
+        == {"gains": 1, "losses": 1, "both_succeeded": 1, "both_failed": 1, "delta": 0}
+    )
+    assert pair["completed_accuracy"]["losses"] == 2
+    assert pair["completed_accuracy"]["delta"] == -0.25
+    rows.reverse()
+    with pytest.raises(ValueError, match="matching inputs"):
+        _paired_accuracy(trials)
+
+
 def test_latency_pairs_match_inputs_and_keep_wrong_numeric_answers():
     def series(times):
         return [
@@ -564,6 +590,12 @@ def test_correct_counts_with_missing_server_measurement(monkeypatch):
     provider = Mock(mode="local")
     provider.count.return_value = 12
     report = evaluate(provider)
+    for role in ("single", "council"):
+        pair = report["paired_accuracy"][f"{role}-memory_minus_{role}-context"]
+        assert pair["accuracy"]["both_succeeded"] == 2
+        assert pair["accuracy"]["delta"] == 0
+        assert pair["joint_accuracy"]["losses"] == 2
+        assert pair["joint_accuracy"]["delta"] == -0.25
     for arm in ARMS:
         rows = report["trials"][arm]
         metrics = report["summary"][arm]
