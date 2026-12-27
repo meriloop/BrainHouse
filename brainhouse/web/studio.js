@@ -138,14 +138,49 @@ function draw(animate = false) {
   if (linked) $("details").querySelector(`[data-neighbor="${linked}"]`)?.focus({preventScroll:true});
 }
 
+function eventCount(event) {
+  const value = event?.text.match(/cap=(\d+)$/)?.[1] ?? event?.text.match(/\d+/)?.[0];
+  return value === undefined ? null : Number(value);
+}
+
+function compareEvidence(history) {
+  const panel = $("checks");
+  const limits = history[0].limits;
+  let exceeded = false, shown = 0;
+  for (const event of history) {
+    if (!["propose","critique","revise"].includes(event.stage)) continue;
+    const {agent, stage, seq} = event;
+    const value = eventCount(event);
+    const delta = value - limits[agent];
+    // A lower initial offer is feasible. A lower revision can reflect peer review.
+    if (stage === "propose" && delta === 0) continue;
+    if (stage !== "propose" && (delta <= 0 || exceeded)) continue;
+    if (delta > 0) exceeded = true;
+    // A timeline only grows or shrinks by a suffix. Keep focused buttons in place.
+    shown++;
+    if (panel.childElementCount >= shown) continue;
+    const team = agent === "support" ? "Support" : "Servers";
+    const label = "Step "+seq+" · "+team+" "+labels[stage].toLowerCase()+" · "+value+
+      " vs "+limits[agent]+" ("+Math.abs(delta)+(delta > 0 ? " over" : " below")+")";
+    const button = sourceButton(agent, 1, label);
+    button.title = "Show the reply and "+team+" measurement";
+    button.classList.toggle("excess", delta > 0);
+    button.addEventListener("click", () => {
+      const feed = $("feed"), row = feed.children[seq-1];
+      feed.scrollTop += row.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+      feed.querySelector(".inspected")?.classList.remove("inspected");
+      row.classList.add("inspected");
+    });
+    panel.append(button);
+  }
+  while (panel.childElementCount > shown) panel.lastChild.remove();
+}
+
 function comparePositions(history) {
   $("positions").hidden = !history.length;
   if (!history.length) return;
-  const count = (stage, agent) => {
-    const event = history.find(e => e.stage===stage && e.agent===agent);
-    const value = event?.text.match(/cap=(\d+)$/)?.[1] ?? event?.text.match(/\d+/)?.[0];
-    return value === undefined ? null : Number(value);
-  };
+  compareEvidence(history);
+  const count = (stage, agent) => eventCount(history.find(e => e.stage===stage && e.agent===agent));
   const teams = ["support","servers"];
   const proposals = teams.map(team => count("propose",team));
   const revisions = teams.map(team => count("revise",team));
@@ -245,6 +280,7 @@ function startTimeline(events, imported) {
   selected = 1;
   follow = true;
   $("feed").replaceChildren();
+  $("checks").replaceChildren();
 }
 
 function updateDraft() {

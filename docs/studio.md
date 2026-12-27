@@ -36,6 +36,18 @@ free port. To choose a specific port, replace `0` with its number.
    Each run starts from a fresh pair of stores. The delay between events is for reading,
    so the timeline does not measure inference latency.
 
+When a proposal differs from its team's own measurement, a step button
+under the votes shows the difference. A lower proposal leaves room within
+that limit. The first reply above its author's limit is also marked in gold.
+Select a button to highlight the reply and open the measurement in the
+graph. This leaves the replay position and exported events unchanged.
+
+In the [recorded pilot](pilot-over-capacity.json), Servers proposed 20
+against a measured 25 at step 5. At step 6 Support recommended 14 against
+its own limit of 12. The final decision also exceeded capacity by two.
+These comparisons locate discrepancies in public replies. They cannot
+establish what caused the final decision.
+
 For a fact, **Similarity** lists its neighbors from highest to lowest cosine
 similarity. A dashed button matches a tentative edge. Hover over a button or
 focus it with the keyboard to highlight that edge and its destination. Activate

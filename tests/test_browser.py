@@ -261,7 +261,7 @@ def test_cloud_confirmation_is_per_run_and_never_used_for_replay(monkeypatch):
 
 def test_model_error_preserves_public_prefix(endpoint):
     model = PilotModel("local", endpoint.origin, "synthetic-provider")
-    endpoint.replies = ['{"count":12}', '{"count":25}', "invalid-test-output"]
+    endpoint.replies = ['{"count":15}', '{"count":25}', "invalid-test-output"]
     with open_studio(model) as page:
         from playwright.sync_api import expect
 
@@ -275,6 +275,8 @@ def test_model_error_preserves_public_prefix(endpoint):
         expect(page.locator("#partial")).to_be_visible()
         expect(page.locator("#feed .entry")).to_have_count(5)
         expect(page.locator("#decision")).to_have_text("—")
+        gap = "Step 3 · Support proposal · 15 vs 12 (3 over)"
+        expect(page.locator("#checks .excess")).to_have_text(gap)
         with page.expect_download() as event:
             page.click("#save")
         recording = event.value.path().read_bytes()
@@ -289,6 +291,7 @@ def test_model_error_preserves_public_prefix(endpoint):
         ]
         page.set_input_files("#file", event.value.path())
         expect(status).to_have_text("Reconstructed · partial")
+        expect(page.locator("#checks .excess")).to_have_text(gap)
         expect(page.locator("#feed .entry")).to_have_count(5)
         expect(page.locator("#notice")).to_contain_text("No model contacted")
         assert len(endpoint.calls) == 3
@@ -296,6 +299,10 @@ def test_model_error_preserves_public_prefix(endpoint):
         page.click("#run")
         expect(status).to_have_text("Complete")
         expect(page.locator("#decision")).to_have_text("12")
+        expect(page.locator("#checks .excess")).to_have_count(0)
+        expect(page.locator("#checks button")).to_have_text(
+            "Step 5 · Servers proposal · 12 vs 25 (13 below)"
+        )
         expect(page.locator("#partial")).to_be_hidden()
         assert len(endpoint.calls) == 10
 
@@ -727,6 +734,48 @@ def test_resume_from_seek_and_preserve_reading_position(studio_page):
     assert not posts
 
 
+def test_trace_proposal_gap_and_first_local_excess(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    requests = []
+    page.on("request", lambda r: requests.append(r.method))
+    checks = page.locator("#checks button")
+    proposal = "Step 5 · Servers proposal · 20 vs 25 (5 below)"
+    review = "Step 6 · Support review · 14 vs 12 (2 over)"
+    expect(checks).to_have_text([proposal, review])
+    expect(page.locator("#checks .excess")).to_have_text(review)
+    page.fill("#servers", "999")
+    page.fill("#support", "0")
+    page.set_viewport_size({"width": 320, "height": 700})
+    for index, name, source, text in [
+        (0, "servers", "Load test", "I propose 20"),
+        (1, "support", "Staffing plan", "upper bound is 14"),
+    ]:
+        checks.nth(index).press("Enter")
+        expect(page.locator("#agent")).to_have_value(name)
+        expect(page.locator("#details")).to_contain_text(source)
+        expect(page.locator("#graph .chosen")).to_have_attribute("data-id", "1")
+        expect(page.locator("#feed .inspected")).to_contain_text(text)
+        expect(page.locator("#count")).to_have_text("11 / 11")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    seek = page.locator("#seek")
+    seek.press("Home")
+    for _ in range(3):
+        seek.press("ArrowRight")
+    expect(checks).to_have_count(0)
+    seek.press("ArrowRight")
+    expect(checks).to_have_text([proposal])
+    seek.press("ArrowRight")
+    expect(checks).to_have_text([proposal, review])
+    seek.press("ArrowLeft")
+    expect(checks).to_have_text([proposal])
+    assert not requests
+
+
 def test_replay_preserves_over_capacity_decision(studio_page):
     from playwright.sync_api import expect
 
@@ -794,6 +843,11 @@ def test_decision_comparison_handles_zero_and_equal_revisions(studio_page):
         expect(page.locator("#difference")).to_have_text(comparison)
         expect(page.locator("#capacity")).to_have_text(capacity)
         expect(page.locator("#decision")).to_have_text(str(decision))
+        checks = page.locator("#checks button")
+        if y:
+            expect(checks).to_have_text([f"Step 9 · Servers revision · {y} vs 0 ({y} over)"])
+        else:
+            expect(checks).to_have_count(0)
 
 
 def test_recording_origin_survives_status_changes(studio_page):
