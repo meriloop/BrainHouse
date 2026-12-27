@@ -11,7 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
 from .model import PilotModel, ProviderError, parse_wire_json
-from .session import EndOfRecording, RecordedModel, SourceMismatch, StorageSetupError, session
+from .session import (
+    EndOfRecording,
+    RecordedModel,
+    SourceMismatch,
+    StorageCleanupError,
+    StorageSetupError,
+    session,
+)
 
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -150,6 +157,14 @@ class Handler(BaseHTTPRequestHandler):
                 if model is not None:
                     model = replace(model, cancelled=self.disconnected)
                 session(**body, publish=self.publish, model=model)
+        except StorageCleanupError:
+            if self.path == "/reference":
+                self.send_response(500)
+                self.send_header("X-BrainHouse-Cleanup", "failed")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif not self.disconnected():
+                self.publish({"stage": "error", "code": "cleanup"})
         except (SourceMismatch, StorageSetupError, sqlite3.Error) as exc:
             if self.path == "/reference":
                 self.send_error(500)

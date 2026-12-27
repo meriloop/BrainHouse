@@ -77,6 +77,58 @@ def test_failed_storage_setup_keeps_previous_export(studio_page, monkeypatch):
     expect(page.locator("#decision")).to_have_text("25")
 
 
+def test_cleanup_warning_keeps_verified_export_and_allows_retry(studio_page, monkeypatch):
+    from tempfile import TemporaryDirectory
+
+    from playwright.sync_api import expect
+
+    class FailingCleanup(TemporaryDirectory):
+        def cleanup(self):
+            # Remove the fixture for real before simulating an OS error.
+            super().cleanup()
+            raise PermissionError("discard-me")
+
+    page = studio_page
+    source = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    frames = json.loads(source.read_bytes())
+    with monkeypatch.context() as patch:
+        patch.setattr("brainhouse.session.TemporaryDirectory", FailingCleanup)
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Cleanup warning")
+        expect(page.locator("#notice")).to_contain_text("temporary files may remain")
+        expect(page.locator("#partial")).to_be_hidden()
+        expect(page.locator("#decision")).to_have_text("12")
+        expect(page.locator("#graph g")).to_have_count(7)
+        with page.expect_download() as export:
+            page.click("#save")
+        recording = export.value.path()
+        log = json.loads(recording.read_bytes())
+        assert len(log) == 11 and log[-1]["stage"] == "saved"
+        assert b"discard-me" not in recording.read_bytes()
+        for length in (11, 10):
+            with page.expect_response("**/reference") as response:
+                page.set_input_files(
+                    "#file",
+                    {
+                        "name": "sample.json",
+                        "mimeType": "application/json",
+                        "buffer": json.dumps(frames[:length]).encode(),
+                    },
+                )
+            assert response.value.status == 500
+            assert response.value.body() == b""
+            expect(page.locator("#status")).to_have_text("Import failed")
+            expect(page.locator("#notice")).to_contain_text("Temporary files may remain")
+            expect(page.locator("#decision")).to_have_text("12")
+            expect(page.locator("body")).not_to_contain_text("discard-me")
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Verified")
+    page.fill("#support", "40")
+    page.click("#run")
+    expect(page.locator("#status")).to_have_text("Complete")
+    expect(page.locator("#decision")).to_have_text("25")
+
+
 def test_partial_replay_does_not_repeat_failed_episode_write(studio_page, monkeypatch):
     from playwright.sync_api import expect
 

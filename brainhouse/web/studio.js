@@ -318,6 +318,10 @@ $("controls").onsubmit=async e=>{
       rest=lines.pop();
       for(const line of lines) {
         const frame=JSON.parse(line);
+        if(frame.code==="cleanup") {
+          $("notice").textContent="The save was verified, but temporary files may remain. Export JSON keeps the full timeline.";
+          return state("Cleanup warning");
+        }
         if(frame.code==="storage") {
           $("notice").textContent="Temporary memory failed."+
             (started ? " Export JSON keeps the events received so far." : " No new timeline was created.");
@@ -461,6 +465,10 @@ $("file").onchange = async () => {
       method:"POST", signal, headers:{"Content-Type":"application/json"},
       body:JSON.stringify(payload)
     });
+    if (response.headers.get("X-BrainHouse-Cleanup")==="failed") {
+      failure="Temporary files may remain after verification. Previous view preserved.";
+      throw Error();
+    }
     if (!response.ok) throw Error();
     const reference = await response.json();
     signal.throwIfAborted();

@@ -41,6 +41,27 @@ class StorageSetupError(Exception):
     """The temporary house could not be created before the first event."""
 
 
+class StorageCleanupError(OSError):
+    """The disposable house could not be removed after closing its agents."""
+
+
+def _temporary_house(stack: ExitStack) -> House:
+    directory = TemporaryDirectory()
+
+    def remove_house(exc_type, exc, traceback):
+        try:
+            directory.cleanup()
+        except OSError:
+            # Preserve an earlier provider, storage or connection failure.
+            # EndOfRecording is a successful short replay, not a failure.
+            if exc is None or isinstance(exc, EndOfRecording):
+                raise StorageCleanupError("Temporary cleanup failed") from None
+        return False
+
+    stack.push(remove_house)
+    return House(directory.name)
+
+
 class SourceMismatch(ValueError):
     """Stored proposal references could not be confirmed."""
 
@@ -131,7 +152,7 @@ def session(
     with ExitStack() as stack:
         reviewers = {name: ModelReviewer(model, name) for name in limits} if model else {}
         try:
-            house = House(stack.enter_context(TemporaryDirectory()))
+            house = _temporary_house(stack)
             agents = [
                 stack.enter_context(
                     Agent(

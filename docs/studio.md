@@ -84,6 +84,14 @@ be created, no new timeline exists. **Export JSON** still refers to the
 previous timeline, if any. Check the displayed limits before exporting.
 Studio omits local paths and database error text from the file.
 
+**Cleanup warning** means both saved episodes were verified, but the
+operating system reported an error removing the temporary house. Synthetic
+databases may remain on disk. Export still includes the full timeline.
+The warning stays out of the JSON. If cleanup fails while opening a file,
+Studio keeps the previous timeline and reports an import failure. You can
+retry without restarting Studio. An earlier failure during a run takes
+precedence over any subsequent cleanup error.
+
 **Stop** disconnects the live stream. **Replay** starts the captured sequence
 from the beginning. The button beside the slider changes to **Pause** during
 playback. Press **Space** on it to pause and again to resume without scrolling

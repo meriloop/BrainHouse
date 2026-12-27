@@ -11,6 +11,26 @@ from brainhouse.session import SourceMismatch, session
 from brainhouse.studio import Studio, main
 
 
+def test_cleanup_does_not_replace_stream_failure(monkeypatch):
+    from tempfile import TemporaryDirectory
+
+    cleanups = []
+
+    class FailingCleanup(TemporaryDirectory):
+        def cleanup(self):
+            super().cleanup()
+            cleanups.append(True)
+            raise PermissionError("discard-me")
+
+    def disconnect(event):
+        raise ConnectionAbortedError
+
+    monkeypatch.setattr("brainhouse.session.TemporaryDirectory", FailingCleanup)
+    with pytest.raises(ConnectionAbortedError):
+        session(12, 25, disconnect)
+    assert cleanups == [True]
+
+
 def test_port_collision_preserves_original_listener(capsys, monkeypatch):
     with Studio(0) as original:
         thread = Thread(target=original.serve_forever, args=(0.01,))
