@@ -330,7 +330,9 @@ control query wording and the maximum number of retrieved records.
 
 The sweep uses the original eight cases and 16 additional cases where the two
 limits differ by one. It repeats each case with reversed insertion order.
-Each table cell counts correct rule decisions across those 48 runs.
+Each table cell counts correct rule decisions across those 48 runs with
+the default hashed search. The rule explicitly abstains when either reading
+is unavailable. Unlike the omission probe, all measurements are stored.
 
 | Search query | Top 1 | Top 2 | Top 3 | Top 4 |
 | --- | ---: | ---: | ---: | ---: |
@@ -344,6 +346,32 @@ The remaining failure occurred with Support 25 and Servers 12 in reverse
 order. The Support reading tied with both archives. Earlier IDs win ties.
 Inspect `misses` to see which team was missing at each depth. The planner
 declines to answer without both readings.
+
+### Two records per proposal
+
+The same command repeats the two-slot comparison using word frequencies.
+Match `two_slot_words` to the `k=2` rows in `results` by suite, insertion order
+and query. Both searches feed the same planner, including the instruction to
+ignore archives. The search step alone can omit that instruction.
+
+| Search | Query | Supported exact answers | Abstentions | Only one reading visible | Copying it would be exact |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Hashed | Full task | 0 | 48 | 48 | 30 |
+| Hashed | Objective | 47 | 1 | 1 | 1 |
+| Words | Full task | 0 | 48 | 0 | 0 |
+| Words | Objective | 48 | 0 | 0 | 0 |
+
+With the full task, word overlap favored both archived records on every
+trial. Dropping the negative instruction from the search query reversed
+the ranking. For this specific template, set `lexical_mode="words"`,
+`recall_k=2` and `recall_query=lambda _: OBJECTIVE` on the planner.
+For other tasks, supply a query appropriate to each task.
+
+`one_visible` counts actual prompts with exactly one current reading.
+`copy_visible_correct` measures how often copying it would have matched the
+target. The planner never receives this diagnostic. For example, when
+Support 25 is missing and Servers 12 is visible, guessing 12 happens to
+work. The prompt cannot rule out a lower Support limit.
 
 These are repeated observations on synthetic data with fixed distractors.
 They do not establish an optimal depth for other tasks or semantic encoders.

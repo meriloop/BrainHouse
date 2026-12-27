@@ -82,6 +82,7 @@ class Trial:
         revisions_only=False,
         review_limits=True,
         allow_abstention=False,
+        lexical_mode="hashed",
     ):
         if arm not in ARMS or (model is not None and model.mode != "local"):
             raise ValueError("Expected a known arm and offline or local inference")
@@ -93,6 +94,7 @@ class Trial:
         if allow_abstention and arm != "single-memory":
             raise ValueError("Optional answers require a memory planner")
         self.allow_abstention = allow_abstention
+        self.lexical_mode = lexical_mode
 
     def responder(self, team, assigned):
         model = _RecordedModel(self.model, team, self.trace) if self.model else None
@@ -185,6 +187,7 @@ class Trial:
                     respond=self.responder(name, assigned),
                     recall_k=recall_k,
                     recall_query=recall_query,
+                    lexical_mode=self.lexical_mode,
                 )
             )
             if self.memory:
@@ -521,6 +524,11 @@ def matched_calls(model: PilotModel | None = None) -> dict:
     }
 
 
+def _only_visible_limit(prompt):
+    readings = CURRENT.findall(prompt or "")
+    return int(readings[0][1]) if len(readings) == 1 else None
+
+
 def omission_probe(model: PilotModel | None = None, *, allow_abstention=False) -> dict:
     """Compare full and incomplete planner memory on matched pairs of tasks."""
     trials = {"full": [], "omitted": []}
@@ -539,8 +547,7 @@ def omission_probe(model: PilotModel | None = None, *, allow_abstention=False) -
                     omit = team if condition == "omitted" else None
                     row = trial.run(*limits, omit=omit)
                     if omit:
-                        visible = CURRENT.findall(trial._planner_input or "")
-                        row["copy_visible"] = int(visible[0][1]) if len(visible) == 1 else None
+                        row["copy_visible"] = _only_visible_limit(trial._planner_input)
                     inputs[condition].append(trial._planner_input)
                     trials[condition].append(row)
             pairs.append(
@@ -589,45 +596,48 @@ def omission_probe(model: PilotModel | None = None, *, allow_abstention=False) -
     }
 
 
+def _depth_cell(suite, cases, reverse, query, k, mode):
+    transform = None if query == "task" else lambda _: OBJECTIVE
+    rows = []
+    for pair in cases:
+        trial = Trial("single-memory", None, allow_abstention=True, lexical_mode=mode)
+        row = trial.run(*pair, recall_k=k, recall_query=transform, reverse=reverse)
+        if row["cleanup_failed"] or row["error"] in ("storage", "storage_setup"):
+            raise OSError("Planner storage unavailable")
+        row["copy_visible"] = _only_visible_limit(trial._planner_input)
+        rows.append(row)
+    return {
+        "suite": suite,
+        "reverse": reverse,
+        "query": query,
+        "k": k,
+        "lexical_mode": mode,
+        "trials": len(rows),
+        "correct": sum(row["correct"] for row in rows),
+        "abstentions": sum(row["abstained"] for row in rows),
+        "current_seen": sum(row["current_seen"] for row in rows),
+        "archives_seen": sum(row["facts_seen"] - row["current_seen"] for row in rows),
+        "one_visible": sum(row["copy_visible"] is not None for row in rows),
+        "copy_visible_correct": sum(row["copy_visible"] == row["expected"] for row in rows),
+        "misses": [
+            {"limits": row["limits"], "status": row["limit_status"]}
+            for row in rows
+            if not row["both_limits_seen"]
+        ],
+    }
+
+
 def planner_depth():
     """Run fully seeded planners with different search budgets and insertion orders."""
     boundaries = [(n, n + step) for n in (1, 7, 16, 24, 33, 64, 127, 998) for step in (-1, 1)]
-    results = []
+    results, words = [], []
     for suite, cases in (("original", CASES), ("one_apart", boundaries)):
         for reverse in (False, True):
-            for query, transform in (("task", None), ("objective", lambda _: OBJECTIVE)):
+            for query in ("task", "objective"):
                 for k in range(1, 5):
-                    rows = [
-                        Trial("single-memory", None).run(
-                            *pair, recall_k=k, recall_query=transform, reverse=reverse
-                        )
-                        for pair in cases
-                    ]
-                    if any(
-                        row["cleanup_failed"] or row["error"] in ("storage", "storage_setup")
-                        for row in rows
-                    ):
-                        raise OSError("Planner storage unavailable")
-                    results.append(
-                        {
-                            "suite": suite,
-                            "reverse": reverse,
-                            "query": query,
-                            "k": k,
-                            "trials": len(rows),
-                            "correct": sum(row["correct"] for row in rows),
-                            "current_seen": sum(row["current_seen"] for row in rows),
-                            "archives_seen": sum(
-                                row["facts_seen"] - row["current_seen"] for row in rows
-                            ),
-                            "misses": [
-                                {"limits": row["limits"], "status": row["limit_status"]}
-                                for row in rows
-                                if not row["both_limits_seen"]
-                            ],
-                        }
-                    )
-    return {"mode": "rules", "seeded_per_trial": 4, "results": results}
+                    results.append(_depth_cell(suite, cases, reverse, query, k, "hashed"))
+                words.append(_depth_cell(suite, cases, reverse, query, 2, "words"))
+    return {"mode": "rules", "seeded_per_trial": 4, "results": results, "two_slot_words": words}
 
 
 def _same_recording(actual, expected):

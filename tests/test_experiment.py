@@ -125,6 +125,37 @@ def test_planner_depth_measures_actual_search_and_insertion_order():
     assert [row["misses"] for row in two if row["query"] == "objective" and row["misses"]] == [
         [{"limits": [25, 12], "status": {"support": "missing", "servers": "present"}}]
     ]
+    words = report["two_slot_words"]
+    assert sum(row["copy_visible_correct"] for row in two if row["query"] == "task") == 30
+    assert sum(row["copy_visible_correct"] for row in two if row["query"] == "objective") == 1
+    for hashed, word in zip(two, words, strict=True):
+        for key in ("suite", "reverse", "query", "k", "trials"):
+            assert hashed[key] == word[key]
+        assert hashed["abstentions"] == hashed["one_visible"] == len(hashed["misses"])
+        assert word["one_visible"] == word["copy_visible_correct"] == 0
+        if word["query"] == "task":
+            assert word["abstentions"] == word["trials"]
+            assert word["archives_seen"] == 2 * word["trials"]
+        else:
+            assert word["correct"] == word["trials"]
+            assert word["abstentions"] == word["archives_seen"] == 0
+
+
+def test_two_slots_can_drop_a_stored_limit_even_when_copying_would_be_exact():
+    from brainhouse.experiment import OBJECTIVE, TASK
+
+    for mode in ("hashed", "words"):
+        trial = Trial("single-memory", None, allow_abstention=True, lexical_mode=mode)
+        row = trial.run(25, 12, recall_k=2, recall_query=lambda _: OBJECTIVE, reverse=True)
+        assert TASK in trial._planner_input
+        readings = dict(CURRENT.findall(trial._planner_input))
+        assert readings == (
+            {"support": "25", "servers": "12"} if mode == "words" else {"servers": "12"}
+        )
+        assert row["abstained"] == (mode == "hashed")
+        assert row["answer"] == (None if mode == "hashed" else 12)
+        full = trial.run(25, 12, recall_k=4, recall_query=lambda _: OBJECTIVE, reverse=True)
+        assert full["both_limits_seen"] and full["answer"] == 12
 
 
 def test_depth_matches_live_recall_and_counts_cross_pairs():
