@@ -210,14 +210,16 @@ def decision_prompt(prompt: str, measurements: dict[str, int]) -> str:
 class ModelReviewer:
     """Keep peer review separate from the numeric evidence sent to arbitration."""
 
-    def __init__(self, model: CountProvider, team: str):
+    def __init__(self, model: CountProvider, team: str, *, review_limits: bool = True):
         self.model = model
         self.team = team
+        self.review_limits = review_limits
         self.proposal = None
         self.measurement = None
 
     def __call__(self, stage: str, prompt: str) -> str:
         if stage == "propose":
+            self.proposal = None
             # Studio uses an untagged capacity line. Experiments tag the team
             # and add archived distractors. Never infer a limit from the answer.
             readings = re.findall(
@@ -228,6 +230,13 @@ class ModelReviewer:
             self.measurement = int(readings[0]) if len(readings) == 1 else None
         if stage == "critique":
             prompt = f"Your earlier proposal: {self.proposal} users.\n{prompt}"
+        if self.review_limits and stage in ("critique", "revise"):
+            # Requests are stateless. Carry only this team's observed number.
+            limit = self.measurement if self.measurement is not None else "unavailable"
+            prompt += (
+                f"\nYour team's measured capacity: {limit}."
+                " Do not exceed a known capacity, even if a proposal or review does."
+            )
         count = self.model.count(stage, f"Team: {self.team}\n{prompt}")
         if stage == "propose":
             self.proposal = count

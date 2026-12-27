@@ -61,17 +61,24 @@ class _RecordedModel:
 
 
 class Trial:
-    def __init__(self, arm: str, model: PilotModel | None, *, revisions_only=False):
+    def __init__(
+        self, arm: str, model: PilotModel | None, *, revisions_only=False, review_limits=True
+    ):
         if arm not in ARMS or (model is not None and model.mode != "local"):
             raise ValueError("Expected a known arm and offline or local inference")
         self.model = model
         self.revisions_only = revisions_only
+        self.review_limits = review_limits
         self.memory = arm.endswith("-memory")
         self.single = arm.startswith("single-")
 
     def responder(self, team, assigned, excluded):
         model = _RecordedModel(self.model, team, self.trace) if self.model else None
-        reviewer = ModelReviewer(model, team) if model else Reviewer()
+        reviewer = (
+            ModelReviewer(model, team, review_limits=self.review_limits)
+            if model
+            else Reviewer()
+        )
 
         def respond(stage, prompt):
             self.calls[stage] += 1
@@ -228,6 +235,8 @@ class Trial:
         for entry in self.trace:
             if entry["stage"] == "propose" and entry["count"] is not None:
                 entry["proposal_delta"] = entry["count"] - limits[entry["actor"]]
+            if entry["stage"] in ("critique", "revise") and entry["count"] is not None:
+                entry["own_limit_delta"] = entry["count"] - limits[entry["actor"]]
         return {
             "limits": [support, servers],
             "answer": answer,
@@ -369,14 +378,20 @@ def _paired_latency(trials):
     return comparisons
 
 
-def evaluate(model: PilotModel | None = None, *, revisions_only=False) -> dict:
+def evaluate(
+    model: PilotModel | None = None, *, revisions_only=False, review_limits=True
+) -> dict:
     trials = {arm: [] for arm in ARMS}
     for index, pair in enumerate(CASES):
         offset = index % len(ARMS)
         for arm in ARMS[offset:] + ARMS[:offset]:
-            trials[arm].append(Trial(arm, model, revisions_only=revisions_only).run(*pair))
+            trial = Trial(
+                arm, model, revisions_only=revisions_only, review_limits=review_limits
+            )
+            trials[arm].append(trial.run(*pair))
     return {
         "mode": "local" if model else "rules",
+        "review_limits": review_limits if model else None,
         "model_arbitration": ("revisions_only" if revisions_only else "with_measurements")
         if model
         else None,
@@ -792,7 +807,11 @@ def _report(args):
         return compare_arbiters(
             args.compare_arbiters, provider, measurements_first=args.measurements_first
         )
-    return evaluate(provider, revisions_only=args.revisions_only)
+    return evaluate(
+        provider,
+        revisions_only=args.revisions_only,
+        review_limits=not args.without_review_limits,
+    )
 
 
 def main(argv=None):
@@ -833,6 +852,11 @@ def main(argv=None):
         help="Reconstruct a Studio recording offline. Add --local for two new decisions",
     )
     parser.add_argument(
+        "--without-review-limits",
+        action="store_true",
+        help="With --local, omit the team's measured limit from critique and revision",
+    )
+    parser.add_argument(
         "--measurements-first",
         action="store_true",
         help="Reverse the two local arbitration requests",
@@ -843,6 +867,10 @@ def main(argv=None):
         help="With --repeat-council, vary decision wording and reserve fact slots",
     )
     args = parser.parse_args(argv)
+    if args.without_review_limits and (
+        not args.local or args.omit_limit or args.compare_arbiters
+    ):
+        parser.diagnostic("--without-review-limits requires the paired --local experiment")
     if args.vary_wording and not args.repeat_council:
         parser.diagnostic("--vary-wording requires --repeat-council")
     if args.measurements_first and not (args.compare_arbiters and args.local):

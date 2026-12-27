@@ -421,6 +421,8 @@ def test_public_counts_locate_first_proposal_mismatch():
     assert [e["actor"] for e in trace] == ["support", "servers"] * 3 + ["arbiter"]
     assert [e["proposal_delta"] for e in trace[:2]] == [0, -5]
     assert all("proposal_delta" not in e for e in trace[2:])
+    assert [e["own_limit_delta"] for e in trace[2:6]] == [2, -9, 2, -8]
+    assert "own_limit_delta" not in trace[-1]
     assert row["capacity_delta"] == 2
     assert row["positions"]["revise"] == {"support": 14, "servers": 17}
     comparison = _summary([row])["council_comparison"]
@@ -430,6 +432,50 @@ def test_public_counts_locate_first_proposal_mismatch():
     assert prompt.endswith("support: 12\nservers: 25")
     assert "14 invitations" in prompt and "17 invitations" in prompt
     assert "Archived" not in prompt
+
+
+def test_review_limits_change_only_the_four_review_requests_per_council():
+    provider = Mock(mode="local")
+    provider.count.return_value = 14
+    anchored = evaluate(provider)
+    requests = provider.count.call_args_list.copy()
+    provider.reset_mock()
+    baseline = evaluate(provider, review_limits=False)
+    assert anchored["review_limits"] is True and baseline["review_limits"] is False
+    assert len(requests) == provider.count.call_count == 128
+    changed = 0
+    for current, prior in zip(requests, provider.count.call_args_list, strict=True):
+        if current.args[0] in ("critique", "revise"):
+            changed += 1
+            assert current.args[0] == prior.args[0]
+            assert current.args[1].startswith(
+                prior.args[1] + "\nYour team's measured capacity:"
+            )
+        else:
+            assert current == prior
+    assert changed == 4 * 2 * len(CASES)
+
+
+def test_review_uses_own_measurement_even_when_proposal_differs():
+    provider = Mock(mode="local")
+    provider.count.side_effect = [12, 20, 14, 16, 14, 17, 14]
+    row = Trial("council-memory", provider).run(12, 25)
+    prompts = [call.args[1] for call in provider.count.call_args_list]
+    assert "earlier proposal: 20" in prompts[3]
+    for prompt, own, peer in zip(prompts[2:6], (12, 25, 12, 25), (25, 12, 25, 12), strict=True):
+        assert f"measured capacity: {own}." in prompt
+        assert f"measured capacity: {peer}." not in prompt
+        assert "Archived" not in prompt
+    assert row["answer"] == 14 and row["capacity_delta"] == 2
+
+
+@pytest.mark.parametrize(
+    "args", [[], ["--local", "--omit-limit"], ["--local", "--compare-arbiters", "sample"]]
+)
+def test_review_control_requires_paired_local_run(args):
+    with pytest.raises(SystemExit) as failure:
+        main(["--without-review-limits", *args])
+    assert failure.value.code == 2
 
 
 def test_revisions_only_changes_just_the_final_council_request():
@@ -460,6 +506,9 @@ def test_ambiguous_or_missing_readings_are_not_guessed(monkeypatch):
     provider.count.return_value = 8
     trial = Trial("council-memory", provider)
     assert trial.run(0, 9)["arbiter_measurements"] == {"support": 0, "servers": 9}
+    for i in (2, 4):
+        assert "measured capacity: 0." in provider.count.call_args_list[i].args[1]
+    provider.reset_mock()
     recall = Agent.recall
 
     def ambiguous(agent, query):
@@ -472,6 +521,8 @@ def test_ambiguous_or_missing_readings_are_not_guessed(monkeypatch):
     monkeypatch.setattr(Agent, "recall", ambiguous)
     row = trial.run(2, 3)
     assert row["arbiter_measurements"] == {}
+    for call in provider.count.call_args_list[2:6]:
+        assert "measured capacity: unavailable." in call.args[1]
     assert provider.count.call_args.args[1].endswith(
         "support: unavailable\nservers: unavailable"
     )

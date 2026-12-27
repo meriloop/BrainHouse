@@ -385,6 +385,22 @@ model, runtime and sampling. Keep the model version fixed when comparing runs.
 The two protocols have different call budgets. This comparison cannot isolate
 the effect of debate from extra inference or the split of evidence.
 
+### Do reviewers retain their own limits?
+
+Each model call starts a new conversation. During critique and revision,
+the team receives its original measured capacity and an instruction to
+stay within it. Only a single current reading in that team's proposal
+input qualifies. Missing or ambiguous evidence is marked unavailable.
+No peer memory or archived record is copied into this reminder.
+
+Compare the default local run with
+`python -m brainhouse.experiment --local --without-review-limits` (up to
+128 additional local requests). The report's `review_limits` flag identifies
+the protocol. It is null for offline rules. With fixed simulated replies,
+only the four review and revision requests per council change, 64 of 128
+requests overall. Live replies may change subsequent requests too. The
+fixture checks which inputs change. It cannot establish an accuracy gain.
+
 ### Does the arbiter still see the measurements?
 
 In local councils, the last request includes both revised positions and a
@@ -393,13 +409,15 @@ The arbiter is asked to prioritize measurements over recommendations. A missing
 or ambiguous current reading stays unavailable. The runner never fills it in
 from the test case or from a proposal. It sends no computed optimum.
 
-For the previous protocol, run
+To omit the measurements only at arbitration, run
 `python -m brainhouse.experiment --local --revisions-only` (up to **128 additional
 local requests**). The report labels these variants `with_measurements` and
 `revisions_only` in `model_arbitration`. Each trial's `arbiter_measurements`
 lists the readings included in the attempted final model request. An empty
 object means no readings were included. A null value means there was no model
 arbitration attempt, including in single-agent and rule-based trials.
+Combine `--revisions-only` with `--without-review-limits` to omit both
+handoffs in the paired local experiment.
 
 Compare the same cases and arms using `capacity_delta`, errors and
 `joint_accuracy`. Check that the first six counts match before attributing
@@ -413,7 +431,11 @@ Read each trial's `model_trace` in request order. Each entry gives the actor,
 provider stage, public count or failure category, and elapsed milliseconds.
 For successful team proposals, `proposal_delta` subtracts the team's measured
 limit from its proposal. Check evidence coverage before interpreting a mismatch.
-Later recommendations can differ from the team's limit by design.
+For successful critiques and revisions, `own_limit_delta` subtracts the
+speaker's actual limit from its recommendation. A positive value exceeds
+that team's capacity. A negative value can reflect a tighter peer limit.
+Both deltas use the test inputs for scoring after the trial, including
+when the measurement was missing from a prompt.
 
 The arm summary groups attempts by provider stage in `model_stages`. Median
 time includes failed attempts. The single planner makes a `synthesize` request

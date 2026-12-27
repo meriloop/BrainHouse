@@ -184,7 +184,9 @@ for the studio process only.
 Run `python -m brainhouse.studio --mode local`. The studio sends seven non-streaming
 POST requests to the provider's `/v1/chat/completions` route for a completed pilot.
 Each proposal uses only that agent's retrieved facts. Reviews receive the peer's
-proposal and the reviewer's earlier count. Revisions receive reviews. The final
+proposal and the reviewer's earlier count. Revisions receive reviews. During
+both stages the team also receives its own numeric limit from the original
+proposal input. A proposal can differ from that measurement. The final
 request receives both revised positions and the numeric capacity each agent
 actually saw at proposal time. A missing or ambiguous reading is marked
 unavailable. The arbiter receives no additional memory text. The same provider

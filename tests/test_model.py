@@ -113,6 +113,14 @@ def test_model_run_and_offline_reference(endpoint):
             assert "Pilot capacity: 25" not in prompts[0]
             assert "Pilot capacity: 12" not in prompts[1]
             assert "earlier proposal: 12" in prompts[2]
+            memory_texts = {
+                node["text"]
+                for store in events[0]["memory"].values()
+                for node in store["nodes"]
+            }
+            for prompt, limit in zip(prompts[2:6], (12, 25, 12, 25), strict=True):
+                assert f"Your team's measured capacity: {limit}." in prompt
+                assert all(text not in prompt for text in memory_texts)
             assert prompts[-1].endswith("support: 12\nservers: 25")
             assert "verified" not in prompts[-1]
             assert all("Measured limits" not in p for p in prompts[:-1])
