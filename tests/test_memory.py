@@ -64,20 +64,79 @@ def test_equivalent_unicode_spelling_in_recall(house, mode, fallback):
         assert not agent.recall("cafe", reinforce=False)
 
 
-def test_decomposed_legacy_vector_is_read_without_rewriting(house):
+@pytest.mark.parametrize("mode", ["hashed", "words"])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_proposal_keeps_original_unicode_evidence(house, mode, fallback):
+    calls = []
+    source = "u\u0308ber"
+    query = "über"
+
+    def encode(texts):
+        calls.append(texts.copy())
+        if fallback:
+            raise ValueError
+        return [[1, 0] for _ in texts]
+
+    with Agent(
+        house.apartment("reader"),
+        lexical_mode=mode,
+        encoder=encode,
+        respond=lambda stage, prompt: prompt,
+    ) as reader:
+        key = reader.learn(source)
+        refs = []
+        prompt = reader.propose(query, on_recall=refs.extend, reinforce=False)
+        assert calls == [[query, source]]
+        assert prompt.splitlines() == ["", query, "Make an independent proposal.", source]
+        assert [r["id"] for r in refs] == [key]
+        expected = "words-fallback" if mode == "words" else "lexical-fallback"
+        assert reader.brain.last_retrieval == (expected if fallback else "semantic")
+
+
+@pytest.mark.parametrize("mode", ["hashed", "words"])
+def test_lexical_marks_and_script_boundaries(house, mode):
+    with Agent(house.apartment("reader"), lexical_mode=mode) as reader:
+        for left, right in (("दाल", "दिल"), ("q", "q\u0301"), ("coco", "ϲοϲο")):
+            key = reader.learn(left)
+            assert key not in {h["id"] for h in reader.recall(right, reinforce=False)}
+        for left, right in (("が", "か\u3099"), ("가", "\u1100\u1161")):
+            key = reader.learn(left)
+            assert reader.recall(right, reinforce=False)[0]["id"] == key
+
+
+def test_single_word_false_match_neither_links_nor_reinforces(house):
+    from brainhouse.brain import embed
+
+    with Agent(house.apartment("reader")) as reader:
+        assert embed("coco") == embed("が")
+        older = reader.learn("coco")
+        assert reader.recall("が") == []
+        current = reader.learn("か\u3099")
+        assert [h["id"] for h in reader.recall("が")] == [current]
+        assert reader.brain.db.execute("SELECT COUNT(*) FROM edges").fetchone() == (0,)
+        assert reader.brain.db.execute(
+            "SELECT energy FROM nodes WHERE id=?", (older,)
+        ).fetchone() == (1.0,)
+        assert reader.recall("COCO")[0]["id"] == older
+
+
+@pytest.mark.parametrize(
+    "original,query,old_tokens",
+    [("cafe\u0301", "caf\u00e9", "cafe"), ("दाल", "दाल", "द ल")],
+)
+def test_decomposed_legacy_vector_is_read_without_rewriting(house, original, query, old_tokens):
     from brainhouse.brain import embed
 
     home = house.apartment("reader")
-    original = "cafe\u0301"
     with Agent(home) as writer:
         key = writer.learn(original)
-        # Earlier tokenization dropped the combining acute accent.
-        stored = json.dumps(embed("cafe"))
+        # Earlier tokenization treated combining marks as separators.
+        stored = json.dumps(embed(old_tokens))
         with writer.brain.db as db:
             db.execute("UPDATE nodes SET vec=? WHERE id=?", (stored, key))
     with Agent(home) as reader:
-        assert reader.recall("caf\u00e9", reinforce=False)[0]["text"] == original
-        current = reader.learn("caf\u00e9")
+        assert reader.recall(query, reinforce=False)[0]["text"] == original
+        current = reader.learn(query)
         assert reader.brain.db.execute(
             "SELECT confidence FROM edges WHERE src=? AND dst=?", (current, key)
         ).fetchone() == (1.0,)

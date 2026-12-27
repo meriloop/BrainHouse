@@ -21,12 +21,20 @@ Each Agent owns a SQLite connection. Use a context manager or call `close()`. Op
 
 Both lexical modes apply Unicode NFC before splitting queries and records
 into words. For example, a precomposed letter in “über” matches the same
-letter entered as a base character and a combining mark. Accents still
-matter. The original text is preserved in storage, returned hits and
-prompts. For records outside NFC, hashed search and new similarity links
-recompute the vector from the text in memory so older stores work without
-a migration. Existing vectors and links are left intact. An optional
-semantic encoder receives the original text.
+letter entered as a base character and a combining mark. Marks that
+remain after normalization stay attached to a preceding word. This keeps
+दाल and दिल distinct during tokenization. Similar-looking letters from
+different scripts remain distinct too.
+
+The original text is preserved in storage, returned hits and prompts.
+For records outside NFC or containing combining marks, hashed search and
+new links recompute the vector in memory. Existing vectors and links stay
+intact. An optional semantic encoder receives the original text.
+
+The words `coco` and `が` share one signed bucket. When both texts have
+just one token, hashed recall and new links check the tokens directly
+before accepting a positive match. This prevents unrelated single words
+from reinforcing each other. Longer texts can still have hash collisions.
 
 For a word-frequency search, open `Agent(home, lexical_mode="words")`.
 This computes cosine similarity directly from counts of lowercased words

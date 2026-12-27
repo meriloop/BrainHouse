@@ -28,7 +28,22 @@ _WORD = re.compile(r"[\w']+", re.UNICODE)
 
 
 def _tokens(text: str) -> list[str]:
-    return [word.lower() for word in _WORD.findall(unicodedata.normalize("NFC", text))]
+    if text.isascii():
+        return [word.lower() for word in _WORD.findall(text)]
+    # Marks without a precomposed form belong to the preceding word.
+    text = unicodedata.normalize("NFC", text)
+    tokens = []
+    start = None
+    for index, char in enumerate(text):
+        if char.isalnum() or char in "_'":
+            if start is None:
+                start = index
+        elif start is not None and not unicodedata.category(char).startswith("M"):
+            tokens.append(text[start:index].lower())
+            start = None
+    if start is not None:
+        tokens.append(text[start:].lower())
+    return tokens
 
 
 def embed(text: str) -> list[float]:
@@ -44,7 +59,10 @@ def embed(text: str) -> list[float]:
 
 def _stored_hash(text: str, raw: str) -> list[float]:
     # Old vectors may have lost combining marks. Keep historical rows intact.
-    if not unicodedata.is_normalized("NFC", text):
+    if not text.isascii() and (
+        not unicodedata.is_normalized("NFC", text)
+        or any(unicodedata.category(c).startswith("M") for c in text)
+    ):
         return embed(text)
     return json.loads(raw)
 
@@ -63,6 +81,23 @@ def _compare_hashes(vector: list[float]) -> Callable[[list[float]], float]:
         return sum((value * other[i] for i, value in active), 0.0)
 
     return compare
+
+
+def _compare_records(text: str, vector: list[float]) -> Callable[[str, str], float]:
+    compare = _compare_hashes(vector)
+    source = _tokens(text)
+
+    def score(candidate: str, raw: str) -> float:
+        similarity = compare(_stored_hash(candidate, raw))
+        # Different single tokens can occupy the same signed bucket. With
+        # no other features present, their true lexical overlap is zero.
+        if similarity > 0 and len(source) == 1:
+            other = _tokens(candidate)
+            if len(other) == 1 and source != other:
+                return 0.0
+        return similarity
+
+    return score
 
 
 def _word_vector(text: str) -> dict[str, float]:
@@ -497,23 +532,23 @@ class Brain:
                 "INSERT INTO fact_revisions(previous_id,next_id) VALUES (?,?)",
                 (replaces, nid),
             )
-        self._auto_link(nid, vec)
+        self._auto_link(nid, text, vec)
         return nid
 
-    def _auto_link(self, nid: int, vec: list[float]) -> None:
+    def _auto_link(self, nid: int, text: str, vec: list[float]) -> None:
         """Create similarity links only to records current at insertion time."""
         outdated = self._outdated_episodes()
         if nid in outdated:
             return
-        compare = _compare_hashes(vec)
-        for oid, text, ovec in self.db.execute(
+        compare = _compare_records(text, vec)
+        for oid, candidate, ovec in self.db.execute(
             """SELECT id, text, vec FROM nodes WHERE id != ?
                AND NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)""",
             (nid,),
         ):
             if oid in outdated:
                 continue
-            c = compare(_stored_hash(text, ovec))
+            c = compare(candidate, ovec)
             if c >= SHADOW_EDGE:
                 self.db.execute(
                     "INSERT OR IGNORE INTO edges(src,dst,confidence,shadow) VALUES(?,?,?,?)",
@@ -577,8 +612,8 @@ class Brain:
                 words = _word_vector(query)
                 similarities = [_word_similarity(words, r[2]) for r in rows]
             else:
-                compare = _compare_hashes(embed(query))
-                similarities = [compare(_stored_hash(r[2], r[3])) for r in rows]
+                compare = _compare_records(query, embed(query))
+                similarities = [compare(r[2], r[3]) for r in rows]
         else:
             self.last_retrieval = "semantic"
 
