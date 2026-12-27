@@ -51,6 +51,8 @@ def test_pilot_round_trip(studio_page):
     expect(page.locator("#decision")).to_have_text("25")
     expect(page.locator("#difference")).to_contain_text("gap of 13")
     page.fill("#servers", "999")
+    expect(page.locator("#limits")).to_have_text("Support 38 · Servers 25")
+    expect(page.locator("#origin")).to_have_text("This session · Offline rules")
     page.locator("#feed button", has_text="Servers 25").click()
     expect(page.locator("#agent")).to_have_value("servers")
     expect(page.locator("#details")).to_contain_text("Pilot capacity: 25")
@@ -102,6 +104,8 @@ def test_pilot_round_trip(studio_page):
     expect(status).to_have_text("Paused")
     load(frames[:4])
     expect(status).to_have_text("Verified · partial")
+    expect(page.locator("#origin")).to_have_text("JSON · Offline rules")
+    expect(page.locator("#partial")).to_be_visible()
     expect(page.locator("#feed .entry")).to_have_count(4)
     expect(page.locator("#decision")).to_have_text("\u2014")
     frames[1]["hits"][0]["id"] = 999
@@ -122,6 +126,8 @@ def test_pilot_round_trip(studio_page):
     expect(page.locator("#graph g")).to_have_count(6)
     page.click("#stop")
     expect(status).to_have_text("Stopped")
+    expect(page.locator("#partial")).to_be_visible()
+    expect(page.locator("#origin")).to_have_text("This session · Offline rules")
 
 
 def test_recorded_model_import_without_provider(studio_page):
@@ -145,11 +151,13 @@ def test_recorded_model_import_without_provider(studio_page):
             },
         )
         expect(page.locator("#feed .entry")).to_have_count(length)
+        expect(page.locator("#origin")).to_have_text("JSON · Cloud model · Unverified origin")
         expect(page.locator("#status")).to_have_text(
             "Reconstructed" if length == 11 else "Reconstructed · partial"
         )
     expect(page.locator("#feed")).to_contain_text("Invite 9 users.")
     expect(page.locator("#difference")).to_contain_text("3 unused")
+    expect(page.locator("#partial")).to_be_hidden()
     assert len(posted) == 3
     for (endpoint, data), n in zip(posted, (0, 3, 7), strict=True):
         assert endpoint == "reference"
@@ -167,6 +175,8 @@ def test_replay_preserves_over_capacity_decision(studio_page):
     expect(page.locator("#difference")).to_have_text("Exceeds measured capacity by 2.")
     expect(page.locator("#difference")).to_have_class("warning")
     page.set_viewport_size({"width": 360, "height": 760})
+    expect(page.locator("#mode")).to_be_visible()
+    expect(page.locator("#origin")).to_be_visible()
     page.locator("#feed button", has_text="Support 12").click()
     expect(page.locator("#details")).to_contain_text("Pilot capacity: 12")
     expect(page.locator("#details")).to_be_in_viewport()
@@ -181,3 +191,37 @@ def test_replay_preserves_over_capacity_decision(studio_page):
     with page.expect_download() as event:
         page.click("#save")
     assert json.loads(event.value.path().read_bytes()) == json.loads(recording.read_bytes())
+
+
+def test_recording_origin_survives_status_changes(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    origin = page.locator("#origin")
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", recording)
+    label = "JSON · Local model · Unverified origin"
+    expect(origin).to_have_text(label)
+    expect(page.locator("#mode")).to_have_text("Server · Offline rules")
+    page.click("#replay")
+    page.click("#stop")
+    expect(page.locator("#status")).to_have_text("Paused")
+    expect(origin).to_have_text(label)
+    expect(page.locator("#partial")).to_be_hidden()
+    page.set_input_files(
+        "#file", {"name": "bad.json", "mimeType": "application/json", "buffer": b"[]"}
+    )
+    expect(page.locator("#status")).to_have_text("Import failed")
+    expect(origin).to_have_text(label)
+    page.fill("#support", "999")
+    page.route("**/run", lambda route: route.fulfill(status=409))
+    page.click("#run")
+    expect(page.locator("#status")).to_contain_text("Busy")
+    expect(origin).to_have_text(label)
+    expect(page.locator("#limits")).to_have_text("Support 12 · Servers 25")
+    page.unroute("**/run")
+    page.click("#run")
+    expect(origin).to_have_text("This session · Offline rules")
+    expect(page.locator("#limits")).to_have_text("Support 999 · Servers 25")
+    expect(page.locator("#status")).to_have_text("Complete")
+    expect(page.locator("#decision")).to_have_text("25")

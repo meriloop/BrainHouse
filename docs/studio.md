@@ -25,6 +25,17 @@ to the IPv4 loopback address and accepts one pilot at a time.
 
 ## Export and reopen
 
+The **Server** label identifies the mode used for a new run. Read the line
+above the votes to identify the displayed timeline. **This session** marks
+a run started here. **JSON** marks an imported recording. For a model file,
+the local or cloud label comes from the file and its origin is unverified.
+Opening a recording never changes the server mode.
+
+The limits beside that label belong to the displayed run. Editing inputs,
+pausing playback or failing to open a file leaves them intact. **Partial**
+means the captured sequence ends before the save event. Moving the slider
+back on a complete recording does not make it partial.
+
 **Stop** disconnects the live stream or pauses playback. The slider shows the graph
 as of the selected event. **Export JSON** saves the entire captured sequence, including
 events after the slider position. Stopped runs may contain only a prefix.

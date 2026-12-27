@@ -4,7 +4,7 @@ const mode = document.documentElement.dataset.mode;
 const runPath = mode === "offline" ? "/run" : "/run/"+mode;
 if (mode !== "offline") {
   const cloud = mode === "cloud";
-  $("mode").textContent = cloud ? "Cloud model" : "Local model";
+  $("mode").textContent = cloud ? "Server · Cloud model" : "Server · Local model";
   $("run").textContent = cloud ? "Run in cloud" : "Run local model";
   $("model-note").hidden = false;
   $("model-note").textContent = (cloud ?
@@ -189,8 +189,22 @@ new ResizeObserver(() => {
   if (follow) $("feed").scrollTop = $("feed").scrollHeight;
 }).observe($("feed"));
 
+function startTimeline(events, imported) {
+  const {mode:source, limits} = events[0];
+  const label = {offline:"Offline rules", local:"Local model", cloud:"Cloud model"}[source];
+  $("origin").textContent = imported ?
+    "JSON · "+label+(source==="offline" ? "" : " · Unverified origin") :
+    "This session · "+label;
+  $("limits").textContent = "Support "+limits.support+" · Servers "+limits.servers;
+  frames = events;
+  selected = 1;
+  follow = true;
+  $("feed").replaceChildren();
+}
+
 function state(message,busy=false) {
   $("status").textContent=message;
+  $("partial").hidden = !frames.length || frames.at(-1).stage === "saved" || message === "Running";
   for(const id of ["run","support","servers","open","file"]) $(id).disabled=busy;
   $("stop").disabled=!busy;
   for(const id of ["seek","replay","save"]) $(id).disabled=busy || !frames.length;
@@ -221,13 +235,14 @@ $("controls").onsubmit=async e=>{
           return state("Model error");
         }
         if(!started) {
-          if(frame.seq!==1 || frame.stage!=="task") throw Error();
-          frames=[]; selected=1; follow=true; started=true;
-          $("feed").replaceChildren();
+          if(frame.seq!==1 || frame.stage!=="task" || frame.mode!==mode) throw Error();
+          startTimeline([frame],false);
+          started=true;
           state("Running",true);
+        } else {
+          if(frame.stage==="error" || frame.seq!==frames.length+1) throw Error();
+          frames.push(frame);
         }
-        if(frame.stage==="error" || frame.seq!==frames.length+1) throw Error();
-        frames.push(frame);
         render(frames.length);
       }
     }
@@ -315,11 +330,9 @@ $("file").onchange = async () => {
     const prefix = reference.slice(0,log.length);
     failure = "Events differ from the reconstructed pilot. Previous view preserved.";
     if (!matches(log,prefix)) throw Error();
-    frames = prefix;
-    selected = 1;
+    startTimeline(prefix,true);
     $("support").value = support;
     $("servers").value = servers;
-    $("feed").replaceChildren();
     render(frames.length);
     const label = recorded ? "Reconstructed" : "Verified";
     state(frames.at(-1).stage==="saved" ? label : label+" · partial");
