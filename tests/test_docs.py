@@ -28,6 +28,8 @@ def test_translated_entry_points():
         for module in ("studio", "experiment", "retrieval_probe", "pilot"):
             assert f"python -m brainhouse.{module}" in text
         assert "docs/studio.mp4" in text
+        assert "python -m brainhouse.experiment --studio-depth" in text
+        assert "`joint_accuracy`" in text
 
 
 @pytest.mark.parametrize("path", DOCS, ids=[p.name for p in DOCS])

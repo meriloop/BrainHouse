@@ -46,6 +46,30 @@ both agents. These results measure program behavior on synthetic data.
   Median latency runs from proposal start through the final result and includes
   retrieval and episode writes. It excludes seeding, setup and cleanup.
 
+## Check the answer and its inputs
+
+Read `accuracy` and `joint_accuracy` together. Both divide by all trials,
+including aborted runs. The first counts correct numbers. The second requires
+the correct number **and** both current measurements in the initial proposal
+inputs. For the council, each team must receive its own measurement. Equal
+numeric values still require two separately tagged records. All four offline
+conditions scored 8/8 on both measures.
+
+- `both_limits_seen` records input availability per trial. It cannot establish
+  whether a model used the measurements or whether they survived review.
+- `correct_without_both_limits` counts exact answers with at least one missing
+  measurement. A regression test removes the server measurement and uses a
+  constant test response of 12. It matches two of eight targets while joint
+  accuracy is zero in the memory conditions. This is a controlled test fixture.
+- `capacity_delta` is the returned count minus the smaller limit. Positive
+  values count toward `over_capacity`, negative values toward `under_capacity`.
+  An aborted run has a null delta and contributes to neither counter.
+
+[HotpotQA](https://arxiv.org/abs/1809.09600) and its
+[evaluation code](https://github.com/hotpotqa/hotpot/blob/master/hotpot_evaluate_v1.py)
+inspired the joint check. HotpotQA evaluates predicted supporting facts.
+BrainHouse checks the delivery of two known inputs before discussion.
+
 ## Studio retrieval depth
 
 Run `python -m brainhouse.experiment --studio-depth` offline. The paired

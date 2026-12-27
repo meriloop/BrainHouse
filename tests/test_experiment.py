@@ -43,6 +43,9 @@ def test_paired_controls():
         council = arm.startswith("council")
         assert summary["accuracy"] == summary["all_fact_coverage"] == 1
         assert summary["current_coverage"] == 1
+        assert summary["joint_accuracy"] == 1
+        assert summary["correct_without_both_limits"] == 0
+        assert summary["over_capacity"] == summary["under_capacity"] == 0
         assert summary["calls"] == len(CASES) * (7 if council else 1)
         assert summary["isolation_checks"] == len(CASES) * (2 if council else 0)
         assert summary["violations"] == summary["model_requests"] == 0
@@ -75,6 +78,43 @@ def test_missing_recall_is_not_repaired(monkeypatch):
     assert Trial("single-context", None).run(13, 18)["answer"] == 13
 
 
+def test_correct_counts_with_missing_server_measurement(monkeypatch):
+    recall = Agent.recall
+
+    def omit_server(agent, query):
+        return [
+            h
+            for h in recall(agent, query)
+            if not h["text"].startswith("Pilot capacity for servers:")
+        ]
+
+    monkeypatch.setattr(Agent, "recall", omit_server)
+    provider = Mock(mode="local")
+    provider.count.return_value = 12
+    report = evaluate(provider)
+    for arm in ARMS:
+        rows = report["trials"][arm]
+        metrics = report["summary"][arm]
+        direct = arm.endswith("-context")
+        assert all(row["both_limits_seen"] is direct for row in rows)
+        assert metrics["accuracy"] == 2 / 8
+        assert metrics["joint_accuracy"] == (2 / 8 if direct else 0)
+        assert metrics["correct_without_both_limits"] == (0 if direct else 2)
+        assert [row["capacity_delta"] for row in rows] == [0, 0, -8, 12, 12, -987, 8, -20]
+        assert metrics["over_capacity"] == metrics["under_capacity"] == 3
+        assert metrics["wrong_answers"] == 6
+
+
+def test_reusing_trial_does_not_carry_evidence_or_cost(monkeypatch):
+    trial = Trial("single-memory", None)
+    assert trial.run(12, 25)["both_limits_seen"]
+    monkeypatch.setattr(Agent, "recall", lambda *args: [])
+    failed = trial.run(12, 25)
+    assert not failed["both_limits_seen"]
+    assert failed["calls"] == {"propose": 1}
+    assert failed["capacity_delta"] is None
+
+
 def test_isolation_failure_stops_before_inference(monkeypatch):
     monkeypatch.setattr(
         Agent, "recall", lambda *args: [{"text": "Pilot capacity for servers: 25"}]
@@ -92,6 +132,8 @@ def test_provider_errors_remain_in_denominator():
     summary = evaluate(provider)["summary"]
     for metrics in summary.values():
         assert metrics["accuracy"] == metrics["wrong_answers"] == 0
+        assert metrics["joint_accuracy"] == 0
+        assert metrics["over_capacity"] == metrics["under_capacity"] == 0
         assert metrics["errors"] == {"provider": len(CASES)}
         assert metrics["model_requests"] == len(CASES)
 

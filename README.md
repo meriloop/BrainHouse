@@ -24,8 +24,11 @@ The default pilot uses local rules and disposable SQLite stores. Save a timeline
 
 ```sh
 python -m brainhouse.experiment
+python -m brainhouse.experiment --studio-depth
 python -m brainhouse.retrieval_probe
 ```
+
+Compare `accuracy` with `joint_accuracy`. The second metric counts correct answers only when both current limits reached the planner or the respective council members. The [Studio depth test](docs/experiment.md#studio-retrieval-depth) checks how many search results each agent needs.
 
 In the [paired rule-based experiment](docs/experiment.md), all four conditions solved eight of eight cases. The council used seven times as many response calls as one planner. The [retrieval probe](docs/storage.md#reproduce-the-retrieval-probe) also shows where lexical search fails. Install the optional `semantic` extra and provide a local encoder to test semantic retrieval.
 

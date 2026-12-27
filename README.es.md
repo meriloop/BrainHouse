@@ -24,8 +24,11 @@ Por defecto, la demo usa reglas locales y bases de datos SQLite temporales. Guar
 
 ```sh
 python -m brainhouse.experiment
+python -m brainhouse.experiment --studio-depth
 python -m brainhouse.retrieval_probe
 ```
+
+Compara `accuracy` con `joint_accuracy`. La segunda métrica exige un resultado correcto y que los agentes hayan recibido los dos límites vigentes. La [prueba de profundidad](docs/experiment.md#studio-retrieval-depth) muestra cuántos registros necesita leer cada agente en Studio.
 
 En el [experimento con reglas](docs/experiment.md), las cuatro condiciones acertaron los ocho casos. El consejo hizo siete veces más llamadas a las funciones de respuesta que un solo agente. La [prueba de recuperación](docs/storage.md#reproduce-the-retrieval-probe) muestra los fallos de la búsqueda léxica. Para evaluar la búsqueda semántica, instala el extra `semantic` y proporciona un codificador local.
 

@@ -40,12 +40,6 @@ class Trial:
         self.model = model
         self.memory = arm.endswith("-memory")
         self.single = arm.startswith("single-")
-        self.calls = Counter()
-        self.model_requests = 0
-        self.facts_seen = 0
-        self.current_seen = 0
-        self.isolation_checks = 0
-        self.violations = 0
 
     def count(self, stage, prompt):
         self.model_requests += 1
@@ -99,6 +93,12 @@ class Trial:
         return decide(stage, prompt).split()[1]
 
     def run(self, support, servers):
+        self.calls = Counter()
+        self.model_requests = 0
+        self.facts_seen = 0
+        self.current_seen = 0
+        self.isolation_checks = 0
+        self.violations = 0
         facts = {"support": _facts("support", support), "servers": _facts("servers", servers)}
         groups = {"planner": facts["support"] + facts["servers"]} if self.single else facts
         with ExitStack() as stack:
@@ -136,6 +136,8 @@ class Trial:
             "answer": answer,
             "expected": expected,
             "correct": answer == expected,
+            "both_limits_seen": self.current_seen == 2,
+            "capacity_delta": None if answer is None else answer - expected,
             "error": error,
             "calls": dict(self.calls),
             "model_requests": self.model_requests,
@@ -148,9 +150,17 @@ class Trial:
 
 
 def _summary(rows):
+    correct_with_both = sum(row["correct"] and row["both_limits_seen"] for row in rows)
+    deltas = [row["capacity_delta"] for row in rows if row["capacity_delta"] is not None]
     return {
         "trials": len(rows),
         "accuracy": sum(row["correct"] for row in rows) / len(rows),
+        "joint_accuracy": correct_with_both / len(rows),
+        "correct_without_both_limits": sum(
+            row["correct"] and not row["both_limits_seen"] for row in rows
+        ),
+        "over_capacity": sum(delta > 0 for delta in deltas),
+        "under_capacity": sum(delta < 0 for delta in deltas),
         "errors": dict(Counter(row["error"] for row in rows if row["error"])),
         "calls": sum(sum(row["calls"].values()) for row in rows),
         "model_requests": sum(row["model_requests"] for row in rows),

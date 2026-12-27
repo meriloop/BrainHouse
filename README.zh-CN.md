@@ -24,8 +24,11 @@ python -m brainhouse.studio
 
 ```sh
 python -m brainhouse.experiment
+python -m brainhouse.experiment --studio-depth
 python -m brainhouse.retrieval_probe
 ```
+
+对比 `accuracy` 和 `joint_accuracy`。后者只统计答案正确且智能体已收到两项当前限额的情况。[检索深度测试](docs/experiment.md#studio-retrieval-depth)展示了 Studio 中每个智能体需要读取多少条记录。
 
 在[基于规则的对照实验](docs/experiment.md)中，四种条件下的八个案例全部答对。智能体小组调用响应函数的次数是单个智能体的七倍。[检索测试](docs/storage.md#reproduce-the-retrieval-probe)展示了词汇检索的局限。要评估语义检索，请安装可选的 `semantic` 依赖并指定本地编码模型。
 
