@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from . import Agent, House, run_council
 from .brain import Brain
-from .model import ModelReviewer, PilotModel
+from .model import ModelReviewer, PilotModel, decision_prompt
 from .pilot import Reviewer, decide
 
 TASK = "Pilot capacity: how many users can we invite?"
@@ -127,13 +127,14 @@ def session(
     if any(type(n) is not int or not 0 <= n <= 999 for n in limits.values()):
         raise ValueError("Use whole numbers from 0 to 999")
     with ExitStack() as stack:
+        reviewers = {name: ModelReviewer(model, name) for name in limits} if model else {}
         try:
             house = House(stack.enter_context(TemporaryDirectory()))
             agents = [
                 stack.enter_context(
                     Agent(
                         house.apartment(name),
-                        respond=ModelReviewer(model, name) if model else PilotReviewer(name),
+                        respond=reviewers[name] if model else PilotReviewer(name),
                     )
                 )
                 for name in limits
@@ -169,7 +170,12 @@ def session(
         def arbitrate(stage, prompt):
             if model is None:
                 return _decision(stage, prompt)
-            count = model.count(stage, prompt)
+            measurements = {
+                name: reviewer.measurement
+                for name, reviewer in reviewers.items()
+                if reviewer.measurement is not None
+            }
+            count = model.count(stage, decision_prompt(prompt, measurements))
             return f"Invite {count} users."
 
         return run_council(TASK, agents, arbitrate=arbitrate, observe=observe)

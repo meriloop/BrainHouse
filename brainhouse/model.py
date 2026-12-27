@@ -172,15 +172,38 @@ class CountProvider(Protocol):
     def count(self, stage: str, prompt: str) -> int: ...
 
 
+def decision_prompt(prompt: str, measurements: dict[str, int]) -> str:
+    """Pass through only the synthetic readings seen in the proposal prompts."""
+    readings = [
+        f"{team}: {measurements[team]}" if team in measurements else f"{team}: unavailable"
+        for team in ("support", "servers")
+    ]
+    return (
+        prompt
+        + "\nMeasured limits override conflicting recommendations.\n"
+        + "\n".join(readings)
+    )
+
+
 class ModelReviewer:
-    """One stateful reviewer per apartment. Only the public proposal crosses stages."""
+    """Keep peer review separate from the numeric evidence sent to arbitration."""
 
     def __init__(self, model: CountProvider, team: str):
         self.model = model
         self.team = team
         self.proposal = None
+        self.measurement = None
 
     def __call__(self, stage: str, prompt: str) -> str:
+        if stage == "propose":
+            # Studio uses an untagged capacity line. Experiments tag the team
+            # and add archived distractors. Never infer a limit from the answer.
+            readings = re.findall(
+                rf"^Pilot capacity(?: for {re.escape(self.team)})?: ([0-9]{{1,3}})$",
+                prompt,
+                re.MULTILINE,
+            )
+            self.measurement = int(readings[0]) if len(readings) == 1 else None
         if stage == "critique":
             prompt = f"Your earlier proposal: {self.proposal} users.\n{prompt}"
         count = self.model.count(stage, f"Team: {self.team}\n{prompt}")

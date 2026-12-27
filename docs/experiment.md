@@ -143,6 +143,30 @@ model, runtime and sampling. Keep the model version fixed when comparing runs.
 The two protocols have different call budgets. This comparison cannot isolate
 the effect of debate from extra inference or the split of evidence.
 
+### Does the arbiter still see the measurements?
+
+In local councils, the last request includes both revised positions and a
+separate list of the numeric limits found in the agents' proposal prompts.
+The arbiter is asked to prioritize measurements over recommendations. A missing
+or ambiguous current reading stays unavailable. The runner never fills it in
+from the test case or from a proposal. It sends no computed optimum.
+
+For the previous protocol, run
+`python -m brainhouse.experiment --local --revisions-only` (up to **128 additional
+local requests**). The report labels these variants `with_measurements` and
+`revisions_only` in `model_arbitration`. Each trial's `arbiter_measurements`
+lists the readings included in the attempted final model request. An empty
+object means no readings were included. A null value means there was no model
+arbitration attempt, including in single-agent and rule-based trials.
+
+Compare the same cases and arms using `capacity_delta`, errors and
+`joint_accuracy`. Check that the first six counts match before attributing
+a difference to the final request. Separate runs can produce different
+discussions. With a fixed response fixture, only the 16 council arbitration
+prompts change across 128 requests. That checks the wiring, not model accuracy.
+
+### Trace individual requests
+
 Read each trial's `model_trace` in request order. Each entry gives the actor,
 provider stage, public count or failure category, and elapsed milliseconds.
 For successful team proposals, `proposal_delta` subtracts the team's measured
@@ -165,7 +189,10 @@ paraphrases, updates and missing-answer cases.
 
 In one synthetic Studio run through a local Basalt endpoint, Support could
 handle 12 invitations and Servers could handle 25. The model returned these
-seven public counts.
+seven public counts. This run predates the measurement handoff. Its arbiter
+received the revisions of 14 and 17 without the original readings of 12 and 25.
+Reopening the recording preserves the observed decision and cannot show what
+the same model would return with the new prompt.
 
 | Stage | Support | Servers | Arbiter |
 | --- | ---: | ---: | ---: |

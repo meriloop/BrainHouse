@@ -117,6 +117,15 @@ def test_correct_counts_with_missing_server_measurement(monkeypatch):
         assert [row["capacity_delta"] for row in rows] == [0, 0, -8, 12, 12, -987, 8, -20]
         assert metrics["over_capacity"] == metrics["under_capacity"] == 3
         assert metrics["wrong_answers"] == 6
+        if arm.startswith("council"):
+            for row in rows:
+                support, servers = row["limits"]
+                expected = {"support": support}
+                if direct:
+                    expected["servers"] = servers
+                assert row["arbiter_measurements"] == expected
+        else:
+            assert all(row["arbiter_measurements"] is None for row in rows)
 
 
 def test_reusing_trial_does_not_carry_evidence_or_cost(monkeypatch):
@@ -156,6 +165,57 @@ def test_public_counts_locate_first_proposal_mismatch():
     assert row["positions"]["revise"] == {"support": 14, "servers": 17}
     comparison = _summary([row])["council_comparison"]
     assert comparison["only_proposal_min_correct"] == comparison["disagree"] == 1
+    assert row["arbiter_measurements"] == {"support": 12, "servers": 25}
+    prompt = provider.count.call_args.args[1]
+    assert prompt.endswith("support: 12\nservers: 25")
+    assert "14 invitations" in prompt and "17 invitations" in prompt
+    assert "Archived" not in prompt
+
+
+def test_revisions_only_changes_just_the_final_council_request():
+    provider = Mock(mode="local")
+    provider.count.return_value = 14
+    anchored = evaluate(provider)
+    requests = provider.count.call_args_list.copy()
+    provider.reset_mock()
+    baseline = evaluate(provider, revisions_only=True)
+    assert anchored["model_arbitration"] == "with_measurements"
+    assert baseline["model_arbitration"] == "revisions_only"
+    assert len(requests) == provider.count.call_count == 128
+    changed = 0
+    for current, prior in zip(requests, provider.count.call_args_list, strict=True):
+        if current != prior:
+            changed += 1
+            assert current.args[0] == prior.args[0] == "synthesize"
+            assert current.args[1].startswith(prior.args[1] + "\nMeasured limits")
+    assert changed == 2 * len(CASES)
+    for arm in ARMS:
+        for row in baseline["trials"][arm]:
+            assert row["arbiter_measurements"] == ({} if arm.startswith("council") else None)
+            assert row["answer"] == 14
+
+
+def test_ambiguous_or_missing_readings_are_not_guessed(monkeypatch):
+    provider = Mock(mode="local")
+    provider.count.return_value = 8
+    trial = Trial("council-memory", provider)
+    assert trial.run(0, 9)["arbiter_measurements"] == {"support": 0, "servers": 9}
+    recall = Agent.recall
+
+    def ambiguous(agent, query):
+        if agent.name == "servers":
+            return []
+        return recall(agent, query) + [
+            {"id": 3, "text": "Pilot capacity for support: 7", "score": 1}
+        ]
+
+    monkeypatch.setattr(Agent, "recall", ambiguous)
+    row = trial.run(2, 3)
+    assert row["arbiter_measurements"] == {}
+    assert provider.count.call_args.args[1].endswith(
+        "support: unavailable\nservers: unavailable"
+    )
+    assert row["answer"] == 8
 
 
 def test_agreement_is_scored_separately_from_arbitration():
@@ -195,6 +255,7 @@ def test_failed_review_preserves_attempts_only():
     trial = Trial("council-context", provider)
     row = trial.run(12, 25)
     assert row["model_requests"] == provider.count.call_count == 3
+    assert row["arbiter_measurements"] is None
     assert row["limit_status"] == {"support": "present", "servers": "present"}
     assert "discard" not in str(row)
     failure = row["model_trace"][-1]

@@ -113,6 +113,9 @@ def test_model_run_and_offline_reference(endpoint):
             assert "Pilot capacity: 25" not in prompts[0]
             assert "Pilot capacity: 12" not in prompts[1]
             assert "earlier proposal: 12" in prompts[2]
+            assert prompts[-1].endswith("support: 12\nservers: 25")
+            assert "verified" not in prompts[-1]
+            assert all("Measured limits" not in p for p in prompts[:-1])
             endpoint.replies = ["discard-me"]
             error = request("/run/local")[1]
             assert json.loads(error.splitlines()[-1]) == {

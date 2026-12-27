@@ -13,7 +13,7 @@ from time import perf_counter
 
 from . import Agent, House, run_council
 from .brain import Brain
-from .model import ModelReviewer, PilotModel, ProviderError
+from .model import ModelReviewer, PilotModel, ProviderError, decision_prompt
 from .pilot import Reviewer, decide
 from .session import TASK as STUDIO_TASK, seed_memory
 
@@ -55,10 +55,11 @@ class _RecordedModel:
 
 
 class Trial:
-    def __init__(self, arm: str, model: PilotModel | None):
+    def __init__(self, arm: str, model: PilotModel | None, *, revisions_only=False):
         if arm not in ARMS or (model is not None and model.mode != "local"):
             raise ValueError("Expected a known arm and offline or local inference")
         self.model = model
+        self.revisions_only = revisions_only
         self.memory = arm.endswith("-memory")
         self.single = arm.startswith("single-")
 
@@ -103,6 +104,8 @@ class Trial:
                         raise MissingEvidence
                     prompt = f"Pilot capacity: {values[0][1]}"
             reply = reviewer(stage, prompt)
+            if model and stage == "propose" and reviewer.measurement is not None:
+                self.measurements[team] = reviewer.measurement
             if stage in self.positions:
                 # Preserve the public count before arbitration, even if a later call fails.
                 count = self.trace[-1]["count"] if model else int(reply.removeprefix("cap="))
@@ -114,11 +117,18 @@ class Trial:
     def arbitrate(self, stage, prompt):
         self.calls[stage] += 1
         if self.model:
+            if not self.revisions_only:
+                prompt = decision_prompt(prompt, self.measurements)
+                self.arbiter_measurements = self.measurements.copy()
+            else:
+                self.arbiter_measurements = {}
             return str(_RecordedModel(self.model, "arbiter", self.trace).count(stage, prompt))
         return decide(stage, prompt).split()[1]
 
     def run(self, support, servers):
         self.calls = Counter()
+        self.measurements = {}
+        self.arbiter_measurements = None
         self.trace = []
         self.positions = {"propose": {}, "revise": {}}
         self.facts_seen = 0
@@ -174,6 +184,7 @@ class Trial:
             "model_requests": len(self.trace),
             "model_trace": self.trace,
             "positions": None if self.single else self.positions,
+            "arbiter_measurements": self.arbiter_measurements,
             "latency_ms": round(elapsed * 1000, 3),
             "limit_status": self.limit_status,
             "current_seen": current_seen,
@@ -256,14 +267,17 @@ def _summary(rows):
     }
 
 
-def evaluate(model: PilotModel | None = None) -> dict:
+def evaluate(model: PilotModel | None = None, *, revisions_only=False) -> dict:
     trials = {arm: [] for arm in ARMS}
     for index, pair in enumerate(CASES):
         offset = index % len(ARMS)
         for arm in ARMS[offset:] + ARMS[:offset]:
-            trials[arm].append(Trial(arm, model).run(*pair))
+            trials[arm].append(Trial(arm, model, revisions_only=revisions_only).run(*pair))
     return {
         "mode": "local" if model else "rules",
+        "model_arbitration": ("revisions_only" if revisions_only else "with_measurements")
+        if model
+        else None,
         "summary": {arm: _summary(rows) for arm, rows in trials.items()},
         "trials": trials,
     }
@@ -312,7 +326,14 @@ if __name__ == "__main__":
     group.add_argument(
         "--studio-depth", action="store_true", help="Sweep studio recall offline"
     )
+    parser.add_argument(
+        "--revisions-only",
+        action="store_true",
+        help="With --local, omit measurements from the arbiter prompt",
+    )
     args = parser.parse_args()
+    if args.revisions_only and not args.local:
+        parser.error("--revisions-only requires --local")
     if args.studio_depth:
         print(json.dumps(studio_depth(), indent=2))
         raise SystemExit
@@ -320,4 +341,4 @@ if __name__ == "__main__":
         provider = PilotModel.configured("local" if args.local else "offline")
     except ValueError as exc:
         parser.error(str(exc))
-    print(json.dumps(evaluate(provider), indent=2))
+    print(json.dumps(evaluate(provider, revisions_only=args.revisions_only), indent=2))

@@ -144,8 +144,11 @@ Run `python -m brainhouse.studio --mode local`. The studio sends seven non-strea
 POST requests to the provider's `/v1/chat/completions` route for a completed pilot.
 Each proposal uses only that agent's retrieved facts. Reviews receive the peer's
 proposal and the reviewer's earlier count. Revisions receive reviews. The final
-request receives both revised positions. The same provider serves all roles and
-may retain requests. Separate stores do not provide provider-side isolation.
+request receives both revised positions and the numeric capacity each agent
+actually saw at proposal time. A missing or ambiguous reading is marked
+unavailable. The arbiter receives no additional memory text. The same provider
+serves all roles and may retain requests. Separate stores do not provide
+provider-side isolation.
 
 Each reply must contain a single JSON object such as `{"count":17}` in the assistant's
 content field. Only integers from 0 through 999 are accepted. The studio renders the
