@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from brainhouse import Agent
-from brainhouse.experiment import ARMS, CASES, Trial, evaluate, studio_depth
+from brainhouse.experiment import ARMS, CASES, Trial, _summary, evaluate, studio_depth
 from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import session
 
@@ -43,6 +43,12 @@ def test_paired_controls():
         assert summary["model_stages"] == {}
         assert all(row["model_trace"] == [] for row in rows)
         council = arm.startswith("council")
+        comparison = summary["council_comparison"]
+        if council:
+            assert comparison["both_correct"] == comparison["agree_correct"] == len(CASES)
+            assert comparison["revision_pairs"] == comparison["paired_decisions"] == len(CASES)
+        else:
+            assert comparison is None and all(row["positions"] is None for row in rows)
         assert summary["accuracy"] == summary["all_fact_coverage"] == 1
         assert summary["current_coverage"] == 1
         assert summary["missing_limits"] == summary["skipped_limits"] == 0
@@ -147,6 +153,40 @@ def test_public_counts_locate_first_proposal_mismatch():
     assert [e["proposal_delta"] for e in trace[:2]] == [0, -5]
     assert all("proposal_delta" not in e for e in trace[2:])
     assert row["capacity_delta"] == 2
+    assert row["positions"]["revise"] == {"support": 14, "servers": 17}
+    comparison = _summary([row])["council_comparison"]
+    assert comparison["only_proposal_min_correct"] == comparison["disagree"] == 1
+
+
+def test_agreement_is_scored_separately_from_arbitration():
+    provider = Mock(mode="local")
+    trial = Trial("council-context", provider)
+    rows = []
+    for counts in (
+        [0, 9, 0, 9, 3, 3, 3],
+        [2, 9, 0, 9, 3, 3, 0],
+        [2, 9, 0, 9, 0, 0, 1],
+        [0, 9, 0, 9, 0, 9, 0],
+        [0, 9, 0, 9, 0, 0, ProviderError("discard")],
+        [0, 9, 0, 9, 0, ProviderError("discard")],
+    ):
+        provider.count.side_effect = counts
+        rows.append(trial.run(0, 9))
+    assert provider.count.call_count == 41
+    metrics = _summary(rows)
+    assert metrics["errors"] == {"provider": 2}
+    assert metrics["accuracy"] == 2 / 6
+    assert metrics["council_comparison"] == {
+        "paired_decisions": 4,
+        "both_correct": 1,
+        "only_proposal_min_correct": 1,
+        "only_decision_correct": 1,
+        "neither_correct": 1,
+        "revision_pairs": 5,
+        "agree_correct": 2,
+        "agree_wrong": 2,
+        "disagree": 1,
+    }
 
 
 def test_failed_review_preserves_attempts_only():

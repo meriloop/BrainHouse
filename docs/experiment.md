@@ -22,6 +22,35 @@ passed 16 checks each for accidental sharing before proposals. This does not
 establish a privacy boundary against code or a model provider with access to
 both agents. These results measure program behavior on synthetic data.
 
+## Does discussion change the answer?
+
+For this task, a simple alternative is to take the smaller of the two
+independent proposals. This uses two responses instead of seven. The report
+computes that number from the same run, without showing it to the agents or
+changing the arbiter's decision. In each rule-based council condition, both
+methods were correct on all eight cases. Both reviewers also converged on
+the target in all eight cases.
+
+Each council trial records the public counts in `positions.propose` and
+`positions.revise`. The arm summary's `council_comparison` reports two
+different comparisons. Both fields are null for a single planner.
+
+- `paired_decisions` counts trials with both proposals and a final number.
+  Read `only_proposal_min_correct` alongside `only_decision_correct`.
+  Equal overall accuracy can hide gains and losses on different tasks.
+  The other two outcomes are `both_correct` and `neither_correct`.
+- `revision_pairs` counts trials with two revisions, including those where
+  arbitration subsequently failed. `agree_correct` and `agree_wrong` count
+  shared positions against the measured target. `disagree` counts different
+  revisions. The arbiter can override even a unanimous pair.
+
+The full accuracy metric still counts aborted runs as failures. These paired
+counts describe observed answers. They cannot attribute a change to critique,
+revision or arbitration alone. [Wynn, Satija and Hadfield](https://arxiv.org/abs/2509.05396)
+study how debate can move agents away from correct answers. Here each team
+starts with only one measurement, so the comparison uses the two proposals
+together rather than grading either team's initial limit as a final decision.
+
 ## What varies
 
 - Each team has one current and one archived limit. The archived value is a
@@ -146,6 +175,8 @@ seven public counts.
 
 The first discrepancy appeared in the server proposal. The final count exceeded
 the support limit by two. The revised positions still differed by three.
+Taking the lower proposal would have given 12. This example contributes to
+`only_proposal_min_correct` and `disagree` when replayed in the regression test.
 Studio shows that the decision matched Support's revision while also warning
 that it exceeded measured capacity. A match is a numerical comparison. It
 cannot tell us why the arbiter chose that answer. No invitations are sent.

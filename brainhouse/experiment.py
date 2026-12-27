@@ -102,7 +102,12 @@ class Trial:
                     if len(values) != 1:
                         raise MissingEvidence
                     prompt = f"Pilot capacity: {values[0][1]}"
-            return reviewer(stage, prompt)
+            reply = reviewer(stage, prompt)
+            if stage in self.positions:
+                # Preserve the public count before arbitration, even if a later call fails.
+                count = self.trace[-1]["count"] if model else int(reply.removeprefix("cap="))
+                self.positions[stage][team] = count
+            return reply
 
         return respond
 
@@ -115,6 +120,7 @@ class Trial:
     def run(self, support, servers):
         self.calls = Counter()
         self.trace = []
+        self.positions = {"propose": {}, "revise": {}}
         self.facts_seen = 0
         self.limit_status = {"support": "skipped", "servers": "skipped"}
         self.isolation_checks = 0
@@ -167,6 +173,7 @@ class Trial:
             "calls": dict(self.calls),
             "model_requests": len(self.trace),
             "model_trace": self.trace,
+            "positions": None if self.single else self.positions,
             "latency_ms": round(elapsed * 1000, 3),
             "limit_status": self.limit_status,
             "current_seen": current_seen,
@@ -174,6 +181,39 @@ class Trial:
             "isolation_checks": self.isolation_checks,
             "violations": self.violations,
         }
+
+
+def _council_comparison(rows):
+    """Compare two aggregation rules on the same completed decisions."""
+    if rows[0]["positions"] is None:
+        return None
+    pairs = Counter()
+    revisions = Counter()
+    for row in rows:
+        proposals = row["positions"]["propose"]
+        revised = row["positions"]["revise"]
+        if len(revised) == 2:
+            if revised["support"] != revised["servers"]:
+                revisions["disagree"] += 1
+            elif revised["support"] == row["expected"]:
+                revisions["agree_correct"] += 1
+            else:
+                revisions["agree_wrong"] += 1
+        if len(proposals) == 2 and row["answer"] is not None:
+            initial = min(proposals.values()) == row["expected"]
+            final = row["correct"]
+            pairs[initial, final] += 1
+    return {
+        "paired_decisions": pairs.total(),
+        "both_correct": pairs[True, True],
+        "only_proposal_min_correct": pairs[True, False],
+        "only_decision_correct": pairs[False, True],
+        "neither_correct": pairs[False, False],
+        "revision_pairs": revisions.total(),
+        "agree_correct": revisions["agree_correct"],
+        "agree_wrong": revisions["agree_wrong"],
+        "disagree": revisions["disagree"],
+    }
 
 
 def _summary(rows):
@@ -186,6 +226,7 @@ def _summary(rows):
     deltas = [row["capacity_delta"] for row in rows if row["capacity_delta"] is not None]
     return {
         "trials": len(rows),
+        "council_comparison": _council_comparison(rows),
         "accuracy": sum(row["correct"] for row in rows) / len(rows),
         "joint_accuracy": correct_with_both / len(rows),
         "correct_without_both_limits": sum(
