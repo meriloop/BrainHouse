@@ -1,11 +1,13 @@
-"""Loopback-only offline studio. Run with python -m brainhouse.studio."""
+"""Loopback studio. Offline by default. Run with python -m brainhouse.studio."""
 
+import argparse
 import json
 import select
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
+from .model import PilotModel, ProviderError
 from .session import session
 
 ASSETS = {
@@ -16,11 +18,14 @@ ASSETS = {
 
 
 class Studio(ThreadingHTTPServer):
-    def __init__(self, port=8765, interval=0.85):
+    def __init__(self, port=8765, interval=0.85, *, model: PilotModel | None = None):
         super().__init__(("127.0.0.1", port), Handler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.interval = interval
         self.busy = threading.Lock()
+        self.model = model
+        self.mode = model.mode if model else "offline"
+        self.run_path = "/run" if not model else "/run/" + model.mode
 
     def get_request(self):
         sock, addr = super().get_request()
@@ -56,12 +61,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         name, mime = asset
         data = files("brainhouse").joinpath("web", name).read_bytes()
+        if name == "index.html":
+            data = data.replace(
+                b'data-mode="offline"', f'data-mode="{self.server.mode}"'.encode()
+            )
         self.headers_for(mime)
         self.wfile.write(data)
 
     def do_POST(self):
         if (
-            self.path not in ("/run", "/reference")
+            self.path not in (self.server.run_path, "/reference")
             or self.headers.get_all("Host") != [self.server.host]
             or self.headers.get_all("Origin") != ["http://" + self.server.host]
             or self.headers.get_content_type() != "application/json"
@@ -91,7 +100,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(frames).encode())
             else:
                 self.headers_for("application/x-ndjson")
-                session(**body, publish=self.publish)
+                session(**body, publish=self.publish, model=self.server.model)
+        except ProviderError:
+            self.publish({"stage": "error", "code": "provider"})
         except OSError:
             return
         except Exception:
@@ -111,8 +122,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    with Studio() as server:
-        print(f"BrainHouse Studio · http://{server.host}", flush=True)
+    parser = argparse.ArgumentParser(description="Run the local BrainHouse studio")
+    parser.add_argument("--mode", choices=("offline", "local", "cloud"), default="offline")
+    args = parser.parse_args()
+    try:
+        provider = PilotModel.configured(args.mode)
+    except ValueError as exc:
+        parser.error(str(exc))
+    with Studio(model=provider) as server:
+        print(f"BrainHouse Studio ({server.mode}) · http://{server.host}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

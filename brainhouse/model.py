@@ -1,0 +1,128 @@
+"""Server-side chat adapter for the synthetic pilot. No network access at import."""
+
+import json
+import os
+import re
+from contextlib import closing
+from dataclasses import dataclass
+from http.client import HTTPConnection, HTTPSConnection
+from urllib.parse import urlsplit
+
+_LOCAL = re.compile(r"http://127[.]0[.]0[.]1(?::[0-9]{1,5})?/?")
+_CLOUD = re.compile(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/?")
+_MAX_BYTES = 65536
+_INSTRUCTIONS = {
+    "propose": "Return your team's measured capacity.",
+    "critique": "Review the peer proposal. Return your own recommended upper bound.",
+    "revise": "Reconsider your proposal after the review. Return the revised count.",
+    "synthesize": "Decide the largest invitation count that respects both team limits.",
+}
+
+
+class ProviderError(Exception):
+    """A public, fixed diagnostic. Never include provider input or output."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PilotModel:
+    mode: str
+    origin: str
+    model: str
+    credential: str = ""
+
+    def __post_init__(self):
+        pattern = {"local": _LOCAL, "cloud": _CLOUD}.get(self.mode)
+        if not pattern or not pattern.fullmatch(self.origin):
+            raise ValueError(
+                "Expected a loopback HTTP origin or an explicit HTTPS cloud origin"
+            )
+        try:
+            port = urlsplit(self.origin).port
+        except ValueError:
+            raise ValueError("Invalid provider port") from None
+        if port == 0 or not self.model.strip() or len(self.model) > 256:
+            raise ValueError("Check the provider port and model ID")
+        if self.credential and not re.fullmatch(r"[!-~]+", self.credential):
+            raise ValueError("Invalid credential format")
+
+    @classmethod
+    def configured(cls, mode: str):
+        if mode == "offline":
+            return None
+        return cls(
+            mode,
+            os.getenv("BRAINHOUSE_ORIGIN", ""),
+            os.getenv("BRAINHOUSE_MODEL", ""),
+            os.getenv("BRAINHOUSE_API_KEY", "") if mode == "cloud" else "",
+        )
+
+    def count(self, stage: str, prompt: str) -> int:
+        """Accept only a bounded public number. Ignore all provider metadata."""
+        origin = urlsplit(self.origin)
+        connection = HTTPSConnection if self.mode == "cloud" else HTTPConnection
+        headers = {"Content-Type": "application/json"}
+        if self.credential:
+            headers["Authorization"] = "Bearer " + self.credential
+        system = (
+            "You are in a capacity planning council. "
+            + _INSTRUCTIONS[stage]
+            + ' Reply only with a JSON object containing one field "count", '
+            "an integer from 0 to 999. No commentary, markup or reasoning."
+        )
+        payload = json.dumps(
+            {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0,
+                "max_tokens": 128,
+                "stream": False,
+            }
+        ).encode()
+        try:
+            with closing(connection(origin.hostname, origin.port, timeout=30)) as client:
+                client.request("POST", "/v1/chat/completions", payload, headers)
+                response = client.getresponse()
+                if response.status != 200:
+                    raise ProviderError("Provider rejected the request")
+                data = response.read(_MAX_BYTES + 1)
+                if len(data) > _MAX_BYTES:
+                    raise ValueError
+                choice = json.loads(data)["choices"][0]
+                if choice.get("finish_reason", "stop") != "stop":
+                    raise ValueError
+                content = choice["message"]["content"]
+                if isinstance(content, str):
+                    match = re.fullmatch(
+                        r'\s*\{\s*"count"\s*:\s*(0|[1-9][0-9]{0,2})\s*\}\s*', content
+                    )
+                    if match:
+                        return int(match[1])
+        except ProviderError:
+            raise
+        except Exception:
+            # Raise outside the exception handler to detach sensitive exception context.
+            pass
+        raise ProviderError("Provider unavailable or invalid count")
+
+
+class ModelReviewer:
+    """One stateful reviewer per apartment. Only the public proposal crosses stages."""
+
+    def __init__(self, model: PilotModel, team: str):
+        self.model = model
+        self.team = team
+        self.proposal = None
+
+    def __call__(self, stage: str, prompt: str) -> str:
+        if stage == "critique":
+            prompt = f"Your earlier proposal: {self.proposal} users.\n{prompt}"
+        count = self.model.count(stage, f"Team: {self.team}\n{prompt}")
+        if stage == "propose":
+            self.proposal = count
+            return f"I propose {count} invitations."
+        if stage == "critique":
+            return f"My recommended upper bound is {count} invitations."
+        return f"My revised position is {count} invitations."

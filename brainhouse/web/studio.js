@@ -1,5 +1,17 @@
 "use strict";
 const $ = id => document.getElementById(id);
+const mode = document.documentElement.dataset.mode;
+const runPath = mode === "offline" ? "/run" : "/run/"+mode;
+if (mode !== "offline") {
+  const cloud = mode === "cloud";
+  $("mode").textContent = cloud ? "Cloud model" : "Local model";
+  $("run").textContent = cloud ? "Run in cloud" : "Run local model";
+  $("model-note").hidden = false;
+  $("model-note").textContent = (cloud ?
+    "Seven requests send synthetic pilot data to the configured cloud provider. Fees may apply. " :
+    "Seven requests use the local model. ") +
+    "The model chooses the numbers. Wording uses templates. Stop prevents subsequent requests.";
+}
 const positions = [[220,133],[87,65],[220,32],[352,65],[87,198],[220,226],[352,198]];
 let frames = [], cursor = 0, selected = 1, controller, timer;
 const labels = {task:"Task", recall:"Recall", propose:"Proposal", critique:"Review",
@@ -120,13 +132,14 @@ function state(message,busy=false) {
 
 $("controls").onsubmit=async e=>{
   e.preventDefault();
+  if (mode==="cloud" && !confirm("Send this pilot to the configured cloud provider? Up to seven requests may incur charges.")) return;
   $("notice").textContent="";
   frames=[]; selected=1;
   $("feed").replaceChildren(); $("details").textContent="";
   render(0); state("Running",true);
   controller=new AbortController();
   try {
-    const response=await fetch("/run",{method:"POST",signal:controller.signal,
+    const response=await fetch(runPath,{method:"POST",signal:controller.signal,
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({support:+$("support").value,servers:+$("servers").value})});
     if(!response.ok) return state(response.status===409?"Busy · retry shortly":"Request failed");
@@ -139,11 +152,16 @@ $("controls").onsubmit=async e=>{
       rest=lines.pop();
       for(const line of lines) {
         const frame=JSON.parse(line);
+        if(frame.code==="provider") {
+          $("notice").textContent="Model unavailable or invalid response. Check the server configuration.";
+          return state("Model error");
+        }
         if(frame.stage==="error" || frame.seq!==frames.length+1) throw Error();
         frames.push(frame);
         render(frames.length);
       }
     }
+    if (mode !== "offline") $("notice").textContent="Model runs can be inspected and exported. Open JSON accepts offline rule runs only.";
     state(frames.at(-1)?.stage==="saved"?"Complete":"Incomplete");
   } catch(err) { state(err.name==="AbortError"?"Stopped":"Stream interrupted"); }
   finally { controller=null; }
@@ -219,7 +237,7 @@ $("file").onchange = async () => {
     $("feed").replaceChildren();
     render(frames.length);
     state(frames.length===reference.length ? "Verified" : "Verified · partial");
-    $("notice").textContent = "Events match a local run with these limits. Replay to inspect each step.";
+    $("notice").textContent = "Viewing verified offline rules with these limits. Replay to inspect each step.";
   } catch (err) {
     state(signal.aborted ? "Stopped" : "Import failed");
     if (!signal.aborted) $("notice").textContent = failure;

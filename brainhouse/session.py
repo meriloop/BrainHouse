@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 
 from . import Agent, House, run_council
+from .model import ModelReviewer, PilotModel
 from .pilot import Reviewer, decide
 
 TASK = "Pilot capacity: how many users can we invite?"
@@ -68,7 +69,13 @@ def _decision(stage: str, prompt: str) -> str:
     return decide(stage, json.dumps(caps))
 
 
-def session(support: int, servers: int, publish: Callable[[dict], None]) -> dict:
+def session(
+    support: int,
+    servers: int,
+    publish: Callable[[dict], None],
+    *,
+    model: PilotModel | None = None,
+) -> dict:
     """Synchronously publish detached frames. Raising in publish stops the run."""
     limits = {"support": support, "servers": servers}
     if any(type(n) is not int or not 0 <= n <= 999 for n in limits.values()):
@@ -76,7 +83,12 @@ def session(support: int, servers: int, publish: Callable[[dict], None]) -> dict
     with ExitStack() as stack:
         house = House(stack.enter_context(TemporaryDirectory()))
         agents = [
-            stack.enter_context(Agent(house.apartment(name), respond=PilotReviewer(name)))
+            stack.enter_context(
+                Agent(
+                    house.apartment(name),
+                    respond=ModelReviewer(model, name) if model else PilotReviewer(name),
+                )
+            )
             for name in limits
         ]
         sources = {}
@@ -96,9 +108,20 @@ def session(support: int, servers: int, publish: Callable[[dict], None]) -> dict
 
         def observe(event):
             if event["stage"] == "task":
-                event.update(schema=1, mode="offline", sources=sources, limits=limits.copy())
+                event.update(
+                    schema=1,
+                    mode=model.mode if model else "offline",
+                    sources=sources,
+                    limits=limits.copy(),
+                )
             if event["stage"] in ("task", "recall", "saved"):
                 event["memory"] = {a.name: _snapshot(a) for a in agents}
             publish(event)
 
-        return run_council(TASK, agents, arbitrate=_decision, observe=observe)
+        def arbitrate(stage, prompt):
+            if model is None:
+                return _decision(stage, prompt)
+            count = model.count(stage, prompt)
+            return f"Invite {count} users."
+
+        return run_council(TASK, agents, arbitrate=arbitrate, observe=observe)

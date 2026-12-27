@@ -1,0 +1,161 @@
+"""Exercise the wire protocol only against a disposable loopback fixture."""
+
+import json
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+
+import pytest
+
+from brainhouse.model import PilotModel, ProviderError
+from brainhouse.studio import Studio
+
+
+class FixtureHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.calls.append((self.path, "Authorization" in self.headers, data))
+        self.send_response(self.server.status)
+        self.end_headers()
+        message = {"content": self.server.replies.pop(0), "reasoning_content": "discard-me"}
+        self.wfile.write(json.dumps({"choices": [{"message": message}]}).encode())
+
+
+@pytest.fixture
+def endpoint():
+    with HTTPServer(("127.0.0.1", 0), FixtureHandler) as server:
+        server.calls = []
+        server.status = 200
+        server.replies = []
+        server.origin = f"http://127.0.0.1:{server.server_port}"
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_offline_ignores_environment(monkeypatch):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", "invalid")
+    assert PilotModel.configured("offline") is None
+    with pytest.raises(ValueError):
+        PilotModel.configured("local")
+
+
+@pytest.mark.parametrize(
+    "mode,origin",
+    [
+        ("local", "http://example.invalid"),
+        ("local", "http://127.0.0.1:0"),
+        ("local", "http://127.0.0.1:99999"),
+        ("local", "http://127.0.0.1/path"),
+        ("local", "http://127.0.0.1?model=x"),
+        ("cloud", "http://example.invalid"),
+        ("cloud", "https://example.invalid#fragment"),
+        ("cloud", "https://example.invalid/path"),
+        ("other", "https://example.invalid"),
+    ],
+)
+def test_invalid_provider_configuration(mode, origin):
+    with pytest.raises(ValueError):
+        PilotModel(mode, origin, "fixture")
+
+
+def test_model_run_and_offline_reference(endpoint):
+    endpoint.replies = [json.dumps({"count": n}) for n in (12, 25, 12, 25, 12, 12, 9)]
+    model = PilotModel("local", endpoint.origin, "fixture")
+    assert endpoint.origin not in repr(model)
+    with Studio(0, interval=0, model=model) as server:
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+
+        def request(path):
+            conn = HTTPConnection(server.host, timeout=4)
+            try:
+                if path == "/":
+                    conn.request("GET", path)
+                else:
+                    headers = {
+                        "Origin": "http://" + server.host,
+                        "Content-Type": "application/json",
+                    }
+                    conn.request(
+                        "POST", path, json.dumps({"support": 12, "servers": 25}), headers
+                    )
+                response = conn.getresponse()
+                return response.status, response.read()
+            finally:
+                conn.close()
+
+        try:
+            assert b'data-mode="local"' in request("/")[1]
+            assert request("/run")[0] == 403
+            assert request("/run/cloud")[0] == 403
+            assert json.loads(request("/reference")[1])[0]["mode"] == "offline"
+            assert not endpoint.calls
+            status, data = request("/run/local")
+            assert status == 200
+            events = [json.loads(line) for line in data.splitlines()]
+            assert events[0]["mode"] == "local"
+            # A deliberately suboptimal model choice must survive without correction.
+            assert events[-2]["text"] == "Invite 9 users."
+            assert b"discard-me" not in data and b"fixture" not in data
+            assert endpoint.origin.encode() not in data
+            assert len(endpoint.calls) == 7
+            for path, auth, payload in endpoint.calls:
+                assert path == "/v1/chat/completions" and not auth
+                assert payload["model"] == "fixture"
+            prompts = [call[2]["messages"][1]["content"] for call in endpoint.calls]
+            assert "Pilot capacity: 25" not in prompts[0]
+            assert "Pilot capacity: 12" not in prompts[1]
+            assert "earlier proposal: 12" in prompts[2]
+            endpoint.replies = ["discard-me"]
+            error = request("/run/local")[1]
+            assert json.loads(error.splitlines()[-1]) == {"stage": "error", "code": "provider"}
+            assert b"discard-me" not in error
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"count":true}',
+        '{"count":-1}',
+        '{"count":1000}',
+        '{"count":1,"count":2}',
+        '{"count":1,"note":"discard-me"}',
+        '<think>discard-me</think>{"count":1}',
+        "x" * 66000,
+        None,
+    ],
+    ids=["bool", "negative", "large", "duplicate", "extra", "markup", "oversize", "null"],
+)
+def test_reject_unstructured_model_output(endpoint, content):
+    endpoint.replies = [content]
+    with pytest.raises(ProviderError) as exc:
+        PilotModel("local", endpoint.origin, "fixture").count("propose", "pilot")
+    assert exc.value.__context__ is None
+    assert "discard-me" not in str(exc.value)
+
+
+def test_cloud_transport_is_explicit_and_redirect_is_not_followed(monkeypatch):
+    from unittest.mock import Mock
+
+    transport = Mock()
+    response = transport.return_value.getresponse.return_value
+    response.status = 302
+    monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)
+    model = PilotModel("cloud", "https://example.invalid", "fixture")
+    with pytest.raises(ProviderError, match="rejected"):
+        model.count("propose", "pilot")
+    transport.assert_called_once_with("example.invalid", None, timeout=30)
+    transport.return_value.request.assert_called_once()
+    response.read.assert_not_called()
+    transport.return_value.close.assert_called_once()

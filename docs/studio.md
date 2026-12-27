@@ -36,3 +36,39 @@ Install the development extras and Playwright, then select an installed browser.
 Set `BRAINHOUSE_BROWSER=chrome` for Google Chrome or `BRAINHOUSE_BROWSER=chromium`
 for Playwright Chromium. Run `python -m pytest tests/test_browser.py`.
 The check uses an ephemeral port, a fresh headless browser context and synthetic limits.
+
+## Optional model mode
+
+The default command ignores provider settings. To experiment with a compatible local
+server such as Basalt, start the model separately, then set these environment variables
+for the studio process only.
+
+| Variable | Value |
+| --- | --- |
+| `BRAINHOUSE_ORIGIN` | Local HTTP origin on numeric IPv4 loopback with the provider port, without a path |
+| `BRAINHOUSE_MODEL` | Model ID reported by that server |
+| `BRAINHOUSE_API_KEY` | Optional cloud bearer credential, ignored in local and offline modes |
+
+Run `python -m brainhouse.studio --mode local`. The studio sends seven non-streaming
+POST requests to the provider's `/v1/chat/completions` route for a completed pilot.
+Each proposal uses only that agent's retrieved facts. Reviews receive the peer's
+proposal and the reviewer's earlier count. Revisions receive reviews. The final
+request receives both revised positions. The same provider serves all roles and
+may retain requests. Separate stores do not provide provider-side isolation.
+
+Each reply must contain a single JSON object such as `{"count":17}` in the assistant's
+content field. Only integers from 0 through 999 are accepted. The studio renders the
+numbers using fixed phrases. It preserves suboptimal answers and stops on malformed
+output without substituting a rule-based decision. The response limit is 64 KiB.
+The socket timeout is 30 seconds per blocking operation. Stop disconnects the browser
+and prevents further steps once the disconnect is observed. An in-flight provider
+request may still finish. Replay in the current tab and JSON export are available.
+Reopening a file currently supports only deterministic offline runs.
+
+Cloud mode requires a deliberately configured HTTPS origin and the separate
+`--mode cloud` option. It sends the synthetic inputs and public numeric handoffs to
+that provider and may incur charges. The browser asks before starting each cloud run.
+Use only on a trusted local machine. Other local processes can contact the studio.
+Keep credentials out of command lines, source files, URLs and browser inputs.
+The browser cannot select the provider endpoint or model. The server does not
+follow redirects. Opening an offline export never calls the model.
