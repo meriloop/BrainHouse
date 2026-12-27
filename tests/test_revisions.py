@@ -8,6 +8,15 @@ from brainhouse import Agent, House
 from brainhouse.retrieval_probe import FACTS
 
 
+def test_invalid_limit_cannot_reinforce_every_match(tmp_path):
+    with Agent(House(tmp_path).apartment("planner")) as agent:
+        agent.learn("Pilot opens Monday.")
+        agent.learn("Pilot opens Friday.")
+        with pytest.raises(TypeError):
+            agent.recall("Pilot opens", 1.5)
+        assert agent.brain.db.execute("SELECT SUM(energy) FROM nodes").fetchone() == (2.0,)
+
+
 def test_history_survives_reopen_and_does_not_reinforce(tmp_path):
     home = House(tmp_path).apartment("planner")
     with Agent(home) as agent:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import operator
 import re
 import sqlite3
 import time
@@ -203,6 +204,7 @@ class Brain:
     def recall(self, query: str, k: int = 5, kinds: tuple | None = None) -> list[dict]:
         """Rank by cosine similarity and energy, then reinforce the hits."""
         self.last_retrieval = "none"
+        k = operator.index(k)
         if k < 1 or kinds == () or not query.strip():
             return []
         sql = """SELECT id, kind, text, vec, energy FROM nodes
