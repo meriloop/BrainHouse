@@ -57,6 +57,13 @@ conditions scored 8/8 on both measures.
 
 - `both_limits_seen` records input availability per trial. It cannot establish
   whether a model used the measurements or whether they survived review.
+- `limit_status` reports each team's measurement at the proposal callback.
+  A reached input can contain the record (`present`) or lack it (`missing`).
+  A callback that never ran leaves its records `skipped`. For example, if
+  Support receives its limit but the first provider call fails, Servers never
+  proposes. Current coverage is 1/2, with zero `missing_limits` and one
+  `skipped_limits` entry. Only reached callbacks can reveal retrieval misses.
+  The counters describe prompt contents before isolation checks or inference.
 - `correct_without_both_limits` counts exact answers with at least one missing
   measurement. A regression test removes the server measurement and uses a
   constant test response of 12. It matches two of eight targets while joint

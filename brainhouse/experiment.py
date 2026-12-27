@@ -72,17 +72,19 @@ class Trial:
                 if not self.memory:
                     prompt = "\n".join([prompt, *assigned])
                 lines = set(prompt.splitlines())
-                self.facts_seen += len(lines.intersection(assigned))
-                self.current_seen += sum(
-                    line in lines for line in assigned if CURRENT.match(line)
-                )
+                records = lines.intersection(assigned)
+                self.facts_seen += len(records)
+                for line in assigned:
+                    if match := CURRENT.match(line):
+                        self.limit_status[match[1]] = (
+                            "present" if line in records else "missing"
+                        )
                 if excluded:
                     self.isolation_checks += 1
                     if lines.intersection(excluded):
                         self.violations += 1
                         raise MissingEvidence
                 # Normalize order only for records that really reached the proposal.
-                records = lines.intersection(assigned)
                 prompt = "\n".join(
                     [line for line in prompt.splitlines() if line not in records]
                     + sorted(records)
@@ -114,7 +116,7 @@ class Trial:
         self.calls = Counter()
         self.trace = []
         self.facts_seen = 0
-        self.current_seen = 0
+        self.limit_status = {"support": "skipped", "servers": "skipped"}
         self.isolation_checks = 0
         self.violations = 0
         facts = {"support": _facts("support", support), "servers": _facts("servers", servers)}
@@ -149,6 +151,7 @@ class Trial:
                 error = "provider"
             elapsed = perf_counter() - start
         expected = min(support, servers)
+        current_seen = sum(status == "present" for status in self.limit_status.values())
         limits = {"support": support, "servers": servers}
         for entry in self.trace:
             if entry["stage"] == "propose" and entry["count"] is not None:
@@ -158,14 +161,15 @@ class Trial:
             "answer": answer,
             "expected": expected,
             "correct": answer == expected,
-            "both_limits_seen": self.current_seen == 2,
+            "both_limits_seen": current_seen == 2,
             "capacity_delta": None if answer is None else answer - expected,
             "error": error,
             "calls": dict(self.calls),
             "model_requests": len(self.trace),
             "model_trace": self.trace,
             "latency_ms": round(elapsed * 1000, 3),
-            "current_seen": self.current_seen,
+            "limit_status": self.limit_status,
+            "current_seen": current_seen,
             "facts_seen": self.facts_seen,
             "isolation_checks": self.isolation_checks,
             "violations": self.violations,
@@ -173,6 +177,7 @@ class Trial:
 
 
 def _summary(rows):
+    statuses = Counter(status for row in rows for status in row["limit_status"].values())
     stages = {}
     for row in rows:
         for entry in row["model_trace"]:
@@ -201,7 +206,9 @@ def _summary(rows):
         },
         "wrong_answers": sum(not row["correct"] and not row["error"] for row in rows),
         "median_ms": median(row["latency_ms"] for row in rows),
-        "current_coverage": sum(row["current_seen"] for row in rows) / (2 * len(rows)),
+        "current_coverage": statuses["present"] / (2 * len(rows)),
+        "missing_limits": statuses["missing"],
+        "skipped_limits": statuses["skipped"],
         "all_fact_coverage": sum(row["facts_seen"] for row in rows) / (4 * len(rows)),
         "isolation_checks": sum(row["isolation_checks"] for row in rows),
         "violations": sum(row["violations"] for row in rows),

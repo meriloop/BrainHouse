@@ -45,6 +45,7 @@ def test_paired_controls():
         council = arm.startswith("council")
         assert summary["accuracy"] == summary["all_fact_coverage"] == 1
         assert summary["current_coverage"] == 1
+        assert summary["missing_limits"] == summary["skipped_limits"] == 0
         assert summary["joint_accuracy"] == 1
         assert summary["correct_without_both_limits"] == 0
         assert summary["over_capacity"] == summary["under_capacity"] == 0
@@ -76,6 +77,9 @@ def test_missing_recall_is_not_repaired(monkeypatch):
     missing = Trial("single-memory", None).run(13, 18)
     assert missing["error"] == "missing_evidence"
     assert missing["current_seen"] == 0
+    assert missing["limit_status"] == {"support": "missing", "servers": "missing"}
+    council = Trial("council-memory", None).run(13, 18)
+    assert council["limit_status"] == {"support": "missing", "servers": "skipped"}
     assert missing["answer"] is None
     assert Trial("single-context", None).run(13, 18)["answer"] == 13
 
@@ -99,6 +103,8 @@ def test_correct_counts_with_missing_server_measurement(monkeypatch):
         metrics = report["summary"][arm]
         direct = arm.endswith("-context")
         assert all(row["both_limits_seen"] is direct for row in rows)
+        assert metrics["missing_limits"] == (0 if direct else len(CASES))
+        assert metrics["skipped_limits"] == 0
         assert metrics["accuracy"] == 2 / 8
         assert metrics["joint_accuracy"] == (2 / 8 if direct else 0)
         assert metrics["correct_without_both_limits"] == (0 if direct else 2)
@@ -149,6 +155,7 @@ def test_failed_review_preserves_attempts_only():
     trial = Trial("council-context", provider)
     row = trial.run(12, 25)
     assert row["model_requests"] == provider.count.call_count == 3
+    assert row["limit_status"] == {"support": "present", "servers": "present"}
     assert "discard" not in str(row)
     failure = row["model_trace"][-1]
     assert failure["latency_ms"] >= 0
@@ -170,6 +177,9 @@ def test_provider_errors_remain_in_denominator():
     summary = evaluate(provider)["summary"]
     for arm, metrics in summary.items():
         stage = "synthesize" if arm.startswith("single") else "propose"
+        assert metrics["missing_limits"] == 0
+        assert metrics["skipped_limits"] == (0 if stage == "synthesize" else len(CASES))
+        assert metrics["current_coverage"] == (1 if stage == "synthesize" else 0.5)
         assert list(metrics["model_stages"]) == [stage]
         stats = metrics["model_stages"][stage]
         assert stats["requests"] == stats["failures"] == len(CASES)
