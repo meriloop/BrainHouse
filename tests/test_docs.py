@@ -34,6 +34,8 @@ def test_translated_entry_points():
         assert "python -m brainhouse.experiment --changing-limits" in text
         assert "`joint_accuracy`" in text
         assert "python -m brainhouse.retrieval_probe --history --words" in text
+        assert "require_current_sources=True" in text
+        assert "inspect_round(" in text
 
 
 @pytest.mark.parametrize("path", DOCS, ids=[p.name for p in DOCS])
@@ -62,7 +64,7 @@ def test_offline_examples(name, tmp_path):
         compile(code, name, "exec")
         if "BRAINHOUSE_ENCODER_DIR" in code:
             continue
-        subprocess.run(
+        result = subprocess.run(
             [
                 sys.executable,
                 "-I",
@@ -75,5 +77,11 @@ def test_offline_examples(name, tmp_path):
             timeout=15,
             capture_output=True,
         )
+        if name.startswith("README") and "inspect_round(" in code:
+            assert result.stdout.splitlines() == [
+                b"Invite 12 users.",
+                b"support outdated",
+                b"servers current",
+            ]
         checked += 1
     assert checked

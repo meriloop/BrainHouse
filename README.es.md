@@ -87,6 +87,52 @@ Support 40 / Servers 25 -> Invite 25 users.
 
 El [ejemplo](brainhouse/pilot.py) usa reglas de Python sin llamar a un modelo. Cambia cualquiera de las cifras para ver qué equipo limita el tamaño del piloto.
 
+### ¿Sigue vigente la decisión de ayer?
+
+Después de la votación, el equipo de soporte reduce su límite de 12 a 3
+personas. Vuelve a abrir las dos bases y usa el identificador de la ronda
+para comprobar las copias. El ejemplo funciona sin conexión y elimina los
+archivos temporales al terminar.
+
+```python
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+from brainhouse import Agent, House, inspect_round, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    key = uuid4()
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+    ):
+        limit = support.learn("Pilot capacity: 12")
+        servers.learn("Pilot capacity: 25")
+        vote = run_council(
+            "Pilot capacity", [support, servers], arbitrate=decide,
+            round_id=key, require_current_sources=True,
+        )
+        print(vote["synthesis"])  # Invite 12 users.
+        support.correct_fact(limit, "Pilot capacity: 3")
+
+    with Agent(house.apartment("support")) as a, Agent(house.apartment("servers")) as b:
+        report = inspect_round(key, [a, b])
+        assert report["same_synthesis"]
+        for name, copy in report["participants"].items():
+            print(name, copy["status"])
+```
+
+Ambos agentes guardaron la misma decisión. Soporte muestra `outdated`
+porque cambió su límite. Infraestructura muestra `current` porque sus
+propios datos siguen vigentes. Convoca otro consejo antes de enviar las
+invitaciones.
+
+Si una fuente cambia durante la ronda, la [verificación de fuentes](docs/council.md#changes-during-a-discussion)
+puede detenerla con la excepción `StaleProposal`. Cada base guarda la
+decisión por separado. [Revisa las copias](docs/council.md#check-the-copies-before-reusing-a-decision)
+antes de volver a intentarlo.
+
 ## Memoria local
 
 Para usar la biblioteca en otro proyecto, ejecuta `python -m pip install .` desde la raíz del repositorio. Para recuperar la memoria utiliza el mismo directorio y el mismo identificador de agente.

@@ -87,6 +87,50 @@ Support 40 / Servers 25 -> Invite 25 users.
 
 The [example](brainhouse/pilot.py) uses plain Python rules. Change either input to see which constraint sets the final limit. No model calls are involved.
 
+### Can you still use yesterday’s decision?
+
+Support lowers its limit from 12 to 3 after the vote. Reopen both stores
+and check the saved copies by round ID. This example runs offline and
+removes its temporary files when it finishes.
+
+```python
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+from brainhouse import Agent, House, inspect_round, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    key = uuid4()
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+    ):
+        limit = support.learn("Pilot capacity: 12")
+        servers.learn("Pilot capacity: 25")
+        vote = run_council(
+            "Pilot capacity", [support, servers], arbitrate=decide,
+            round_id=key, require_current_sources=True,
+        )
+        print(vote["synthesis"])  # Invite 12 users.
+        support.correct_fact(limit, "Pilot capacity: 3")
+
+    with Agent(house.apartment("support")) as a, Agent(house.apartment("servers")) as b:
+        report = inspect_round(key, [a, b])
+        assert report["same_synthesis"]
+        for name, copy in report["participants"].items():
+            print(name, copy["status"])
+```
+
+Both agents saved the same decision. Support reports `outdated` because
+its measurement changed. Servers reports `current` because its own sources
+still stand. Run a new council before acting on the old invitation count.
+
+During a round, [source checks](docs/council.md#changes-during-a-discussion)
+can raise `StaleProposal` if a reported record changes. Writes commit
+separately. [Check each copy](docs/council.md#check-the-copies-before-reusing-a-decision)
+before retrying.
+
 ## Keep memory local
 
 Install from a local checkout with `python -m pip install .` to use BrainHouse in another project. Each agent ID selects a directory under the house root. Reuse the same root and ID to resume a session.

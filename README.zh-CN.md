@@ -86,6 +86,43 @@ Support 40 / Servers 25 -> Invite 25 users.
 
 这个[示例](brainhouse/pilot.py)只使用 Python 规则，无需调用模型。修改任意一个输入值，就能看到哪一方的容量决定了最终名额。
 
+### 昨天的决定今天还能用吗？
+
+投票结束后，支持团队把人数上限从 12 人下调到 3 人。重新打开两个数据库，用轮次 ID 检查各自保存的决定。示例可离线运行，结束后会删除临时文件。
+
+```python
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+from brainhouse import Agent, House, inspect_round, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    key = uuid4()
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+    ):
+        limit = support.learn("Pilot capacity: 12")
+        servers.learn("Pilot capacity: 25")
+        vote = run_council(
+            "Pilot capacity", [support, servers], arbitrate=decide,
+            round_id=key, require_current_sources=True,
+        )
+        print(vote["synthesis"])  # Invite 12 users.
+        support.correct_fact(limit, "Pilot capacity: 3")
+
+    with Agent(house.apartment("support")) as a, Agent(house.apartment("servers")) as b:
+        report = inspect_round(key, [a, b])
+        assert report["same_synthesis"]
+        for name, copy in report["participants"].items():
+            print(name, copy["status"])
+```
+
+两个智能体保存的决定相同。支持团队的上限已变更，因此状态为 `outdated`。基础设施团队自己的数据仍然有效，因此状态为 `current`。发出邀请前，请重新召集讨论。
+
+如果讨论期间引用的记录发生变化，[来源检查](docs/council.md#changes-during-a-discussion)可能会抛出 `StaleProposal` 异常并中止本轮讨论。每个数据库单独提交，重试前请[检查各份记录](docs/council.md#check-the-copies-before-reusing-a-decision)。
+
 ## 本地记忆
 
 要在其他项目中使用 BrainHouse，请在仓库根目录运行 `python -m pip install .`。每个智能体都有专属目录。重新使用相同的根目录和智能体 ID 即可读取之前的记忆。

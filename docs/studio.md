@@ -188,7 +188,46 @@ for the studio process only.
 | `BRAINHOUSE_MODEL` | Model ID reported by that server |
 | `BRAINHOUSE_API_KEY` | Optional cloud bearer credential, ignored in local and offline modes |
 
-Run `python -m brainhouse.studio --mode local`. The studio sends seven non-streaming
+### Try a local server for one session
+
+Activate the Python environment where you installed BrainHouse. Start Basalt
+or another compatible server separately. Enter its **port number** and the
+**model ID** it reports when prompted. Leave out the URL, API path and any
+credentials. Each example runs in a child shell so your original settings
+are unchanged when you exit.
+
+PowerShell 7
+
+```powershell
+pwsh -NoProfile -Command {
+    $port = Read-Host "Local model server port"
+    $env:BRAINHOUSE_ORIGIN = "http://127.0.0.1:$port"
+    $env:BRAINHOUSE_MODEL = Read-Host "Local model ID"
+    python -m brainhouse.studio --mode local --port 0
+}
+```
+
+Bash
+
+```bash
+(
+    read -r -p "Local model server port: " port
+    read -r -p "Local model ID: " model
+    BRAINHOUSE_ORIGIN="http://127.0.0.1:$port" BRAINHOUSE_MODEL="$model" \
+        python -m brainhouse.studio --mode local --port 0
+)
+```
+
+Open the address printed by **BrainHouse Studio (local)**. The `--port 0`
+option picks a free port for the browser interface. The model server keeps
+its own port. Opening the page does not test the provider. **Run council**
+starts inference. Press Ctrl+C in the terminal to end this Studio session.
+To return to offline rules, run `python -m brainhouse.studio`.
+
+### What reaches the model
+
+With the variables already set, run `python -m brainhouse.studio --mode local`.
+The studio sends seven non-streaming
 POST requests to the provider's `/v1/chat/completions` route for a completed pilot.
 Each proposal uses only that agent's retrieved facts. Reviews receive the peer's
 proposal and the reviewer's earlier count. Revisions receive reviews. During
