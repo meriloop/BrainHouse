@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Callable, Iterable, Sequence
@@ -63,22 +64,37 @@ class SemanticIndex:
 
     def __init__(self, encoder: Encoder):
         self._encode = encoder
-        self._vectors: dict[tuple[int, str], tuple[float, ...]] = {}
+        self._vectors: dict[int, tuple[bytes, tuple[float, ...]]] = {}
 
     def similarities(self, query: str, documents: Sequence[tuple[int, str]]) -> list[float]:
-        missing = [doc for doc in documents if doc not in self._vectors]
-        batch = [query, *(text for _, text in missing)]
+        # Keep a fingerprint instead of retaining a second copy of every source text.
+        cached = {}
+        missing = []
+        batch = [query]
+        for node_id, text in documents:
+            fingerprint = hashlib.sha256(text.encode("utf8")).digest()
+            entry = self._vectors.get(node_id)
+            if entry is not None and entry[0] == fingerprint:
+                cached[node_id] = entry[1]
+            else:
+                missing.append((node_id, fingerprint))
+                batch.append(text)
         vectors = [_unit(v) for v in self._encode(batch)]
         if len(vectors) != len(batch):
             raise ValueError("Unexpected embedding count")
         query_vector = vectors[0]
-        pending = dict(zip(missing, vectors[1:], strict=True))
-        scores = []
-        for doc in documents:
-            vector = pending[doc] if doc in pending else self._vectors[doc]
-            scores.append(sum(a * b for a, b in zip(query_vector, vector, strict=True)))
-        self._vectors.update(pending)
+        for (node_id, _), vector in zip(missing, vectors[1:], strict=True):
+            cached[node_id] = vector
+        scores = [
+            sum(a * b for a, b in zip(query_vector, cached[node_id], strict=True))
+            for node_id, _ in documents
+        ]
+        for node_id, fingerprint in missing:
+            self._vectors[node_id] = (fingerprint, cached[node_id])
         return scores
+
+    def discard(self, node_id: int) -> None:
+        self._vectors.pop(node_id, None)
 
     def clear(self):
         self._vectors.clear()

@@ -41,6 +41,18 @@ def test_existing_store_and_cache(tmp_path):
         assert reopened.brain.last_retrieval == "lexical"
 
 
+def test_changed_text_at_same_id_replaces_vector():
+    from brainhouse.semantic import SemanticIndex
+
+    def encode(batch):
+        return [[1, 0] if text == "first" else [0, 1] for text in batch]
+
+    index = SemanticIndex(encode)
+    assert index.similarities("first", [(1, "first")]) == [1]
+    assert index.similarities("first", [(1, "second")]) == [0]
+    assert len(index._vectors) == 1
+
+
 def test_shared_encoder_with_separate_indices(tmp_path):
     house = House(tmp_path)
     encode = Mock(side_effect=lambda batch: [[1, 0] for _ in batch])

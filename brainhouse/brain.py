@@ -62,6 +62,22 @@ class Brain:
             id INTEGER PRIMARY KEY, ts REAL, etype TEXT, situation TEXT,
             action TEXT, outcome TEXT, consolidated INTEGER DEFAULT 0);
         """)
+        if self._index is not None:
+            self._revision_cursor = self.db.execute(
+                "SELECT COALESCE(MAX(next_id), 0) FROM fact_revisions"
+            ).fetchone()[0]
+
+    def _discard_replaced_vectors(self) -> None:
+        if self._index is None:
+            return
+        # Replacement IDs are increasing and indexed. Include other connections'
+        # corrections, even when the current query was filtered to another kind.
+        for old, new in self.db.execute(
+            "SELECT previous_id, next_id FROM fact_revisions WHERE next_id > ? ORDER BY next_id",
+            (self._revision_cursor,),
+        ):
+            self._index.discard(old)
+            self._revision_cursor = new
 
     def log_event(
         self, etype: str, situation: str, action: str, outcome: str | None = None
@@ -146,6 +162,8 @@ class Brain:
                 "INSERT INTO fact_revisions(previous_id,next_id) VALUES (?,?)",
                 (previous_id, next_id),
             )
+        if self._index is not None:
+            self._index.discard(previous_id)
         return next_id
 
     def fact_history(self, node_id: int) -> list[dict]:
@@ -215,6 +233,7 @@ class Brain:
             args = tuple(kinds)
         rows = self.db.execute(sql, args).fetchall()
         if not rows:
+            self._discard_replaced_vectors()
             return []
         similarities = None
         if self._index is not None:
@@ -256,6 +275,7 @@ class Brain:
                 hits.append({"id": nid, "kind": kind, "text": text, "score": round(score, 3)})
                 if len(hits) == k:
                     break
+        self._discard_replaced_vectors()
         return hits
 
     def decay(self, factor: float = 0.98) -> None:

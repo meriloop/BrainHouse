@@ -74,12 +74,14 @@ def test_only_live_facts_accept_a_correction(tmp_path):
 
 
 def test_failed_revision_is_atomic(tmp_path):
-    with Agent(House(tmp_path).apartment("team")) as agent:
+    with Agent(House(tmp_path).apartment("team"), encoder=lambda b: [[1]] * len(b)) as agent:
         old = agent.learn("pilot capacity 12")
+        agent.recall("pilot capacity")
         agent.brain.db.execute("""CREATE TRIGGER fail BEFORE INSERT ON fact_revisions
                                   BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
         with pytest.raises(sqlite3.IntegrityError):
             agent.correct_fact(old, "pilot capacity 13")
+        assert old in agent.brain._index._vectors
         assert agent.brain.stats() == {"nodes": 1, "edges": 0, "shadow_edges": 0}
         assert agent.recall("pilot capacity")[0]["id"] == old
 
@@ -99,12 +101,46 @@ def test_revision_during_semantic_encoding(tmp_path):
 
         with Agent(home, encoder=encode) as reader:
             assert reader.recall("schedule", 1)[0]["id"] == other
+            assert set(reader.brain._index._vectors) == {other}
             hits = reader.recall("schedule")
             assert {hit["text"] for hit in hits} == {"independent schedule", "new schedule"}
             assert batches[-1] == ["schedule", "new schedule"]
             assert reader.brain.db.execute(
                 "SELECT energy FROM nodes WHERE id=?", (old,)
             ).fetchone() == (1.0,)
+
+
+def test_cache_tracks_current_facts_without_losing_history(tmp_path):
+    with Agent(House(tmp_path).apartment("team"), encoder=lambda b: [[1]] * len(b)) as agent:
+        current = agent.learn("version 0")
+        agent.recall("query")
+        for n in range(1, 33):
+            current = agent.correct_fact(current, f"version {n}")
+            assert not agent.brain._index._vectors
+            assert agent.recall("query")[0]["id"] == current
+            assert set(agent.brain._index._vectors) == {current}
+        assert len(agent.fact_history(current)) == 33
+
+
+def test_filtered_recall_evicts_only_external_replacements(tmp_path):
+    home = House(tmp_path).apartment("team")
+    batches = []
+
+    def encode(batch):
+        batches.append(batch)
+        return [[1]] * len(batch)
+
+    with Agent(home) as writer, Agent(home, encoder=encode) as reader:
+        first = writer.learn("old fact")
+        stable = writer.learn("independent fact")
+        reader.recall("query")
+        second = writer.correct_fact(first, "intermediate fact")
+        writer.correct_fact(second, "current fact")
+        assert reader.brain.recall("query", kinds=("note",)) == []
+        assert set(reader.brain._index._vectors) == {stable}
+        reader.recall("query")
+        assert batches[-1] == ["query", "current fact"]
+        assert "current fact" not in repr(reader.brain._index._vectors)
 
 
 def test_existing_memory_adds_revision_table_on_open(tmp_path):

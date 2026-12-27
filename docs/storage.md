@@ -66,7 +66,11 @@ pilot exports.
 [Sentence-BERT](https://arxiv.org/abs/1908.10084) motivates comparing separately
 encoded sentences by cosine similarity. BrainHouse accepts a batch callable,
 normalizes its vectors and caches document embeddings per open Brain. A cache
-entry includes the record ID and text. Closing the connection clears the cache.
+entry stores the record ID, a fingerprint of its text and the vector. Correcting
+a fact drops its old vector after the transaction commits. Other connections
+drop replaced vectors on their next database search, including filtered
+searches. Closing the connection clears the cache. These steps do not erase
+the SQLite history or guarantee secure erasure of data from process memory.
 Existing SQLite vectors and similarity links remain lexical. Reopening a store
 with a different encoder needs no migration. Both approaches scan the selected
 records, so memory and query costs grow with the collection.
