@@ -1,0 +1,65 @@
+import json
+from http.client import HTTPConnection
+from threading import Thread
+
+import pytest
+
+from brainhouse.session import session
+from brainhouse.studio import Studio
+
+
+@pytest.mark.parametrize("support,servers", [(0, 5), (12, 25), (40, 25), (999, 999)])
+def test_session(support, servers):
+    frames = []
+    result = session(support, servers, frames.append)
+    assert result["synthesis"] == f"Invite {min(support, servers)} users."
+    start, recall, _, other = frames[:4]
+    for name, event in [("support", recall), ("servers", other)]:
+        memory = start["memory"][name]
+        assert memory["edges"]
+        assert memory["nodes"][0]["energy"] == 0.95
+        assert event["memory"][name]["nodes"][0]["energy"] == 1.05
+        assert 1 in {hit["id"] for hit in event["hits"]}
+        episode = frames[-1]["memory"][name]["nodes"][-1]
+        assert frames[-1]["episodes"][name] == episode["id"]
+        assert json.loads(episode["text"])["synthesis"] == result["synthesis"]
+    assert recall["memory"]["servers"] == start["memory"]["servers"]
+    assert "vec" not in json.dumps(frames)
+
+
+def test_studio_loopback():
+    with Studio(0, interval=0) as server:
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+
+        def request(path, body=None, **headers):
+            conn = HTTPConnection(server.host, timeout=3)
+            try:
+                conn.request("GET" if body is None else "POST", path, body, headers)
+                response = conn.getresponse()
+                return response.status, response.read()
+            finally:
+                conn.close()
+
+        try:
+            for path in ["/", "/studio.js", "/studio.css"]:
+                status, data = request(path)
+                assert status == 200 and data
+            assert request("/../pyproject.toml")[0] == 404
+            assert request("/", Host="untrusted.invalid")[0] == 403
+            body = json.dumps({"support": 25, "servers": 8})
+            headers = {"Content-Type": "application/json", "Origin": "http://" + server.host}
+            assert request("/run", body)[0] == 403
+            assert request("/run", body, **(headers | {"Origin": "null"}))[0] == 403
+            for bad in ["{}", "[]", "x", body.replace("25", "true"), body.replace("8", "-8")]:
+                assert request("/run", bad, **headers)[0] == 400
+            with server.busy:
+                assert request("/run", body, **headers)[0] == 409
+            status, stream = request("/run", body, **headers)
+            assert status == 200
+            events = [json.loads(line) for line in stream.splitlines()]
+            assert events[-2]["text"] == "Invite 8 users."
+            assert events[-1]["stage"] == "saved"
+        finally:
+            server.shutdown()
+            thread.join()

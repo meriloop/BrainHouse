@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BrainHouse · Council studio</title>
+<link rel="stylesheet" href="studio.css">
+<header><strong>◈ &nbsp; BrainHouse</strong><span>Offline · Rules</span><button id="theme">Light mode</button></header>
+<main>
+<p class="tag">01 &nbsp; / &nbsp; PILOT STUDY</p>
+<h1>How many users can we invite?</h1>
+<form id="controls">
+<label>Support <input id="support" type="number" min="0" max="999" required value="12"></label>
+<label>Servers <input id="servers" type="number" min="0" max="999" required value="25"></label>
+<button class="primary" id="run">Run council</button>
+<button type="button" id="stop" disabled>Stop</button>
+</form>
+<section>
+<article>
+<div class="row"><h2>Memory</h2><select id="agent" aria-label="Agent memory"><option value="support">Support</option><option value="servers">Servers</option></select></div>
+<svg viewBox="0 0 440 280" id="graph" aria-label="Memory graph"></svg>
+<div id="legend">Solid · similar &nbsp; / &nbsp; Dashed · tentative &nbsp; / &nbsp; Gold · recalled</div>
+<div id="details">Run a council to inspect stored facts and their sources.</div>
+</article>
+<article><div class="row"><h2>Council</h2><output id="status" role="status">Ready</output></div>
+<div id="feed" aria-live="polite"><p>Two independent proposals, a cross-review and a shared decision.</p></div>
+</article>
+</section>
+<footer><button disabled id="replay">Replay</button><input id="seek" aria-label="Event" type="range" disabled min="1" max="1" value="1"><output id="count">0 / 0</output><button disabled id="save">Export JSON</button></footer>
+</main>
+<script src="studio.js"></script>
+</html>

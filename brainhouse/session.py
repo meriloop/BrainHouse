@@ -1,0 +1,104 @@
+"""A disposable, synthetic council with replayable snapshots of real SQLite rows."""
+
+import json
+from collections.abc import Callable
+from contextlib import ExitStack
+from tempfile import TemporaryDirectory
+
+from . import Agent, House, run_council
+from .pilot import Reviewer, decide
+
+TASK = "Pilot capacity: how many users can we invite?"
+SOURCES = {
+    "support": ("Staffing plan", "onboarding", "shift roster", "training"),
+    "servers": ("Load test", "compute", "traffic simulation", "failover"),
+}
+
+
+def _snapshot(agent: Agent) -> dict:
+    # Only for the disposable demo house. Never expose arbitrary apartment contents.
+    db = agent.brain.db
+    nodes = [
+        dict(id=nid, kind=kind, text=text, energy=round(energy, 4))
+        for nid, kind, text, energy in db.execute(
+            "SELECT id, kind, text, energy FROM nodes ORDER BY id"
+        )
+    ]
+    edges = [
+        dict(src=src, dst=dst, confidence=weight, shadow=bool(shadow))
+        for src, dst, weight, shadow in db.execute(
+            "SELECT src, dst, confidence, shadow FROM edges ORDER BY src, dst"
+        )
+    ]
+    return {"nodes": nodes, "edges": edges}
+
+
+class PilotReviewer(Reviewer):
+    """Keep the numeric handoff used by the CLI and add public explanations."""
+
+    def __init__(self, team: str):
+        super().__init__()
+        self.team = "server" if team == "servers" else team
+
+    def __call__(self, stage: str, prompt: str) -> str:
+        answer = super().__call__(stage, prompt)
+        if stage == "propose":
+            return f"Our {self.team} budget allows {self.limit} invitations. {answer}"
+        if stage == "critique":
+            answer = f"cap={self.limit}"
+            peer = int(prompt.rsplit("cap=", 1)[1])
+            if peer > self.limit:
+                return f"That exceeds our {self.team} limit by {peer - self.limit}. {answer}"
+            if peer < self.limit:
+                return f"Our {self.team} budget has room for {self.limit - peer} more. {answer}"
+            return f"Both limits agree. {answer}"
+        cap = int(answer.removeprefix("cap="))
+        action = (
+            "Keep the invitation count at"
+            if cap == self.limit
+            else "Lower the invitation count to"
+        )
+        return f"{action} {cap} to respect both limits. {answer}"
+
+
+def _decision(stage: str, prompt: str) -> str:
+
+    positions = json.loads(prompt.splitlines()[-1])
+    caps = {team: text.split()[-1] for team, text in positions.items()}
+    return decide(stage, json.dumps(caps))
+
+
+def session(support: int, servers: int, publish: Callable[[dict], None]) -> dict:
+    """Synchronously publish detached frames. Raising in publish stops the run."""
+    limits = {"support": support, "servers": servers}
+    if any(type(n) is not int or not 0 <= n <= 999 for n in limits.values()):
+        raise ValueError("Use whole numbers from 0 to 999")
+    with ExitStack() as stack:
+        house = House(stack.enter_context(TemporaryDirectory()))
+        agents = [
+            stack.enter_context(Agent(house.apartment(name), respond=PilotReviewer(name)))
+            for name in limits
+        ]
+        sources = {}
+        for agent in agents:
+            name = agent.name
+            label, resource, method, reserve = SOURCES[name]
+            notes = [
+                f"Pilot capacity: {limits[name]}",
+                f"Pilot capacity: {resource} budget",
+                f"Pilot capacity: {resource} budget verified",
+                f"Pilot capacity: {resource} budget verified by {method}",
+                f"Pilot capacity: reserve for {reserve}",
+                f"Pilot capacity: reserve for {reserve} excluded",
+            ]
+            sources[name] = {agent.learn(note): label for note in notes}
+            agent.brain.decay(0.95)
+
+        def observe(event):
+            if event["stage"] == "task":
+                event.update(schema=1, mode="offline", sources=sources, limits=limits.copy())
+            if event["stage"] in ("task", "recall", "saved"):
+                event["memory"] = {a.name: _snapshot(a) for a in agents}
+            publish(event)
+
+        return run_council(TASK, agents, arbitrate=_decision, observe=observe)

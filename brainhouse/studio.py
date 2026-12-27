@@ -1,0 +1,108 @@
+"""Loopback-only offline studio. Run with python -m brainhouse.studio."""
+
+import json
+import threading
+import select
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+
+from .session import session
+
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/studio.css": ("studio.css", "text/css"),
+    "/studio.js": ("studio.js", "text/javascript"),
+}
+
+
+class Studio(ThreadingHTTPServer):
+    def __init__(self, port=8765, interval=0.85):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.host = f"127.0.0.1:{self.server_port}"
+        self.interval = interval
+        self.busy = threading.Lock()
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        sock.settimeout(5)
+        return sock, addr
+
+    def handle_error(self, request, client_address):
+        # No request data or local paths in logs.
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def headers_for(self, mime):
+        self.send_response(200)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+        )
+        self.end_headers()
+
+    def do_GET(self):
+        if self.headers.get_all("Host") != [self.server.host]:
+            return self.send_error(403)
+        asset = ASSETS.get(self.path)
+        if not asset:
+            return self.send_error(404)
+        name, mime = asset
+        data = files("brainhouse").joinpath("web", name).read_bytes()
+        self.headers_for(mime)
+        self.wfile.write(data)
+
+    def do_POST(self):
+        if (
+            self.path != "/run"
+            or self.headers.get_all("Host") != [self.server.host]
+            or self.headers.get_all("Origin") != ["http://" + self.server.host]
+            or self.headers.get_content_type() != "application/json"
+            or "Transfer-Encoding" in self.headers
+        ):
+            return self.send_error(403)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 128:
+                raise ValueError
+            body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict) or set(body) != {"support", "servers"}:
+                raise ValueError
+            if any(type(n) is not int or not 0 <= n <= 999 for n in body.values()):
+                raise ValueError
+        except ValueError:
+            return self.send_error(400)
+        if not self.server.busy.acquire(blocking=False):
+            return self.send_error(409)
+        try:
+            self.headers_for("application/x-ndjson")
+            session(**body, publish=self.publish)
+        except OSError:
+            return
+        except Exception:
+            self.publish({"stage": "error"})
+        finally:
+            self.server.busy.release()
+
+    def publish(self, event):
+        self.wfile.write(json.dumps(event).encode() + b"\n")
+        self.wfile.flush()
+        if event["stage"] not in ("saved", "error"):
+            if select.select([self.connection], [], [], self.server.interval)[0]:
+                raise ConnectionAbortedError
+
+
+if __name__ == "__main__":
+    with Studio() as server:
+        print(f"BrainHouse Studio · http://{server.host}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

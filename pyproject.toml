@@ -20,3 +20,6 @@ packages = ["brainhouse"]
 
 [tool.ruff]
 line-length = 96
+
+[tool.setuptools.package-data]
+brainhouse = ["web/*.html", "web/*.css", "web/*.js"]
