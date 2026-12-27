@@ -280,6 +280,11 @@ $("controls").onsubmit=async e=>{
       rest=lines.pop();
       for(const line of lines) {
         const frame=JSON.parse(line);
+        if(frame.code==="storage") {
+          $("notice").textContent="Temporary memory failed."+
+            (started ? " Export JSON keeps the events received so far." : " No new timeline was created.");
+          return state("Storage error");
+        }
         if(frame.code==="sources") {
           $("notice").textContent="Saved sources could not be verified. Export JSON keeps the discussion and decision.";
           return state("Source mismatch");
@@ -385,7 +390,7 @@ $("file").onchange = async () => {
         log[0]?.schema !== 1 || !["offline","local","cloud"].includes(log[0]?.mode)) throw Error();
     const {support, servers} = log[0].limits;
     if (![support,servers].every(n => Number.isInteger(n) && n >= 0 && n <= 999)) throw Error();
-    const payload = {support,servers};
+    const payload = {support,servers,length:log.length};
     const recorded = log[0].mode !== "offline";
     if (recorded) {
       payload.mode = log[0].mode;

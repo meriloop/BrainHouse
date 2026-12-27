@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import select
+import sqlite3
 import threading
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -95,6 +96,10 @@ class Handler(BaseHTTPRequestHandler):
             recording = None
             if not isinstance(body, dict):
                 raise ValueError
+            if self.path == "/reference":
+                length = body.pop("length", 11)
+                if type(length) is not int or not 1 <= length <= 11:
+                    raise ValueError
             if self.path == "/reference" and set(body) == {
                 "support",
                 "servers",
@@ -114,8 +119,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/reference":
                 # Never involve the configured provider when reopening a file.
                 frames = []
+
+                def collect(event):
+                    frames.append(event)
+                    # A partial decision must not depend on a later successful save.
+                    if len(frames) == length and event["stage"] != "saved":
+                        raise EndOfRecording
+
                 try:
-                    session(**body, publish=frames.append, model=recording)
+                    session(**body, publish=collect, model=recording)
                 except EndOfRecording:
                     pass
                 self.headers_for("application/json")
@@ -126,11 +138,12 @@ class Handler(BaseHTTPRequestHandler):
                 if model is not None:
                     model = replace(model, cancelled=self.disconnected)
                 session(**body, publish=self.publish, model=model)
-        except SourceMismatch:
+        except (SourceMismatch, sqlite3.Error) as exc:
             if self.path == "/reference":
                 self.send_error(500)
             elif not self.disconnected():
-                self.publish({"stage": "error", "code": "sources"})
+                code = "sources" if isinstance(exc, SourceMismatch) else "storage"
+                self.publish({"stage": "error", "code": code})
         except ProviderError as exc:
             if not self.disconnected():
                 self.publish(

@@ -74,6 +74,10 @@ establish which agents finished writing, so the graph shows no decision node.
 This distinction survives reopening the file. Even a complete run uses
 temporary databases. Export the JSON to keep a copy after the session ends.
 
+If SQLite reports a **Storage error**, export the events already received
+before starting another run. A failure before the first event leaves the
+previous timeline in place. Studio omits database error text from the file.
+
 **Stop** disconnects the live stream or pauses playback. The slider shows the graph
 as of the selected event. **Export JSON** saves the entire captured sequence, including
 events after the slider position. Stopped runs may contain only a prefix.
@@ -83,11 +87,15 @@ The browser rejects larger files, unsupported schemas and duplicate field
 names within an object before contacting the server. A failed import leaves
 the previous timeline available for playback and export.
 
-For an offline run the browser
-sends the two limits to the loopback reference endpoint. For a model run it also
+For an offline run the browser sends the two limits and event count to the
+loopback reference endpoint. For a model run it also
 sends the mode label and up to seven recorded numbers. No prompt, file path,
 provider configuration or arbitrary reply text is sent. Opening an export never
 calls a model.
+
+Reconstruction stops at the last recorded event. A recording ending at the
+decision can reopen without repeating the final episode writes. Reconstruction
+still needs working temporary storage to seed the agents and replay searches.
 
 The browser compares every parsed event with a local reconstruction, including
 the agent, order, graph, scores and public messages. A matching prefix is marked

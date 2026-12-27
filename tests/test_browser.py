@@ -47,6 +47,44 @@ def open_studio(model=None):
             thread.join()
 
 
+def test_partial_replay_does_not_repeat_failed_episode_write(studio_page, monkeypatch):
+    from playwright.sync_api import expect
+
+    from brainhouse import Agent
+
+    attempts = []
+    learn = Agent.learn
+
+    def interrupt_second(agent, text, kind="fact", *, meta=None):
+        if kind == "episode":
+            attempts.append(agent.name)
+            if agent.name == "servers":
+                agent.brain.db.execute("""CREATE TRIGGER fail BEFORE INSERT ON nodes
+                    BEGIN SELECT RAISE(ABORT,'discard-me'); END""")
+        return learn(agent, text, kind, meta=meta)
+
+    monkeypatch.setattr(Agent, "learn", interrupt_second)
+    page = studio_page
+    page.click("#run")
+    expect(page.locator("#status")).to_have_text("Storage error")
+    expect(page.locator("#notice")).to_contain_text("Export JSON")
+    expect(page.locator("body")).not_to_contain_text("discard-me")
+    expect(page.locator("#partial")).to_contain_text("Save unconfirmed")
+    expect(page.locator("#decision")).to_have_text("12")
+    assert attempts == ["support", "servers"]
+    with page.expect_download() as event:
+        page.click("#save")
+    recording = event.value.path()
+    assert b"discard-me" not in recording.read_bytes()
+    page.reload()
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Verified · partial")
+    expect(page.locator("#partial")).to_contain_text("Save unconfirmed")
+    expect(page.locator("#decision")).to_have_text("12")
+    expect(page.locator("#graph g")).to_have_count(6)
+    assert attempts == ["support", "servers"]
+
+
 def test_unverified_sources_keep_only_the_discussion(studio_page, monkeypatch):
     from playwright.sync_api import expect
 
@@ -364,9 +402,9 @@ def test_pilot_round_trip(studio_page):
     expect(status).to_have_text("Import failed")
     expect(page.locator("#feed .entry")).to_have_count(4)
     assert len(requests) == 3
-    for endpoint, body in requests:
+    for (endpoint, body), length in zip(requests, (11, 4, 11), strict=True):
         assert endpoint == "reference"
-        assert json.loads(body) == {"support": 38, "servers": 25}
+        assert json.loads(body) == {"support": 38, "servers": 25, "length": length}
 
     page.set_viewport_size({"width": 360, "height": 760})
     page.click("#theme")
@@ -455,9 +493,11 @@ def test_recorded_model_import_without_provider(studio_page):
     expect(page.locator("#capacity")).to_have_text("3 unused.")
     expect(page.locator("#partial")).to_be_hidden()
     assert len(posted) == 3
-    for (endpoint, data), n in zip(posted, (0, 3, 7), strict=True):
+    for (endpoint, data), n, length in zip(posted, (0, 3, 7), (2, 6, 11), strict=True):
         assert endpoint == "reference"
-        assert json.loads(data) == dict(mode="cloud", counts=counts[:n], support=12, servers=25)
+        assert json.loads(data) == dict(
+            mode="cloud", counts=counts[:n], support=12, servers=25, length=length
+        )
 
 
 def test_replay_preserves_over_capacity_decision(studio_page):

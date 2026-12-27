@@ -136,6 +136,15 @@ def test_studio_loopback():
             status, reference = request("/reference", body, **headers)
             assert status == 200
             assert json.loads(reference) == events
+            for bad in (0, 12, True, 2.5, "3", None):
+                payload = json.dumps(dict(support=25, servers=8, length=bad))
+                assert request("/reference", payload, **headers)[0] == 400
+            for length in range(1, 12):
+                payload = json.dumps(dict(support=25, servers=8, length=length))
+                assert request("/run", payload, **headers)[0] == 400
+                status, prefix = request("/reference", payload, **headers)
+                assert status == 200
+                assert json.loads(prefix) == events[:length]
         finally:
             server.shutdown()
             thread.join()
