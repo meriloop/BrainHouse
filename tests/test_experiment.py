@@ -15,6 +15,7 @@ from brainhouse.experiment import (
     _summary,
     evaluate,
     main,
+    matched_calls,
     omission_probe,
     planner_depth,
     repeated_council,
@@ -149,6 +150,77 @@ def test_depth_preserves_absent_evidence(monkeypatch):
     report = studio_depth([999])
     assert all(row["pairs"] == 0 for row in report["coverage"])
     assert report["first_top1_miss"] == {"support": 999, "servers": 999}
+
+
+def test_matched_calls_use_seven_responses_per_case(capsys):
+    main(["--matched-calls"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == "rules"
+    assert report["only_vote_correct"] == report["only_council_correct"] == 0
+    assert [p["first"] for p in report["pairs"]] == ["vote", "council"] * 4
+    for arm, size in (("vote", 7), ("council", 1)):
+        totals = report["summary"][arm]
+        assert totals["correct"] == len(CASES) and totals["no_answer"] == 0
+        assert totals["calls"] == 56 and totals["model_requests"] == 0
+        for limits, pair in zip(CASES, report["pairs"], strict=True):
+            run = pair[arm]
+            assert len(run["trials"]) == size and run["calls"] == 7
+            assert all(
+                t["limits"] == list(limits) and t["both_limits_seen"] for t in run["trials"]
+            )
+            assert run["answer"] == min(limits)
+
+
+def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
+    monkeypatch.setattr("brainhouse.experiment.CASES", ((12, 25), (0, 8)))
+    provider = Mock(mode="local")
+    provider.count.side_effect = [
+        *([12] * 3),
+        7,
+        7,
+        9,
+        ProviderError("fixture-only"),
+        12,
+        25,
+        12,
+        25,
+        12,
+        12,
+        12,
+        0,
+        8,
+        0,
+        8,
+        0,
+        0,
+        1,
+        *([0] * 4),
+        7,
+        7,
+        7,
+    ]
+    report = matched_calls(provider)
+    first, second = report["pairs"]
+    assert first["vote"]["answer"] is None and first["council"]["answer"] == 12
+    assert second["vote"]["answer"] == 0 and second["council"]["answer"] == 1
+    assert report["only_vote_correct"] == report["only_council_correct"] == 1
+    assert report["summary"]["vote"]["errors"] == {"provider": 1}
+    assert "fixture-only" not in str(report)
+    assert provider.count.call_count == 28
+    calls = provider.count.call_args_list
+    for votes in (calls[:7], calls[-7:]):
+        assert all(call == votes[0] for call in votes)
+        assert votes[0].args[0] == "synthesize"
+        assert len(CURRENT.findall(votes[0].args[1])) == 2
+
+
+@pytest.mark.parametrize(
+    "other", ["--changing-limits", "--without-review-limits", "--omit-limit"]
+)
+def test_matched_calls_reject_incompatible_controls(other):
+    with pytest.raises(SystemExit) as error:
+        main(["--matched-calls", other])
+    assert error.value.code == 2
 
 
 def test_paired_controls():

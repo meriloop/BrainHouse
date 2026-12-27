@@ -409,6 +409,56 @@ def evaluate(
     }
 
 
+def matched_calls(model: PilotModel | None = None) -> dict:
+    """Compare seven fresh planner responses with one two-member council."""
+    pairs = []
+    for index, limits in enumerate(CASES):
+        order = ("vote", "council") if index % 2 == 0 else ("council", "vote")
+        pair = {"limits": list(limits), "first": order[0], "expected": min(limits)}
+        for name in order:
+            arm, attempts = ("single-memory", 7) if name == "vote" else ("council-memory", 1)
+            start = perf_counter()
+            rows = [Trial(arm, model).run(*limits) for _ in range(attempts)]
+            counts = Counter(r["answer"] for r in rows if r["answer"] is not None)
+            threshold = attempts // 2 + 1
+            answer = next(
+                (n for n, frequency in counts.items() if frequency >= threshold), None
+            )
+            pair[name] = {
+                "elapsed_ms": round((perf_counter() - start) * 1000, 3),
+                "answer": answer,
+                "correct": answer == pair["expected"],
+                "calls": sum(sum(row["calls"].values()) for row in rows),
+                "model_requests": sum(row["model_requests"] for row in rows),
+                "trials": rows,
+            }
+        pairs.append(pair)
+    summary = {}
+    for name in ("vote", "council"):
+        runs = [p[name] for p in pairs]
+        summary[name] = {
+            "correct": sum(r["correct"] for r in runs),
+            "no_answer": sum(r["answer"] is None for r in runs),
+            "errors": dict(
+                Counter(t["error"] for r in runs for t in r["trials"] if t["error"])
+            ),
+            "calls": sum(r["calls"] for r in runs),
+            "model_requests": sum(r["model_requests"] for r in runs),
+            "median_elapsed_ms": round(median(r["elapsed_ms"] for r in runs), 3),
+        }
+    return {
+        "mode": "local" if model else "rules",
+        "summary": summary,
+        "only_vote_correct": sum(
+            p["vote"]["correct"] and not p["council"]["correct"] for p in pairs
+        ),
+        "only_council_correct": sum(
+            p["council"]["correct"] and not p["vote"]["correct"] for p in pairs
+        ),
+        "pairs": pairs,
+    }
+
+
 def omission_probe(model: PilotModel | None = None) -> dict:
     """Compare full and incomplete planner memory on matched pairs of tasks."""
     trials = {"full": [], "omitted": []}
@@ -809,6 +859,8 @@ def _report(args):
     if args.repeat_council:
         return repeated_council(vary_wording=args.vary_wording)
     provider = PilotModel.configured("local" if args.local else "offline")
+    if args.matched_calls:
+        return matched_calls(provider)
     if args.omit_limit:
         return omission_probe(provider)
     if args.compare_arbiters:
@@ -844,6 +896,11 @@ def main(argv=None):
     )
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
+        "--matched-calls",
+        action="store_true",
+        help="Compare seven planner votes with a council (up to 112 requests with --local)",
+    )
+    options.add_argument(
         "--omit-limit",
         action="store_true",
         help="Withhold one measurement in matched planner tasks (32 requests with --local)",
@@ -876,14 +933,14 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if args.without_review_limits and (
-        not args.local or args.omit_limit or args.compare_arbiters
+        not args.local or args.omit_limit or args.compare_arbiters or args.matched_calls
     ):
         parser.diagnostic("--without-review-limits requires the paired --local experiment")
     if args.vary_wording and not args.repeat_council:
         parser.diagnostic("--vary-wording requires --repeat-council")
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.diagnostic("--measurements-first requires --local and --compare-arbiters")
-    if (args.compare_arbiters or args.omit_limit) and (
+    if (args.compare_arbiters or args.omit_limit or args.matched_calls) and (
         args.studio_depth or args.planner_depth or args.repeat_council or args.changing_limits
     ):
         parser.diagnostic("Offline sweeps run on their own")

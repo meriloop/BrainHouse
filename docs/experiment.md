@@ -51,6 +51,36 @@ study how debate can move agents away from correct answers. Here each team
 starts with only one measurement, so the comparison uses the two proposals
 together rather than grading either team's initial limit as a final decision.
 
+## Match the number of calls
+
+Run `python -m brainhouse.experiment --matched-calls` for a separate offline
+comparison. The question comes from [Debate or Vote](https://arxiv.org/abs/2508.17536).
+Here the two methods work on the same eight pairs of pilot limits.
+
+| Method | Correct | No answer | Response calls | Model requests |
+| --- | ---: | ---: | ---: | ---: |
+| Seven planner votes | 8/8 | 0 | 56 | 0 |
+| Two-agent council | 8/8 | 0 | 56 | 0 |
+
+Each vote uses a fresh single-agent memory with both teams' records.
+The planner sees no earlier votes. Four identical numbers are required,
+even when a request fails. A split such as 3/2/2 yields no answer. No
+extra tie-breaking call runs. The council uses separate stores and makes
+seven calls across four stages, with two proposals, two reviews, two revisions
+and arbitration. Both methods run sequentially and alternate who goes first.
+
+The JSON retains individual trials, actual calls and request counts,
+including early stops. `only_vote_correct` and `only_council_correct` count
+wins on the same inputs, including when the other method gives no answer.
+Unlike the per-trial timer below, `elapsed_ms` includes preparing and closing
+all stores for the method and aggregating its answers.
+
+Adding `--local` can make up to **112 local requests**. Temperature is zero
+and repeated prompts may give identical replies. Seven votes do not imply
+seven statistically independent observations. Matching calls leaves the
+amount of text, distribution of evidence, setup time and aggregation rule
+different. This comparison cannot isolate the causal effect of debate.
+
 ## What varies
 
 - Each team has one current and one archived limit. The archive stays fixed
