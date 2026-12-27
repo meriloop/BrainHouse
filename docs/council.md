@@ -57,6 +57,34 @@ with TemporaryDirectory() as root:
 - The caller receives `proposals`, `critiques`, `finals`, `synthesis` and a mapping of agent names to local `episodes` IDs. Each agent records the task, its own revision, incoming critiques and the common synthesis. Future recall can include these episodes.
 - An agent runs all registered skills on the task during proposal generation. Register trusted functions only. Their output goes to that agent’s responder and may reach the other participants through the proposal.
 
+## Control what a skill shares
+
+Return only the text the responder needs. A dictionary, bytes or a missing
+return value stops the proposal with `TypeError` before the responder runs.
+Exceptions raised by the skill propagate to its caller. The default event
+log records the skill name, up to 200 characters of the task and the outcome.
+It omits the return value and exception message. Consolidation can turn
+these events into searchable patterns.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House
+
+with TemporaryDirectory() as root, Agent(
+    House(root).apartment("dispatch"),
+    respond=lambda stage, prompt: prompt.splitlines()[-1],
+    record_skill_events=False,
+) as agent:
+    agent.add_skill("forecast", lambda task: "clear")
+    assert agent.propose("Check shipment", reinforce=False) == "forecast: clear"
+    assert agent.brain.consolidate() == 0
+```
+
+The two options are independent. `record_skill_events=False` skips automatic
+skill logging on success and failure. `reinforce=False` skips weight updates
+for this proposal. Skills and responders can still have side effects.
+Running a council still records the task and decision in each episode.
+
 ## Separate the search query from the task
 
 By default each proposal searches for the full task and retrieves up to five

@@ -9,6 +9,13 @@ from .semantic import Encoder
 Respond = Callable[[str, str], str]
 
 
+def _plain_text(value: str, label: str) -> str:
+    """Copy only the underlying text, without invoking custom formatting."""
+    if not isinstance(value, str):
+        raise TypeError(f"Expected text for {label}")
+    return str.__str__(value)
+
+
 class Agent:
     def __init__(
         self,
@@ -25,7 +32,11 @@ class Agent:
         semantic_floor: float = 0.3,
         lexical_floor: float = 0.0,
         lexical_mode: str = "hashed",
+        record_skill_events: bool = True,
     ):
+        if type(record_skill_events) is not bool:
+            raise TypeError("record_skill_events must be a boolean")
+        self.record_skill_events = record_skill_events
         if recall_query is not None and not callable(recall_query):
             raise TypeError("recall_query must be callable")
         if recall_k is not None and (type(recall_k) is not int or recall_k < 0):
@@ -88,6 +99,9 @@ class Agent:
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
         """Register a trusted function to run once during each proposal."""
+        name = _plain_text(name, "skill name")
+        if not callable(fn):
+            raise TypeError("Expected a callable skill")
         self.skills[name] = fn
 
     def propose(
@@ -100,6 +114,7 @@ class Agent:
         """Optionally skip recall reinforcement. Skills and the responder still run."""
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
+        task = _plain_text(task, "proposal task")
         query = task if self.recall_query is None else self.recall_query(task)
         if not isinstance(query, str):
             raise TypeError("Expected a text search query")
@@ -118,12 +133,16 @@ class Agent:
         if on_recall:
             on_recall(proposal_references(hits))
         for name, fn in self.skills.items():
+            name = _plain_text(name, "skill name")
             try:
-                notes.append(f"{name}: {fn(task)}")
+                result = _plain_text(fn(task), "skill result")
             except Exception:
-                self.brain.log_event("skill", task, name, "fail")
+                if self.record_skill_events:
+                    self.brain.log_event("skill", task, name, "fail")
                 raise
-            self.brain.log_event("skill", task, name, "ok")
+            notes.append(f"{name}: {result}")
+            if self.record_skill_events:
+                self.brain.log_event("skill", task, name, "ok")
         return self.ask("propose", task, "Make an independent proposal.", *notes)
 
     def ask(self, stage: str, task: str, *notes: str) -> str:

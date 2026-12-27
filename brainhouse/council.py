@@ -4,15 +4,8 @@ import inspect
 import json
 from collections.abc import Callable
 
-from .agent import Agent, Respond
+from .agent import Agent, Respond, _plain_text
 from .brain import proposal_references
-
-
-def _public_text(value: str, stage: str) -> str:
-    """Never forward a provider envelope or attributes attached to a string."""
-    if not isinstance(value, str):
-        raise TypeError(f"Expected text for council {stage}")
-    return str.__str__(value)
 
 
 def _accepts_keyword(method, name: str) -> bool:
@@ -36,8 +29,8 @@ def run_council(
     observe: Callable[[dict], None] | None = None,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
-    task = _public_text(task, "task")
-    members = tuple((_public_text(a.name, "participant"), a) for a in agents)
+    task = _plain_text(task, "council task")
+    members = tuple((_plain_text(a.name, "council participant"), a) for a in agents)
     if len(members) < 2 or len({name for name, _ in members}) != len(members):
         raise ValueError("provide at least two agents with distinct names")
     if any(a.respond is None for _, a in members):
@@ -73,7 +66,7 @@ def run_council(
             active = False
 
     for name, agent in members:
-        proposals[name] = _public_text(collect_proposal(name, agent), "propose")
+        proposals[name] = _plain_text(collect_proposal(name, agent), "council propose")
         emit("propose", agent=name, text=proposals[name])
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
     for name, critic in members:
@@ -82,7 +75,7 @@ def run_council(
                 review = critic.ask(
                     "critique", task, f"Identify a weakness in {author}'s proposal.", proposal
                 )
-                review = _public_text(review, "critique")
+                review = _plain_text(review, "council critique")
                 critiques[author].append(f"{name}: {review}")
                 emit("critique", agent=name, target=author, text=review)
 
@@ -95,12 +88,12 @@ def run_council(
             proposals[name],
             *critiques[name],
         )
-        finals[name] = _public_text(revision, "revise")
+        finals[name] = _plain_text(revision, "council revise")
         emit("revise", agent=name, text=finals[name])
     decision = arbitrate(
         "synthesize", f"{task}\nGive a decision and preserve dissent.\n" + json.dumps(finals)
     )
-    synthesis = _public_text(decision, "synthesize")
+    synthesis = _plain_text(decision, "council synthesize")
     emit("synthesize", text=synthesis)
     saved = {}
     for name, agent in members:

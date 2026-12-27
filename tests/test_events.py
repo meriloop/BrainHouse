@@ -8,6 +8,71 @@ import pytest
 from brainhouse import Agent, House, run_council
 
 
+@pytest.mark.parametrize("record", [False, True])
+@pytest.mark.parametrize("failure", ["object", "exception", "missing"])
+def test_skill_failures_stop_before_response(tmp_path, record, failure):
+    house = House(tmp_path)
+    events = []
+
+    def skill(task):
+        if failure == "exception":
+            raise RuntimeError("fixture-only")
+        if failure == "object":
+            return {"detail": "fixture-only"}
+        return None
+
+    def unexpected(*args):
+        pytest.fail("unexpected call after invalid skill output")
+
+    with (
+        Agent(house.apartment("east"), respond=unexpected, record_skill_events=record) as east,
+        Agent(house.apartment("west"), respond=unexpected) as west,
+    ):
+        east.add_skill("estimate", skill)
+        east.add_skill("later", unexpected)
+        error = RuntimeError if failure == "exception" else TypeError
+        with pytest.raises(error) as caught:
+            run_council("shipment", [east, west], arbitrate=unexpected, observe=events.append)
+        if failure != "exception":
+            assert str(caught.value) == "Expected text for skill result"
+        assert [e["stage"] for e in events] == ["task", "recall"]
+        assert "fixture-only" not in str(events)
+
+    with Agent(house.apartment("east")) as reopened:
+        db = reopened.brain.db
+        rows = db.execute("SELECT situation,action,outcome FROM events").fetchall()
+        assert rows == ([("shipment", "estimate", "fail")] if record else [])
+        assert reopened.brain.consolidate() == int(record)
+        assert "fixture-only" not in "\n".join(db.iterdump())
+
+
+def test_skill_text_and_optional_logging(tmp_path):
+    class Label(str):
+        def __format__(self, spec):
+            return "fixture-only"
+
+    home = House(tmp_path).apartment("east")
+    with pytest.raises(TypeError, match="record_skill_events"):
+        Agent(home, record_skill_events="false")
+    with Agent(home, respond=lambda s, p: p) as agent:
+        with pytest.raises(TypeError, match="skill name"):
+            agent.add_skill(42, lambda _: "ignored")
+        with pytest.raises(TypeError, match="callable"):
+            agent.add_skill("schedule", None)
+        agent.add_skill(Label("schedule"), lambda task: Label("ready"))
+        prompt = agent.propose("shipment")
+        assert prompt.endswith("schedule: ready")
+        assert agent.brain.consolidate() == 1
+        assert agent.brain.db.execute("SELECT outcome FROM events").fetchall() == [("ok",)]
+        stored = "\n".join(agent.brain.db.iterdump())
+        assert "fixture-only" not in stored and "ready" not in stored
+    with Agent(home, respond=lambda s, p: p, record_skill_events=False) as reader:
+        reader.add_skill("schedule", lambda task: "pending")
+        reader.brain.db.execute("PRAGMA query_only=ON")
+        assert reader.propose("shipment", reinforce=False).endswith("schedule: pending")
+        assert "\n".join(reader.brain.db.iterdump()) == stored
+
+
 def test_three_members_keep_all_local_sources_when_roster_changes(tmp_path):
     class Researcher(Agent):
         def propose(self, task, *, on_recall):

@@ -36,8 +36,10 @@ records. The search uses the current weights and skips the database updates.
 Normal proposals still reinforce their hits.
 
 For repeated comparisons, `agent.propose(task, reinforce=False)` skips that
-weight update. Skills, skill event logging, recall callbacks and the responder
-still run. Use a disposable store and a local responder for experiments.
+weight update. Skills, recall callbacks and the responder still run.
+Automatic skill logging is enabled by default. To skip it, see
+[Control what a skill shares](council.md#control-what-a-skill-shares).
+Use a disposable store and a local responder for experiments.
 
 ```python
 from tempfile import TemporaryDirectory
