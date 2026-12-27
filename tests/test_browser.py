@@ -590,6 +590,30 @@ def test_recorded_model_import_without_provider(studio_page):
         )
 
 
+def test_reopen_shorter_recordings_without_retaining_later_events(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    source = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    frames = json.loads(source.read_bytes())
+    for length in range(11, 0, -1):
+        prefix = frames[:length]
+        page.set_input_files(
+            "#file",
+            {
+                "name": "pilot.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(prefix).encode(),
+            },
+        )
+        expect(page.locator("#feed .entry")).to_have_count(length)
+        label = "Reconstructed" if length == 11 else "Reconstructed · partial"
+        expect(page.locator("#status")).to_have_text(label)
+        with page.expect_download() as download:
+            page.click("#save")
+        assert json.loads(download.value.path().read_bytes()) == prefix
+
+
 def test_resume_from_seek_and_preserve_reading_position(studio_page):
     from playwright.sync_api import expect
 

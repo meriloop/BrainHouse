@@ -108,6 +108,12 @@ sends the mode label and up to seven recorded numbers. No prompt, file path,
 provider configuration or arbitrary reply text is sent. Opening an export never
 calls a model.
 
+For schema 1, public counts appear at events 3, 5, 6, 7, 8, 9 and 10.
+When a model replay specifies a length, the server requires exactly the
+counts through that event. Both a ten-event decision and an eleven-event
+saved timeline use seven counts. Older clients can omit the length to
+reconstruct through the first missing reply.
+
 Reconstruction stops at the last recorded event. A recording ending at the
 decision can reopen without repeating the final episode writes. Reconstruction
 still needs working temporary storage to seed the agents and replay searches.

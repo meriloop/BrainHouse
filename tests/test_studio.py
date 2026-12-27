@@ -1,3 +1,4 @@
+import hashlib
 import json
 from http.client import HTTPConnection
 from pathlib import Path
@@ -149,6 +150,28 @@ def test_studio_loopback():
                 status, prefix = request("/reference", payload, **headers)
                 assert status == 200
                 assert json.loads(prefix) == events[:length]
+            counts = [12, 20, 14, 16, 14, 17, 14]
+            base = dict(support=12, servers=25, mode="local")
+            status, full = request(
+                "/reference", json.dumps(dict(base, counts=counts)), **headers
+            )
+            assert status == 200
+            original = json.loads(full)
+            assert len(original) == 11
+            for length, n in enumerate((0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 7), start=1):
+                for size in range(max(0, n - 1), min(7, n + 1) + 1):
+                    payload = json.dumps(dict(base, length=length, counts=counts[:size]))
+                    status, prefix = request("/reference", payload, **headers)
+                    if size == n:
+                        assert status == 200
+                        assert json.loads(prefix) == original[:length]
+                    else:
+                        assert status == 400
+            status, legacy = request(
+                "/reference", json.dumps(dict(base, counts=counts[:1])), **headers
+            )
+            assert status == 200
+            assert json.loads(legacy) == original[:4]
         finally:
             server.shutdown()
             thread.join()
@@ -174,6 +197,29 @@ def test_published_recording_matches_reconstructed_events():
     session(12, 25, events.append, model=RecordedModel("local", [12, 20, 14, 16, 14, 17, 14]))
     # JSON converts SQLite integer keys in the source maps to strings.
     assert json.loads(json.dumps(events)) == expected
+
+
+@pytest.mark.parametrize(
+    "mode,expected",
+    [
+        ("offline", "2a0b0ddcf10ab785836aaa03af1d9805a68df4a3bb0232a307b967c3d96380cc"),
+        ("local", "1df207e97b3f4c3a05b581aac2d8b824ab51c6fc0964a87f717b502d97080540"),
+        ("cloud", "08b2fe6c12f40b6d0157d53daadb43947a0870932d098b394f62036f381c4fa3"),
+    ],
+)
+def test_schema_one_compatibility(mode, expected):
+    """Pin the first offline and model Studio implementations, including graph snapshots."""
+    from brainhouse.session import RecordedModel
+
+    logs = []
+    for a, b in [(0, 999), (999, 0), (12, 25), (40, 25), (5, 5), (999, 999)]:
+        model = None if mode == "offline" else RecordedModel(mode, [12, 20, 14, 16, 14, 17, 14])
+        frames = []
+        session(a, b, frames.append, model=model)
+        logs.append(frames)
+    # Round-trip integer source IDs through JSON object keys before sorting.
+    wire = json.dumps(json.loads(json.dumps(logs)), sort_keys=True, separators=(",", ":"))
+    assert hashlib.sha256(wire.encode()).hexdigest() == expected
 
 
 def test_recording_reconstructs_every_prefix():
