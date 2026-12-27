@@ -1,5 +1,6 @@
 import json
 from http.client import HTTPConnection
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -158,6 +159,18 @@ def test_replay_numbers_are_bounded(bad):
         RecordedModel("local", bad)
     with pytest.raises(ValueError):
         RecordedModel("offline", [])
+
+
+def test_published_recording_matches_reconstructed_events():
+    """Check every public field without a browser, model or Git checkout."""
+    from brainhouse.session import RecordedModel
+
+    sample = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    expected = json.loads(sample.read_bytes())
+    events = []
+    session(12, 25, events.append, model=RecordedModel("local", [12, 20, 14, 16, 14, 17, 14]))
+    # JSON converts SQLite integer keys in the source maps to strings.
+    assert json.loads(json.dumps(events)) == expected
 
 
 def test_recording_reconstructs_every_prefix():
