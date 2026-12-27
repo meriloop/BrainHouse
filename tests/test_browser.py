@@ -323,6 +323,41 @@ def test_navigate_similarity_links_in_memory(studio_page):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def test_keyboard_run_and_replay_keep_controls_reachable(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    page.set_viewport_size({"width": 320, "height": 640})
+    run, stop, replay = (page.locator(selector) for selector in ("#run", "#stop", "#replay"))
+    status = page.locator("#status")
+    run.press("Enter")
+    expect(status).to_have_text("Running")
+    expect(stop).to_be_focused()
+    page.keyboard.press("Space")
+    expect(status).to_have_text("Stopped")
+    expect(run).to_be_focused()
+
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", recording)
+    expect(status).to_have_text("Reconstructed")
+    page.locator("#graph g").last.press("Enter")
+    expect(page.locator("#details")).to_contain_text("Council episode")
+    replay.press("Enter")
+    expect(replay).to_have_text("Pause")
+    expect(replay).to_be_focused()
+    expect(replay).to_be_in_viewport()
+    expect(page.locator("#graph .chosen")).to_have_attribute("data-id", "1")
+    page.keyboard.press("Space")
+    expect(status).to_have_text("Paused")
+    expect(replay).to_have_text("Resume")
+    expect(replay).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(status).to_have_text("Replay")
+    stop.press("Enter")
+    expect(replay).to_be_focused()
+    expect(status).to_have_text("Paused")
+
+
 def test_keyboard_graph_and_three_digit_limits_on_small_screens(studio_page):
     from playwright.sync_api import expect
 
@@ -576,7 +611,9 @@ def test_resume_from_seek_and_preserve_reading_position(studio_page):
     assert feed.evaluate("el => el.scrollTop") == 0
     page.click("#replay")
     expect(page.locator("#count")).to_have_text("9 / 11")
+    page.locator("#feed button").first.press("Enter")
     expect(page.locator("#status")).to_have_text("Replay ended")
+    expect(page.locator("#graph .chosen")).to_be_focused()
     expect(page.locator("#decision")).to_have_text("14")
     expect(page.locator("#replay")).to_have_text("Replay")
     page.click("#replay")

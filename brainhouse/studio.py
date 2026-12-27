@@ -30,6 +30,9 @@ class Studio(ThreadingHTTPServer):
         self.host = f"127.0.0.1:{self.server_port}"
         self.interval = interval
         self.busy = threading.Lock()
+        # Verification uses independent temporary stores and never calls the
+        # provider. It can start while a disconnected run is still closing.
+        self.verifying = threading.Lock()
         self.model = model
         self.mode = model.mode if model else "offline"
         self.run_path = "/run" if not model else "/run/" + model.mode
@@ -113,7 +116,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.send_error(400)
-        if not self.server.busy.acquire(blocking=False):
+        lock = self.server.verifying if self.path == "/reference" else self.server.busy
+        if not lock.acquire(blocking=False):
             return self.send_error(409)
         try:
             if self.path == "/reference":
@@ -162,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.publish({"stage": "error"})
         finally:
-            self.server.busy.release()
+            lock.release()
 
     def disconnected(self, timeout=0):
         # The request body is fully consumed and this server closes each connection.

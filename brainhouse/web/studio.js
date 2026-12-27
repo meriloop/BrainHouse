@@ -269,7 +269,13 @@ $("restore").onclick = () => {
   $("support").focus();
 };
 
+let returnFocus;
 function state(message,busy=false) {
+  const active = document.activeElement;
+  const replaying = message==="Replay";
+  if (message==="Connecting" || message==="Checking" || replaying) {
+    returnFocus = replaying ? $("replay") : message==="Checking" ? $("open") : $("run");
+  }
   $("status").textContent=message;
   const last = frames.at(-1)?.stage;
   $("partial").hidden = !last || last === "saved" || message === "Running";
@@ -277,9 +283,12 @@ function state(message,busy=false) {
     " · Partial · Save unconfirmed" : " · Partial";
   for(const id of ["run","support","servers","open","file","restore"]) $(id).disabled=busy;
   $("stop").disabled=!busy;
-  $("stop").textContent=message==="Replay" ? "Pause" : "Stop";
-  $("replay").textContent=!busy && cursor<frames.length ? "Resume" : "Replay";
-  for(const id of ["seek","replay","save"]) $(id).disabled=busy || !frames.length;
+  $("stop").textContent=replaying ? "Pause" : "Stop";
+  $("replay").textContent=replaying ? "Pause" : !busy && cursor<frames.length ? "Resume" : "Replay";
+  $("replay").disabled=(busy && !replaying) || !frames.length;
+  for(const id of ["seek","save"]) $(id).disabled=busy || !frames.length;
+  if (message==="Connecting" && $("controls").contains(active)) $("stop").focus();
+  if (!busy && active===$("stop")) returnFocus.focus();
 }
 
 $("controls").onsubmit=async e=>{
@@ -344,9 +353,14 @@ $("controls").onsubmit=async e=>{
   } catch(err) { state(err.name==="AbortError"?"Stopped":"Stream interrupted"); }
   finally { controller=null; }
 };
+function endReplay(message) {
+  clearInterval(timer);
+  timer = null;
+  state(message);
+}
 $("stop").onclick=()=>{
   if(controller) controller.abort();
-  else {clearInterval(timer); state("Paused");}
+  else endReplay("Paused");
 };
 $("seek").oninput=()=>{
   follow=true;
@@ -354,6 +368,7 @@ $("seek").oninput=()=>{
   state("Review");
 };
 $("replay").onclick=()=>{
+  if(timer) return endReplay("Paused");
   if(cursor===frames.length) {
     follow=true;
     render(1);
@@ -362,7 +377,7 @@ $("replay").onclick=()=>{
   if(frames.length===1) return state("Replay ended");
   timer=setInterval(()=>{
     render(cursor+1);
-    if(cursor===frames.length) {clearInterval(timer);state("Replay ended");}
+    if(cursor===frames.length) endReplay("Replay ended");
   },850);
 };
 $("agent").onchange=()=>{selected=1;draw();};

@@ -127,6 +127,9 @@ def test_studio_loopback():
                 assert request("/run", bad, **headers)[0] == 400
             with server.busy:
                 assert request("/run", body, **headers)[0] == 409
+                assert request("/reference", body, **headers)[0] == 200
+            with server.verifying:
+                assert request("/reference", body, **headers)[0] == 409
             status, stream = request("/run", body, **headers)
             assert status == 200
             events = [json.loads(line) for line in stream.splitlines()]

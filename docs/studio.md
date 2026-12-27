@@ -85,7 +85,10 @@ previous timeline, if any. Check the displayed limits before exporting.
 Studio omits local paths and database error text from the file.
 
 **Stop** disconnects the live stream. **Replay** starts the captured sequence
-from the beginning. During playback, choose **Pause** to inspect a record.
+from the beginning. The button beside the slider changes to **Pause** during
+playback. Press **Space** on it to pause and again to resume without scrolling
+back to the form. During a live run, keyboard focus moves from **Run council**
+to **Stop**. If you move to a graph node, it keeps focus as new events arrive.
 Use the slider to view the graph at an earlier event, then select **Resume**
 to continue from there. Move the slider to the last event to replay from the
 beginning. Scrolling up in the discussion keeps your place while events
@@ -153,7 +156,9 @@ the browser. A connection attempt already in progress may take time to finish.
 Studio checks for a disconnect both before connecting and again before sending
 the prompt. It also interrupts a pending response read. A provider may continue
 work on a request already received. A busy server leaves the previous timeline
-available for export. Recorded counts can be replayed and reopened offline.
+available for export. Studio allows one live run and one independent recording
+check at a time. You can reopen a file while a stopped run finishes closing.
+Recorded counts can be replayed and reopened offline.
 
 If **Model error** appears, check the stage and message below the timeline.
 A rejected request can indicate a configuration problem. An unavailable model
