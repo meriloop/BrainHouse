@@ -1,3 +1,4 @@
+import sqlite3
 from unittest.mock import Mock
 
 import pytest
@@ -454,6 +455,74 @@ def test_agreement_is_scored_separately_from_arbitration():
         "agree_wrong": 2,
         "disagree": 1,
     }
+
+
+@pytest.mark.parametrize("failed_member,committed", [("support", []), ("servers", ["support"])])
+@pytest.mark.parametrize("decision", [12, 14])
+def test_episode_failure_keeps_decision_without_retry(
+    monkeypatch, failed_member, committed, decision
+):
+    learn = Agent.learn
+    writes = []
+
+    def fail_write(agent, text, kind="fact", *, meta=None):
+        if agent.name == failed_member and kind == "episode":
+            agent.brain.db.execute("""CREATE TRIGGER fail BEFORE INSERT ON nodes
+                BEGIN SELECT RAISE(ABORT,'fixture-only'); END""")
+        result = learn(agent, text, kind, meta=meta)
+        if kind == "episode":
+            writes.append(agent.name)
+        return result
+
+    provider = Mock(mode="local")
+    provider.count.side_effect = [12, 20, 14, 16, 14, 17, decision] * 2
+    trial = Trial("council-memory", provider)
+    with monkeypatch.context() as patch:
+        patch.setattr(Agent, "learn", fail_write)
+        row = trial.run(12, 25)
+    assert writes == committed
+    assert row["answer"] == decision and row["capacity_delta"] == decision - 12
+    assert row["error"] == "storage" and row["episode_save"] == "unconfirmed"
+    assert "fixture-only" not in str(row)
+    assert provider.count.call_count == row["model_requests"] == 7
+    assert all(call["error"] is None for call in row["model_trace"])
+    assert row["time_to_answer_ms"] >= 0 and row["post_answer_ms"] >= 0
+    second = trial.run(12, 25)
+    assert second["episode_save"] == "confirmed" and second["error"] is None
+    assert provider.count.call_count == 14
+    summary = _summary([row, second])
+    assert summary["episode_saves"] == {"confirmed": 1, "unconfirmed": 1}
+    assert summary["errors"] == {"storage": 1}
+    assert summary["accuracy"] == summary["joint_accuracy"] == (1 if decision == 12 else 0)
+    assert summary["completed_accuracy"] == (0.5 if decision == 12 else 0)
+    assert summary["wrong_answers"] == summary["over_capacity"] == (0 if decision == 12 else 2)
+    assert summary["council_comparison"]["paired_decisions"] == 2
+
+
+def test_recall_failure_stops_before_inference_and_keeps_other_trials(monkeypatch):
+    recall = Agent.recall
+    fail = True
+
+    def interrupted(agent, *args, **kwargs):
+        nonlocal fail
+        if fail and agent.name == "support":
+            fail = False
+            raise sqlite3.OperationalError("fixture-only")
+        return recall(agent, *args, **kwargs)
+
+    monkeypatch.setattr(Agent, "recall", interrupted)
+    report = evaluate()
+    row = report["trials"]["council-context"][0]
+    assert row["error"] == "storage" and row["episode_save"] == "not_reached"
+    assert row["answer"] is None and row["time_to_answer_ms"] is None
+    assert row["calls"] == {} and row["model_requests"] == 0
+    assert "fixture-only" not in str(report)
+    summary = report["summary"]["council-context"]
+    assert summary["episode_saves"] == {"confirmed": 7, "not_reached": 1}
+    assert summary["accuracy"] == summary["completed_accuracy"] == 7 / 8
+    assert summary["wrong_answers"] == 0
+    assert report["paired_latency"]["council-context_minus_single-context"]["excluded"] == 1
+    assert report["summary"]["single-context"]["episode_saves"] == {"not_applicable": 8}
 
 
 def test_failed_review_preserves_attempts_only():

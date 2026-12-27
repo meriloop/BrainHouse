@@ -44,7 +44,7 @@ different comparisons. Both fields are null for a single planner.
   shared positions against the measured target. `disagree` counts different
   revisions. The arbiter can override even a unanimous pair.
 
-The full accuracy metric still counts aborted runs as failures. These paired
+The full accuracy metric counts attempts with no answer as failures. These paired
 counts describe observed answers. They cannot attribute a change to critique,
 revision or arbitration alone. [Wynn, Satija and Hadfield](https://arxiv.org/abs/2509.05396)
 study how debate can move agents away from correct answers. Here each team
@@ -73,7 +73,7 @@ together rather than grading either team's initial limit as a final decision.
   proposal prompt. Intended cross-review messages are outside that check.
 - The JSON includes every answer, expected value, typed error and per-stage
   callback count. Accuracy includes failures in the denominator. Wrong numeric
-  decisions and aborted runs have separate counters. Coverage counts delivered
+  decisions and execution errors can overlap. Coverage counts delivered
   evidence over all scheduled evidence, including skipped proposals after errors.
   Total latency includes retrieval and any episode writes. It excludes seeding,
   setup and cleanup.
@@ -93,15 +93,16 @@ council. The report splits the elapsed time into two intervals.
 - `time_to_answer_ms` ends when the planner or arbiter returns its reply.
   It includes retrieval, proposal work and any reviews, revisions and model
   calls. It measures the local experiment, without Studio animation delays.
-- `post_answer_ms` covers the remaining work through conversion to a number.
-  For the council this includes saving the episodes and building the result.
-  It is not a separate measurement of SQLite performance.
+- `post_answer_ms` covers the remaining work until the trial returns or
+  encounters an error. For the council this includes the episode writes and
+  result assembly. It is not a separate measurement of SQLite performance.
 
-`latency_ms` covers the full attempt, including failures. An aborted trial
-has null values for both intervals. The arm summary's `median_ms` uses all
+`latency_ms` covers the full attempt, including failures. A trial without
+an answer has null values for both intervals. The arm summary's `median_ms` uses all
 attempts. Each paired comparison instead subtracts times for the same limits
 first, then takes the median of those differences. `matched` counts pairs with
-two numeric answers, including wrong answers and zero. `excluded` counts
+two numeric answers, including wrong answers, zero and decisions with
+unconfirmed writes. A failed save can shorten the second interval. `excluded` counts
 pairs with a missing answer. With no matches the differences are null.
 Check those counts alongside accuracy and errors since slow failures can
 drop out of the paired comparison. Medians of intervals need not add up to
@@ -131,12 +132,32 @@ conditions scored 8/8 on both measures.
   accuracy is zero in the memory conditions. This is a controlled test fixture.
 - `capacity_delta` is the returned count minus the smaller limit. Positive
   values count toward `over_capacity`, negative values toward `under_capacity`.
-  An aborted run has a null delta and contributes to neither counter.
+  A trial without a number has a null delta and contributes to neither counter.
 
 [HotpotQA](https://arxiv.org/abs/1809.09600) and its
 [evaluation code](https://github.com/hotpotqa/hotpot/blob/master/hotpot_evaluate_v1.py)
 inspired the joint check. HotpotQA evaluates predicted supporting facts.
 BrainHouse checks the delivery of two known inputs before discussion.
+
+## Did the decision reach both stores?
+
+The paired experiment reports `episode_save` per trial and totals under
+`episode_saves`. A single planner has no episode write (`not_applicable`).
+A council that stops before arbitration returns a number shows `not_reached`.
+After a decision, both writes must return successfully for `confirmed`.
+An interrupted write leaves the save `unconfirmed`. One database might
+already contain the episode. These stores are temporary and the experiment
+does not retry calls or writes.
+
+If a SQLite operation or integrity check fails during the timed trial,
+`error` is `storage`. The report retains any numeric decision, including
+its capacity delta and latency. `accuracy` scores the number.
+`completed_accuracy` counts correct answers without an execution error,
+divided by all trials. For example, if both answers are correct but the
+second council fails to save, the two rates are 100% and 50%. A wrong
+answer followed by a failed save contributes to both `wrong_answers` and
+`errors.storage`. Setup, seeding and temporary directory cleanup occur
+outside this measurement and can still interrupt the experiment.
 
 ## What can one measurement explain?
 

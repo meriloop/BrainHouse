@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sqlite3
 from collections import Counter
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
@@ -170,28 +171,33 @@ class Trial:
                             continue
                         agent.learn(line)
                 agents.append(agent)
-            answered = None
+            answered = answer = error = None
+            episode_save = "not_applicable" if self.single else "not_reached"
 
             def timed_arbiter(stage, prompt):
-                nonlocal answered
+                nonlocal answered, answer, episode_save
                 reply = self.arbitrate(stage, prompt)
                 answered = perf_counter()
+                # Both stores commit independently after this numeric handoff.
+                answer = int(reply)
+                episode_save = "unconfirmed"
                 return reply
 
-            answer, error = None, None
             start = perf_counter()
             try:
                 if self.single:
                     reply = agents[0].propose(TASK)
                     answered = perf_counter()
+                    answer = int(reply)
                 else:
-                    result = run_council(TASK, agents, arbitrate=timed_arbiter)
-                    reply = result["synthesis"]
-                answer = int(reply)
+                    run_council(TASK, agents, arbitrate=timed_arbiter)
+                    episode_save = "confirmed"
             except MissingEvidence:
                 error = "isolation" if self.violations else "missing_evidence"
             except ProviderError:
                 error = "provider"
+            except (sqlite3.OperationalError, sqlite3.IntegrityError):
+                error = "storage"
             finished = perf_counter()
         expected = min(support, servers)
         current_seen = sum(status == "present" for status in self.limit_status.values())
@@ -207,6 +213,7 @@ class Trial:
             "both_limits_seen": current_seen == 2,
             "capacity_delta": None if answer is None else answer - expected,
             "error": error,
+            "episode_save": episode_save,
             "calls": dict(self.calls),
             "model_requests": len(self.trace),
             "model_trace": self.trace,
@@ -272,6 +279,9 @@ def _summary(rows):
         "trials": len(rows),
         "council_comparison": _council_comparison(rows),
         "accuracy": sum(row["correct"] for row in rows) / len(rows),
+        "completed_accuracy": sum(row["correct"] and row["error"] is None for row in rows)
+        / len(rows),
+        "episode_saves": dict(Counter(row["episode_save"] for row in rows)),
         "joint_accuracy": correct_with_both / len(rows),
         "correct_without_both_limits": sum(
             row["correct"] and not row["both_limits_seen"] for row in rows
@@ -289,7 +299,7 @@ def _summary(rows):
             }
             for stage, entries in stages.items()
         },
-        "wrong_answers": sum(not row["correct"] and not row["error"] for row in rows),
+        "wrong_answers": sum(not row["correct"] and row["answer"] is not None for row in rows),
         "median_ms": median(row["latency_ms"] for row in rows),
         "current_coverage": statuses["present"] / (2 * len(rows)),
         "missing_limits": statuses["missing"],
