@@ -1,0 +1,55 @@
+"""An agent owns one connection. The application supplies inference."""
+
+from __future__ import annotations
+from collections.abc import Callable
+from .brain import Brain
+from .house import Apartment
+
+Respond = Callable[[str, str], str]
+
+
+class Agent:
+    def __init__(
+        self, apartment: Apartment, persona: str = "", *, respond: Respond | None = None
+    ):
+        self.home = apartment
+        self.name = apartment.tenant_id
+        self.persona = persona
+        self.brain = Brain(apartment.brain_db)
+        self.respond = respond
+        self.skills: dict[str, Callable[[str], str]] = {}
+
+    def learn(self, text: str, kind: str = "fact") -> int:
+        return self.brain.add(text, kind)
+
+    def recall(self, query: str, k: int = 5) -> list[dict]:
+        return self.brain.recall(query, k)
+
+    def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
+        """Register a trusted function to run once during each proposal."""
+        self.skills[name] = fn
+
+    def propose(self, task: str) -> str:
+        notes = [hit["text"] for hit in self.recall(task)]
+        for name, fn in self.skills.items():
+            try:
+                notes.append(f"{name}: {fn(task)}")
+            except Exception:
+                self.brain.log_event("skill", task, name, "fail")
+                raise
+            self.brain.log_event("skill", task, name, "ok")
+        return self.ask("propose", task, "Make an independent proposal.", *notes)
+
+    def ask(self, stage: str, task: str, *notes: str) -> str:
+        if self.respond is None:
+            raise ValueError(f"{self.name} needs a response function")
+        return self.respond(stage, "\n".join([self.persona, task, *notes]))
+
+    def close(self) -> None:
+        self.brain.close()
+
+    def __enter__(self) -> Agent:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()

@@ -1,0 +1,85 @@
+![暮色中的山间小屋，两侧是独立书房，中间是共用会议室](docs/house.png)
+
+<h1 align="center">BrainHouse</h1>
+<p align="center">每个智能体用独立的 SQLite 数据库保存记忆，需要决策时再一起讨论。</p>
+<p align="center"><samp>Python 3.11+ &nbsp; / &nbsp; 仅依赖标准库 &nbsp; / &nbsp; MIT</samp></p>
+
+<p align="center"><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <strong>简体中文</strong></p>
+
+## 离线试用
+
+Alice 知道 Kestrel 的发布日期，Bob 知道 Merlin 的发布日期。他们能从自己的记忆中查到对方保存的日期吗？
+
+在仓库根目录下用 Python 3.11 或更高版本运行以下命令。示例使用临时数据库，无需 API 密钥。
+
+```sh
+python -m brainhouse
+```
+
+```text
+After reopening both databases
+Query      Alice   Bob
+Kestrel    hit     -
+Merlin     -       hit
+
+Council / scripted responses
+alice: Limit Tuesday to a pilot.
+bob: Keep the full release on Friday.
+decision: Pilot Tuesday. Full release Friday.
+```
+
+第一部分将数据写入两个 SQLite 文件，关闭并重新打开数据库，然后分别执行两次查询。第二部分用预设回答演示讨论流程。[查看示例源码](brainhouse/__main__.py)。
+
+## 修改一条记忆，观察决策如何变化
+
+一次试用可以邀请多少人？客服团队和服务器团队各自保存能支持的用户数量。两个智能体先独立提出名额，再根据对方的限制调整建议。
+
+```sh
+python -m brainhouse.pilot
+```
+
+```text
+Support 12 / Servers 25 -> Invite 12 users.
+Support 40 / Servers 25 -> Invite 25 users.
+```
+
+这个[示例](brainhouse/pilot.py)只使用 Python 规则，无需调用模型。修改任意一个输入值，就能看到哪一方的容量决定了最终名额。
+
+## 本地记忆
+
+要在其他项目中使用 BrainHouse，请在仓库根目录运行 `python -m pip install .`。每个智能体都有专属目录。重新使用相同的根目录和智能体 ID 即可读取之前的记忆。
+
+```python
+from brainhouse import Agent, House
+
+house = House("data")
+with Agent(house.apartment("alice")) as alice:
+    alice.learn("Kestrel launches on Tuesday.")
+
+with Agent(house.apartment("alice")) as alice:
+    print(alice.recall("Kestrel")[0]["text"])
+    # Kestrel launches on Tuesday.
+```
+
+## 共同决策
+
+为每个智能体提供一个函数，接收阶段名称和提示文本，返回一段文字。可以接入自己的模型客户端，也可以像示例一样使用预设回答。
+
+| 阶段 | 信息流向 |
+| --- | --- |
+| 提案 | 每个智能体收到任务、从自身记忆中检索到的内容和自己的工具输出。 |
+| 互评 | 每个智能体依次评估其他智能体的提案。 |
+| 修订 | 每位提案者收到自己的原始提案和其他参与者给出的反馈。 |
+| 汇总 | 仲裁者收到任务和修订后的提案。每个智能体将本轮讨论记录到自己的数据库中。 |
+
+三个智能体完成一轮讨论需要调用响应函数 **13 次**。[查看英文接口说明和示例](docs/council.md)。
+
+## 适用范围
+
+BrainHouse 是一个实验性 Python 库，适用于可信环境中的小型应用。检索时，系统对单词和相邻词对进行哈希计算，并扫描本地数据库中的记录。它可能漏掉同义表达，也可能返回无关结果。中文等没有空格分词的文本需要额外评估。
+
+**请使用新目录。** 当前版本的向量编码与早期原型不同，不会自动迁移已有向量。
+
+每个智能体只查询自己的数据库文件。拥有文件系统访问权限的代码仍可能读取其他文件，模型也可能在共享提案中透露本地信息。建议用虚构数据进行实验。
+
+[存储机制](docs/storage.md) · [开发指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)

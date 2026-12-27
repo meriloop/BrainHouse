@@ -1,0 +1,150 @@
+from contextlib import ExitStack
+import json
+import sqlite3
+import pytest
+from brainhouse import Agent, House, IsolationError, run_council
+from brainhouse.__main__ import demo
+
+
+@pytest.fixture
+def house(tmp_path):
+    return House(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name", ["", "a", "../bob", "a/b", "..", "two words", "aux", "com1", "a" * 42]
+)
+def test_reject_invalid_names(house, name):
+    with pytest.raises(IsolationError):
+        house.apartment(name)
+
+
+def test_paths(house):
+    apt = house.apartment("alice")
+    assert apt.skills_dir().is_dir()
+    with pytest.raises(IsolationError):
+        apt._path("../bob/brain.db")
+
+
+def test_reopen(house):
+    with Agent(house.apartment("alice")) as alice, Agent(house.apartment("bob")) as bob:
+        alice.learn("Kestrel launches on Tuesday.")
+        bob.learn("Merlin launches on Friday.")
+        assert alice.home.brain_db != bob.home.brain_db
+    assert house.tenants() == ["alice", "bob"]
+    with Agent(house.apartment("alice")) as alice, Agent(house.apartment("bob")) as bob:
+        assert alice.recall("Kestrel")[0]["text"] == "Kestrel launches on Tuesday."
+        assert bob.recall("Merlin")[0]["text"] == "Merlin launches on Friday."
+        assert not alice.recall("Merlin")
+        assert not bob.recall("Kestrel")
+    with pytest.raises(sqlite3.ProgrammingError):
+        alice.recall("Kestrel")
+
+
+def test_links_and_recall(house):
+    with Agent(house.apartment("alice")) as a:
+        a.learn("blue sky")
+        a.learn("blue sky", "note")
+        assert a.brain.stats()["edges"] == 1
+        assert not a.recall("blue", 0)
+        assert not a.brain.recall("blue", kinds=())
+        assert len(a.brain.recall("blue", kinds=("note",))) == 1
+        assert a.recall("blue", 1)[0]["kind"] == "note"
+        a.brain.decay(0.5)
+        assert a.recall("blue sky", 1)[0]["score"] < 1
+
+
+def test_shadow_link(house):
+    with Agent(house.apartment("alice")) as a:
+        a.learn("blue sky")
+        a.learn("blue")
+        assert a.brain.stats()["shadow_edges"] == 1
+        a.brain.decay()
+        assert a.brain.stats()["edges"] == 1
+
+
+def test_patterns(house):
+    with Agent(house.apartment("alice")) as a:
+        for outcome in ("ok", "ok", "fail", None):
+            a.brain.log_event("skill", "release", "schedule", outcome)
+        with pytest.raises(ValueError):
+            a.brain.sleep(-1)
+        assert a.brain.sleep()["new_patterns"] == 2
+        assert a.brain.consolidate() == 0
+        metadata = [json.loads(m) for (m,) in a.brain.db.execute("select meta from nodes")]
+        assert {m["outcome"]: m["evidence_n"] for m in metadata} == {"ok": 2, "fail": 1}
+
+
+def test_council(house):
+    calls = []
+
+    def responder(name):
+        def answer(stage, prompt):
+            calls.append((name, stage, prompt))
+            return f"{name}-{stage}"
+
+        return answer
+
+    with ExitStack() as stack:
+        agents = [
+            stack.enter_context(Agent(house.apartment(name), respond=responder(name)))
+            for name in ["alice", "bob", "eve"]
+        ]
+        agents[0].add_skill("forecast", lambda task: "sunny")
+        agents[0].learn("Launch planning")
+        result = run_council("Launch", agents, arbitrate=responder("judge"))
+        assert [stage for name, stage, prompt in calls] == ["propose"] * 3 + [
+            "critique"
+        ] * 6 + ["revise"] * 3 + ["synthesize"]
+        assert "sunny" in calls[0][2] and "Launch planning" in calls[0][2]
+        assert all("sunny" not in p and "Launch planning" not in p for _, _, p in calls[1:])
+        assert all("-propose" not in p for _, _, p in calls[:3])
+        assert result["synthesis"] == "judge-synthesize"
+        for a in agents:
+            assert len(result["critiques"][a.name]) == 2
+            episodes = a.brain.db.execute(
+                "select text from nodes where kind='episode'"
+            ).fetchall()
+            assert len(episodes) == 1
+            episode = json.loads(episodes[0][0])
+            assert episode["my_final"] == a.name + "-revise"
+            assert episode["critiques_received"] == result["critiques"][a.name]
+            assert all(a.name + "-critique" not in c for c in episode["critiques_received"])
+
+
+def test_invalid_council(house):
+    with Agent(house.apartment("alice")) as a, Agent(house.apartment("bob")) as b:
+        for members in [[], [a], [a, a], [a, b]]:
+            with pytest.raises(ValueError):
+                run_council("task", members, arbitrate=lambda *_: "unused")
+
+
+def test_failed_arbitration(house):
+    def fail(*args):
+        raise RuntimeError("cancelled")
+
+    with (
+        Agent(house.apartment("alice"), respond=lambda *_: "ok") as a,
+        Agent(house.apartment("bob"), respond=lambda *_: "ok") as b,
+    ):
+        with pytest.raises(RuntimeError, match="cancelled"):
+            run_council("task", [a, b], arbitrate=fail)
+        assert a.brain.stats()["nodes"] == b.brain.stats()["nodes"] == 0
+
+
+def test_cli(capsys):
+    demo()
+    result = capsys.readouterr().out
+    assert "Kestrel    hit     -" in result
+    assert "Merlin     -       hit" in result
+    assert "scripted" in result
+
+
+@pytest.mark.parametrize("support,servers", [(12, 25), (40, 25), (0, 10), (10, 10)])
+def test_pilot(support, servers):
+    from brainhouse.pilot import pilot
+
+    result = pilot(support, servers)
+    assert result["proposals"] == {"support": f"cap={support}", "servers": f"cap={servers}"}
+    assert set(result["finals"].values()) == {f"cap={min(support, servers)}"}
+    assert result["synthesis"] == f"Invite {min(support, servers)} users."
