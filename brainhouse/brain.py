@@ -172,6 +172,29 @@ class Brain:
         status = self._episode_status()
         return status.retired | status.dependent
 
+    def sources_current(self, ids: tuple[int, ...]) -> bool:
+        """Check local proposal IDs without reinforcing them or running a new search."""
+        if not isinstance(ids, tuple) or any(
+            type(n) is not int or not 0 < n < 2**63 for n in ids
+        ):
+            raise ValueError("Expected local source IDs")
+        if self.db.in_transaction:
+            raise RuntimeError("Cannot check current sources inside an open transaction")
+        if not ids:
+            return True
+        rows = self.db.execute(
+            """SELECT n.id, n.kind FROM json_each(?) AS refs
+               JOIN nodes AS n ON n.id=refs.value
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM fact_revisions WHERE previous_id=n.id
+               )""",
+            (json.dumps(ids),),
+        ).fetchall()
+        if len(rows) != len(ids):
+            return False
+        episodes = {nid for nid, kind in rows if kind == "episode"}
+        return not episodes or episodes.isdisjoint(self._outdated_episodes())
+
     def _episode_status(self) -> _EpisodeStatus:
         # total_changes tracks this connection. data_version tracks commits on
         # other connections. A transaction can have a private or older snapshot.

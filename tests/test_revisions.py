@@ -7,8 +7,155 @@ from contextlib import closing
 
 import pytest
 
-from brainhouse import Agent, House, run_council
+from brainhouse import Agent, House, StaleProposal, run_council
 from brainhouse.retrieval_probe import FACTS
+
+
+@pytest.mark.parametrize(
+    "change,last_stage,saves",
+    [
+        ("propose", "propose", 0),
+        ("critique", "critique", 0),
+        ("revise", "revise", 0),
+        ("arbiter", "revise", 0),
+        ("synthesize", "synthesize", 0),
+        ("first_save", "synthesize", 1),
+        ("last_save", "synthesize", 2),
+    ],
+)
+def test_current_sources_guard_at_stage_boundaries(tmp_path, change, last_stage, saves):
+    from uuid import uuid4
+
+    from brainhouse.pilot import Reviewer, decide
+
+    house = House(tmp_path)
+    events, receipts, decisions = [], {}, []
+    key = uuid4()
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as owner,
+        Agent(house.apartment("servers"), respond=Reviewer()) as peer,
+        Agent(owner.home) as writer,
+    ):
+        old = owner.learn("Pilot capacity: 12")
+        peer.learn("Pilot capacity: 25")
+
+        def update(stage):
+            if stage == change:
+                writer.correct_fact(old, "Pilot capacity: 3")
+
+        def observe(event):
+            events.append(event)
+            if event.get("agent", "support") == "support":
+                update(event["stage"])
+
+        def vote(stage, prompt):
+            decisions.append(decide(stage, prompt))
+            update("arbiter")
+            return decisions[-1]
+
+        def receipt(name, nid):
+            receipts[name] = nid
+            update("first_save" if name == "support" else "last_save")
+
+        with pytest.raises(StaleProposal):
+            run_council(
+                "Pilot capacity",
+                [owner, peer],
+                arbitrate=vote,
+                observe=observe,
+                on_episode=receipt,
+                round_id=key,
+                require_current_sources=True,
+            )
+        assert events[-1]["stage"] == last_stage
+        assert decisions == (
+            ["Invite 12 users."] if change == "arbiter" or last_stage == "synthesize" else []
+        )
+        assert len(receipts) == saves
+        for agent in (owner, peer):
+            assert agent.episode_for_round(key) == receipts.get(agent.name)
+            if agent.name in receipts:
+                assert agent.retire_episode(receipts[agent.name])
+        result = run_council(
+            "Pilot capacity",
+            [owner, peer],
+            arbitrate=decide,
+            require_current_sources=True,
+        )
+        assert result["synthesis"] == "Invite 3 users."
+
+
+def test_guard_follows_retired_ancestors_but_ignores_unrelated_writes(tmp_path):
+    house = House(tmp_path)
+
+    def reply(stage, prompt):
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=reply, recall_k=1) as a,
+        Agent(house.apartment("west"), respond=reply) as b,
+        Agent(a.home) as writer,
+    ):
+        source = a.learn("unrelated", "episode")
+        child = a.learn(
+            "pilot", "episode", meta={"proposal_sources": [{"id": source, "score": 1}]}
+        )
+        other = a.learn("separate")
+        refs = []
+
+        def observe(event):
+            if event["stage"] == "recall" and event["agent"] == "east":
+                refs.extend(hit["id"] for hit in event["hits"])
+                writer.correct_fact(other, "unrelated replacement")
+            if event["stage"] == "revise" and event["agent"] == "west":
+                writer.retire_episode(source)
+
+        with pytest.raises(StaleProposal):
+            run_council(
+                "pilot", [a, b], observe=observe, arbitrate=reply, require_current_sources=True
+            )
+        assert refs == [child]
+        assert a.read_episode(child)["has_replaced_source"]
+
+
+def test_current_sources_require_explicit_reports_and_valid_local_ids(tmp_path):
+    house = House(tmp_path)
+
+    def reply(stage, prompt):
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=reply) as a,
+        Agent(house.apartment("west"), respond=reply) as b,
+    ):
+
+        def guarded():
+            return run_council("pilot", [a, b], arbitrate=reply, require_current_sources=True)
+
+        a.propose = lambda task: "pilot"
+        with pytest.raises(TypeError, match="recall reports"):
+            guarded()
+        a.propose = lambda task, **options: "pilot"
+        with pytest.raises(StaleProposal, match="Missing"):
+            guarded()
+
+        def report(task, *, on_recall):
+            on_recall([{"id": 1, "score": 1}])
+            return "pilot"
+
+        a.propose = report
+        b.learn("pilot")
+        with pytest.raises(StaleProposal):
+            guarded()
+        a.learn("pilot")
+        assert a.brain.sources_current((1, 1))
+        with pytest.raises(ValueError):
+            a.brain.sources_current((True,))
+        a.brain.db.execute("BEGIN")
+        with pytest.raises(RuntimeError, match="open transaction"):
+            a.brain.sources_current((1,))
+        a.brain.db.rollback()
+        assert guarded()["synthesis"] == "pilot"
 
 
 def test_retire_only_the_selected_peers_copy_after_a_limit_changes(tmp_path):

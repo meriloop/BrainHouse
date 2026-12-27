@@ -57,6 +57,64 @@ with TemporaryDirectory() as root:
 - The caller receives `proposals`, `critiques`, `finals`, `synthesis` and a mapping of agent names to local `episodes` IDs. Each agent records the task, its own revision, incoming critiques and the common synthesis. Future recall can include these episodes.
 - An agent runs all registered skills on the task during proposal generation. Register trusted functions only. Their output goes to that agent’s responder and may reach the other participants through the proposal.
 
+## Changes during a discussion
+
+When another writer can correct facts during a round, pass
+`require_current_sources=True`. The council checks each participant's
+reported local IDs between stages, after arbitration, before each episode
+write and before the saved event. A missing record, a corrected fact or a
+retired episode stops the round with `StaleProposal`. This includes episodes
+that depend on withdrawn sources. Checks leave memory weights unchanged.
+The default preserves the original proposal snapshot without these checks.
+
+```python
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+from brainhouse import Agent, House, StaleProposal, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root:
+    house = House(root)
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as support,
+        Agent(house.apartment("servers"), respond=Reviewer()) as servers,
+        Agent(support.home) as writer,
+    ):
+        members = [support, servers]
+        old = support.learn("Pilot capacity: 12")
+        servers.learn("Pilot capacity: 25")
+        key = uuid4()
+
+        def update(event):
+            if event["stage"] == "propose" and event["agent"] == "support":
+                writer.correct_fact(old, "Pilot capacity: 3")
+
+        try:
+            run_council("Pilot capacity", members, arbitrate=decide, observe=update,
+                        round_id=key, require_current_sources=True)
+        except StaleProposal:
+            for agent in members:
+                receipt = agent.episode_for_round(key)
+                if receipt is not None:
+                    agent.retire_episode(receipt)
+            result = run_council("Pilot capacity", members, arbitrate=decide,
+                                 round_id=uuid4(), require_current_sources=True)
+            assert result["synthesis"] == "Invite 3 users."
+        else:
+            raise AssertionError("The original measurement was withdrawn")
+```
+
+This example retries a disposable offline council. Previous model calls,
+skill effects, published events and committed episodes can survive a failure.
+Treat the synthesis event as provisional until the call returns. Independent
+SQLite stores cannot provide an atomic check across participants. Coordinate
+writers externally if a change between checks would be unacceptable.
+
+An empty recall report is valid. The guard checks the records actually
+reported and cannot detect omitted evidence, skill changes or updates after
+the last check. Custom proposals must call `on_recall` even for an empty list.
+The built-in check requires a connection outside an open transaction.
+
 ## Control what a skill shares
 
 Return only the text the responder needs. A dictionary, bytes or a missing

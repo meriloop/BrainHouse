@@ -9,6 +9,10 @@ from .agent import Agent, RecallPolicy, Respond, _plain_text
 from .brain import proposal_references
 
 
+class StaleProposal(RuntimeError):
+    """A reported source was replaced, retired or could not be confirmed."""
+
+
 def _accepts_keyword(method, name: str) -> bool:
     """Check legacy overrides before invoking callbacks that may have side effects."""
     try:
@@ -31,6 +35,7 @@ def run_council(
     on_episode: Callable[[str, int], None] | None = None,
     round_id: UUID | None = None,
     recall_policy: RecallPolicy | None = None,
+    require_current_sources: bool = False,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
     if on_episode is not None and not callable(on_episode):
@@ -41,6 +46,14 @@ def run_council(
         raise ValueError("provide at least two agents with distinct names")
     if any(a.respond is None for _, a in members):
         raise ValueError("all council members need response functions")
+    if type(require_current_sources) is not bool:
+        raise TypeError("require_current_sources must be a boolean")
+    if require_current_sources and any(
+        not _accepts_keyword(a.propose, "on_recall")
+        or not callable(getattr(getattr(a, "brain", None), "sources_current", None))
+        for _, a in members
+    ):
+        raise TypeError("Checking sources requires recall reports and local source checks")
     proposal_options = {}
     if recall_policy is not None:
         if not isinstance(recall_policy, RecallPolicy):
@@ -69,6 +82,15 @@ def run_council(
     proposals = {}
     sources = {}
 
+    def check_sources():
+        if require_current_sources:
+            for name, agent in members:
+                if name not in sources:
+                    raise StaleProposal("Missing proposal recall report")
+                ids = tuple(ref["id"] for ref in sources[name])
+                if agent.brain.sources_current(ids) is not True:
+                    raise StaleProposal("Proposal sources could not be confirmed")
+
     def collect_proposal(name, agent):
         if not _accepts_keyword(agent.propose, "on_recall"):
             return agent.propose(task, **proposal_options)
@@ -89,6 +111,7 @@ def run_council(
     for name, agent in members:
         proposals[name] = _plain_text(collect_proposal(name, agent), "council propose")
         emit("propose", agent=name, text=proposals[name])
+    check_sources()
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
     for name, critic in members:
         for author, proposal in proposals.items():
@@ -100,6 +123,7 @@ def run_council(
                 critiques[author].append(f"{name}: {review}")
                 emit("critique", agent=name, target=author, text=review)
 
+    check_sources()
     finals = {}
     for name, agent in members:
         revision = agent.ask(
@@ -111,13 +135,16 @@ def run_council(
         )
         finals[name] = _plain_text(revision, "council revise")
         emit("revise", agent=name, text=finals[name])
+    check_sources()
     decision = arbitrate(
         "synthesize", f"{task}\nGive a decision and preserve dissent.\n" + json.dumps(finals)
     )
     synthesis = _plain_text(decision, "council synthesize")
+    check_sources()
     emit("synthesize", text=synthesis)
     saved = {}
     for name, agent in members:
+        check_sources()
         episode = {
             "task": task,
             "my_final": finals[name],
@@ -127,7 +154,7 @@ def run_council(
         text = json.dumps(episode, ensure_ascii=False)
         options = {}
         if name in sources and _accepts_keyword(agent.learn, "meta"):
-            options["meta"] = {"proposal_sources": sources[name]}
+            options["meta"] = {"proposal_sources": [ref.copy() for ref in sources[name]]}
         if round_id is not None:
             options["round_id"] = round_id
         saved[name] = agent.learn(text, kind="episode", **options)
@@ -137,6 +164,7 @@ def run_council(
             raise ValueError("Storage did not confirm the round")
         if on_episode is not None:
             on_episode(name, saved[name])
+    check_sources()
     emit("saved", episodes=saved.copy())
     return {
         "proposals": proposals,
