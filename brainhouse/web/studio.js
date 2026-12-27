@@ -24,6 +24,20 @@ function svg(tag, attrs, parent = $("graph")) {
   return el;
 }
 
+function sourceButton(agent, id, label = "#"+id) {
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.setAttribute("aria-label", label+" · "+agent+" · "+frames[0].sources[agent][id]);
+  button.onclick = () => {
+    $("agent").value = agent;
+    selected = id;
+    draw();
+    $("graph").querySelector(".chosen").focus({preventScroll:true});
+    $("details").scrollIntoView({block:"nearest"});
+  };
+  return button;
+}
+
 function draw(animate = false) {
   const focused = document.activeElement.closest("#graph g")?.dataset.id;
   $("graph").replaceChildren();
@@ -83,14 +97,7 @@ function draw(animate = false) {
         const trace = document.createElement("div");
         trace.append("Dotted · recalled before proposal: ");
         for (const source of hits) {
-          const button = document.createElement("button");
-          button.textContent = "#"+source.id;
-          button.onclick = () => {
-            selected = source.id;
-            draw();
-            $("graph").querySelector(".chosen").focus();
-          };
-          trace.append(button);
+          trace.append(sourceButton(name,source.id));
         }
         $("details").append(trace);
       } else {
@@ -152,9 +159,20 @@ function render(n) {
     const row=document.createElement("div"), title=document.createElement("small");
     row.className="entry";
     title.textContent=[labels[e.stage],e.agent,e.target && "→ "+e.target].filter(Boolean).join("  ").toUpperCase();
-    const text=e.stage==="recall" ? "Retrieved "+e.hits.map(h=>"#"+h.id).join(", ") :
-      e.stage==="saved" ? "Episode stored in each agent’s memory." : e.text.replace(/ cap=\d+$/, "");
-    row.append(title,document.createElement("br"),text);
+    row.append(title,document.createElement("br"));
+    if (e.stage==="recall") {
+      row.append("Retrieved ", ...e.hits.map(hit => sourceButton(e.agent,hit.id)));
+    } else {
+      row.append(e.stage==="saved" ? "Episode stored in each agent’s memory." :
+        e.text.replace(/ cap=\d+$/, ""));
+    }
+    if (e.stage==="synthesize") {
+      // In pilot schema 1, each agent's first node is its measured capacity.
+      const limits = frames[0].limits;
+      row.append(document.createElement("br"), "Measured limits ",
+        sourceButton("support",1,"Support "+limits.support),
+        sourceButton("servers",1,"Servers "+limits.servers));
+    }
     feed.append(row);
   }
   if(follow || n<=1 || !controller) feed.scrollTop=feed.scrollHeight;

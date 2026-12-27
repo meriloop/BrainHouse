@@ -12,10 +12,14 @@ to the IPv4 loopback address and accepts one pilot at a time.
 2. Switch between agents. Each has its own temporary SQLite store. A record ID is
    meaningful only within that agent. Select a circle to see its source and energy.
    Dashed edges mark tentative similarity. Gold marks the latest recall for that agent.
-3. Select **Decision** after the final save. Its buttons revisit the records recalled
+3. Select a numbered button in a **Recall** entry to open that agent's record.
+   Under the council's decision, **Measured limits** links to the two original
+   capacity records, even if a model proposed a different number. Editing the
+   next run's inputs leaves these links unchanged.
+4. Select the **Decision** node after the final save. Its buttons revisit the records recalled
    before the proposal. Retrieval alone does not establish that a record influenced
    the outcome. The offline rules use the numeric capacity record.
-4. Raise Support to 40 and run again. The binding constraint moves to Servers.
+5. Raise Support to 40 and run again. The binding constraint moves to Servers.
    Each run starts from a fresh pair of stores. The delay between events is for reading,
    so the timeline does not measure inference latency.
 
