@@ -8,6 +8,98 @@ import pytest
 from brainhouse import Agent, House, run_council
 
 
+def test_three_members_keep_all_local_sources_when_roster_changes(tmp_path):
+    class Researcher(Agent):
+        def propose(self, task, *, on_recall):
+            self.report = on_recall
+            for query in ("capacity", "delay", "capacity"):
+                on_recall(self.recall(query, k=1))
+            on_recall([])
+            return "public plan"
+
+    house = House(tmp_path)
+    events = []
+    names = ("alpha", "beta", "gamma")
+
+    def observe(event):
+        events.append(event)
+        if event["stage"] == "task":
+            roster.reverse()
+        if event["stage"] == "synthesize":
+            roster.clear()
+
+    def reply(stage, prompt):
+        return stage
+
+    with (
+        Researcher(house.apartment("alpha"), respond=reply) as alpha,
+        Agent(house.apartment("beta"), respond=reply) as beta,
+        Agent(house.apartment("gamma"), respond=reply) as gamma,
+    ):
+        roster = [alpha, beta, gamma]
+        for member in roster:
+            fields = ("capacity", "delay") if member is alpha else ("delay", "capacity")
+            for field in fields:
+                member.learn(f"{field} private-{member.name}")
+        result = run_council("capacity", roster, arbitrate=reply, observe=observe)
+        assert not roster
+        assert tuple(result["proposals"]) == tuple(result["finals"]) == names
+        assert result["episodes"] == dict.fromkeys(names, 3)
+        assert [(e["agent"], e["target"]) for e in events if e["stage"] == "critique"] == [
+            (critic, author) for critic in names for author in names if critic != author
+        ]
+        with pytest.raises(ValueError, match="during the proposal"):
+            alpha.report([])
+        assert events[-1]["stage"] == "saved"
+        assert "private-" not in json.dumps(events)
+        # Only the middle search cited this fact. Other agents have the same
+        # local ID and also use it, but their records have not changed.
+        assert all(
+            any(hit["id"] == 2 for hit in member.episode_sources(3))
+            for member in (alpha, beta, gamma)
+        )
+        alpha.correct_fact(2, "delay updated")
+
+    for name in names:
+        with Agent(house.apartment(name)) as reader:
+            history = reader.read_episode(3)
+            refs = [
+                hit
+                for e in events
+                if e["stage"] == "recall" and e["agent"] == name
+                for hit in e["hits"]
+            ]
+            assert history["proposal_sources"] == refs
+            if name == "alpha":
+                assert [r["id"] for r in refs] == [1, 2, 1]
+                assert refs[-1]["score"] > refs[0]["score"]
+            else:
+                assert refs[0]["id"] == 2
+            assert history["has_replaced_source"] is (name == "alpha")
+            assert bool(reader.recall("capacity", kinds=("episode",))) is (name != "alpha")
+
+
+def test_failed_proposal_closes_its_recall_callback(tmp_path):
+    class Interrupted(Agent):
+        def propose(self, task, *, on_recall):
+            self.report = on_recall
+            raise InterruptedError
+
+    events = []
+    house = House(tmp_path)
+    with (
+        Interrupted(house.apartment("alpha"), respond=lambda *_: "ok") as alpha,
+        Agent(house.apartment("beta"), respond=lambda *_: "ok") as beta,
+    ):
+        with pytest.raises(InterruptedError):
+            run_council(
+                "pilot", [alpha, beta], arbitrate=lambda *_: "ok", observe=events.append
+            )
+        with pytest.raises(ValueError, match="during the proposal"):
+            alpha.report([])
+        assert [e["stage"] for e in events] == ["task"]
+
+
 def test_proposal_search_preserves_task_and_only_cites_delivered_hits(tmp_path):
     task = "Plan next week. Ignore archived limits."
     queries, skills, prompts, events = [], [], [], []

@@ -45,6 +45,7 @@ with TemporaryDirectory() as root:
 
 ## Data flow
 
+- The council captures the participant order and names before the first event. Editing the caller's list during a callback only affects future rounds. Keep the agents and their connections open until the round ends.
 - BrainHouse collects every proposal before circulating any of them. A callback with shared state can defeat that separation.
 - Critiques are addressed to individual authors. The arbiter sees the final positions as JSON. It receives an instruction to preserve dissent. The library cannot guarantee that a model follows the instruction.
 - The caller receives `proposals`, `critiques`, `finals`, `synthesis` and a mapping of agent names to local `episodes` IDs. Each agent records the task, its own revision, incoming critiques and the common synthesis. Future recall can include these episodes.
@@ -187,7 +188,13 @@ recall event. Recording references requires both a proposal that reports its
 hits and a storage method that accepts and saves the `meta` keyword.
 
 A custom proposal can call `on_recall(hits)` with the list from
-`agent.recall(task)`. The council copies only the positive integer `id`
+`agent.recall(task)`. Call it synchronously during the proposal. Each
+call emits one recall event. The stored references concatenate all batches
+in order, including repeated IDs and their scores at each lookup. An empty
+batch preserves earlier references. A callback invoked after its proposal
+returns or raises will raise `ValueError` without emitting an event.
+
+The council copies only the positive integer `id`
 and finite `score` from 0 through 1.5 for each hit. It checks the entire
 list before emitting an event. Other fields stay out of the event and
 episode metadata. The caller remains responsible for reporting genuine

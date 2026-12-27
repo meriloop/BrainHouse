@@ -3,7 +3,6 @@
 import inspect
 import json
 from collections.abc import Callable
-from functools import partial
 
 from .agent import Agent, Respond
 from .brain import proposal_references
@@ -30,9 +29,10 @@ def run_council(
     observe: Callable[[dict], None] | None = None,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
-    if len(agents) < 2 or len({a.name for a in agents}) != len(agents):
+    members = tuple((a.name, a) for a in agents)
+    if len(members) < 2 or len({name for name, _ in members}) != len(members):
         raise ValueError("provide at least two agents with distinct names")
-    if any(a.respond is None for a in agents):
+    if any(a.respond is None for _, a in members):
         raise ValueError("all council members need response functions")
 
     sequence = 0
@@ -47,59 +47,66 @@ def run_council(
     proposals = {}
     sources = {}
 
-    def record_recall(name, hits):
-        # Custom agents may supply full records or reuse their list after returning.
-        refs = proposal_references(hits)
-        sources[name] = refs
-        emit("recall", agent=name, hits=[ref.copy() for ref in refs])
+    def collect_proposal(name, agent):
+        if not _accepts_keyword(agent.propose, "on_recall"):
+            return agent.propose(task)
 
-    for a in agents:
-        if _accepts_keyword(a.propose, "on_recall"):
-            answer = a.propose(task, on_recall=partial(record_recall, a.name))
-        else:
-            answer = a.propose(task)
-        proposals[a.name] = answer
-        emit("propose", agent=a.name, text=answer)
+        def record_recall(hits):
+            if not active:
+                raise ValueError("Recall reports must arrive during the proposal")
+            refs = proposal_references(hits)
+            sources.setdefault(name, []).extend(refs)
+            emit("recall", agent=name, hits=[ref.copy() for ref in refs])
+
+        active = True
+        try:
+            return agent.propose(task, on_recall=record_recall)
+        finally:
+            active = False
+
+    for name, agent in members:
+        proposals[name] = collect_proposal(name, agent)
+        emit("propose", agent=name, text=proposals[name])
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
-    for critic in agents:
+    for name, critic in members:
         for author, proposal in proposals.items():
-            if author != critic.name:
+            if author != name:
                 review = critic.ask(
                     "critique", task, f"Identify a weakness in {author}'s proposal.", proposal
                 )
-                critiques[author].append(f"{critic.name}: {review}")
-                emit("critique", agent=critic.name, target=author, text=review)
+                critiques[author].append(f"{name}: {review}")
+                emit("critique", agent=name, target=author, text=review)
 
     finals = {}
-    for a in agents:
-        finals[a.name] = a.ask(
+    for name, agent in members:
+        finals[name] = agent.ask(
             "revise",
             task,
             "Revise your proposal and explain what changed.",
-            proposals[a.name],
-            *critiques[a.name],
+            proposals[name],
+            *critiques[name],
         )
-        emit("revise", agent=a.name, text=finals[a.name])
+        emit("revise", agent=name, text=finals[name])
     synthesis = arbitrate(
         "synthesize", f"{task}\nGive a decision and preserve dissent.\n" + json.dumps(finals)
     )
     emit("synthesize", text=synthesis)
     saved = {}
-    for a in agents:
+    for name, agent in members:
         episode = {
             "task": task,
-            "my_final": finals[a.name],
-            "critiques_received": critiques[a.name],
+            "my_final": finals[name],
+            "critiques_received": critiques[name],
             "synthesis": synthesis,
         }
         text = json.dumps(episode, ensure_ascii=False)
-        if a.name in sources and _accepts_keyword(a.learn, "meta"):
-            saved[a.name] = a.learn(
-                text, kind="episode", meta={"proposal_sources": sources[a.name]}
+        if name in sources and _accepts_keyword(agent.learn, "meta"):
+            saved[name] = agent.learn(
+                text, kind="episode", meta={"proposal_sources": sources[name]}
             )
         else:
-            saved[a.name] = a.learn(text, kind="episode")
-        if type(saved[a.name]) is not int or not 0 < saved[a.name] < 2**63:
+            saved[name] = agent.learn(text, kind="episode")
+        if type(saved[name]) is not int or not 0 < saved[name] < 2**63:
             raise ValueError("Expected a local episode ID from storage")
     emit("saved", episodes=saved.copy())
     return {
