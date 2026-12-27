@@ -839,35 +839,67 @@ def _reconstruct(path: Path):
     return replay, limits, counts
 
 
-def compare_arbiters(path: Path, model: PilotModel | None = None, *, measurements_first=False):
-    """Score two fresh decisions on the same regenerated public revisions."""
+def _arbitration_plan(replay, measurements_first, check_order):
+    prompt = replay.revisions_prompt
+    swapped = prompt
+    variants = ["revisions_only", "with_measurements"]
+    if measurements_first:
+        variants.reverse()
+    if not check_order:
+        plan = [(variant, False) for variant in variants]
+    else:
+        # Vary only the JSON member order. Each variant starts with a different team.
+        header, _, body = prompt.rpartition("\n")
+        revisions = json.loads(body)
+        if list(revisions) != ["support", "servers"]:
+            raise ValueError("Expected the Studio revision order")
+        swapped = header + "\n" + json.dumps(dict(reversed(revisions.items())))
+        first, second = variants
+        plan = [(first, False), (second, True), (second, False), (first, True)]
+    for variant, reverse in plan:
+        text = swapped if reverse else prompt
+        if variant == "with_measurements":
+            text = decision_prompt(text, replay.measurements)
+        yield variant, "servers" if reverse else "support", text
+
+
+def compare_arbiters(
+    path: Path, model: PilotModel | None = None, *, measurements_first=False, check_order=False
+):
+    """Compare arbitration prompts using the same verified public revisions."""
     if model is not None and model.mode != "local":
         raise ValueError("Only a local provider can compare arbiters")
+    if type(check_order) is not bool or (check_order and model is None):
+        raise ValueError("Order comparison requires a local provider")
     replay, limits, counts = _reconstruct(path)
     expected = min(limits.values())
-    prompts = {
-        "revisions_only": replay.revisions_prompt,
-        "with_measurements": decision_prompt(replay.revisions_prompt, replay.measurements),
-    }
     attempts = []
+    changes = {}
     if model is not None:
-        for variant in reversed(prompts) if measurements_first else prompts:
-            recorder = _RecordedModel(model, "arbiter", attempts)
+        recorder = _RecordedModel(model, "arbiter", attempts)
+        for variant, team, prompt in _arbitration_plan(replay, measurements_first, check_order):
             try:
-                recorder.count("synthesize", prompts[variant])
+                recorder.count("synthesize", prompt)
             except ProviderError:
-                pass  # The trace keeps the failed attempt. Still try the other variant.
+                pass  # Keep failures and continue the fixed plan without retries.
             entry = attempts[-1]
             count = entry["count"]
             entry.update(
                 variant=variant, capacity_delta=None if count is None else count - expected
             )
+            if check_order:
+                entry["first_revision"] = team
+        if check_order:
+            for variant in ("revisions_only", "with_measurements"):
+                pair = [e["count"] for e in attempts if e["variant"] == variant]
+                changes[variant] = None if None in pair else pair[0] != pair[1]
     return {
         "mode": "local" if model is not None else "offline",
         "limits": limits,
         "measurements": replay.measurements,
         "revisions": {"support": counts[4], "servers": counts[5]},
         "recorded_answer": counts[6],
+        **({"answers_differ": changes} if check_order else {}),
         "expected": expected,
         "model_requests": len(attempts),
         "attempts": attempts,
@@ -1109,7 +1141,10 @@ def _report(args):
         return omission_probe(provider, allow_abstention=args.allow_abstention)
     if args.compare_arbiters:
         return compare_arbiters(
-            args.compare_arbiters, provider, measurements_first=args.measurements_first
+            args.compare_arbiters,
+            provider,
+            measurements_first=args.measurements_first,
+            check_order=args.check_order,
         )
     return evaluate(
         provider,
@@ -1173,7 +1208,12 @@ def main(argv=None):
     parser.add_argument(
         "--measurements-first",
         action="store_true",
-        help="Reverse the two local arbitration requests",
+        help="Start local arbitration with the measured variant",
+    )
+    parser.add_argument(
+        "--check-order",
+        action="store_true",
+        help="Compare both revision orders (four local arbitration requests total)",
     )
     parser.add_argument(
         "--vary-wording",
@@ -1189,6 +1229,8 @@ def main(argv=None):
         parser.diagnostic("--without-review-limits requires the paired --local experiment")
     if args.vary_wording and not args.repeat_council:
         parser.diagnostic("--vary-wording requires --repeat-council")
+    if args.check_order and not (args.compare_arbiters and args.local):
+        parser.diagnostic("--check-order requires --local and --compare-arbiters")
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.diagnostic("--measurements-first requires --local and --compare-arbiters")
     if (args.compare_arbiters or args.omit_limit or args.matched_calls) and (

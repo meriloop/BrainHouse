@@ -149,4 +149,79 @@ def test_mismatched_or_incomplete_recordings_make_no_requests(tmp_path):
         file.write_bytes(invalid)
         with pytest.raises(ValueError, match="complete, matching"):
             compare_arbiters(file, provider)
+        with pytest.raises(ValueError, match="complete, matching"):
+            compare_arbiters(file, provider, check_order=True)
     provider.count.assert_not_called()
+
+
+@pytest.mark.parametrize("measured_first", [True, False])
+def test_order_check_changes_only_revision_order(endpoint, monkeypatch, capsys, measured_first):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    endpoint.replies = ['{"count":14}', '{"count":12}', '{"count":12}', '{"count":17}']
+    flags = ["--measurements-first"] if measured_first else []
+    main(["--local", "--compare-arbiters", str(SAMPLE), "--check-order", *flags])
+    report = json.loads(capsys.readouterr().out)
+    assert report["model_requests"] == len(endpoint.calls) == 4
+    first, second = "revisions_only", "with_measurements"
+    if measured_first:
+        first, second = second, first
+    attempts = report["attempts"]
+    assert [a["variant"] for a in attempts] == [first, second, second, first]
+    assert report["answers_differ"] == {first: True, second: False}
+    assert [a["capacity_delta"] for a in attempts] == [2, 0, 0, 5]
+    assert [a["first_revision"] for a in attempts] == ["support", "servers"] * 2
+    normalized = []
+    for entry, (_, _, body) in zip(attempts, endpoint.calls, strict=True):
+        system, user = body["messages"]
+        lines = user["content"].splitlines()
+        revisions = json.loads(lines[2])
+        assert next(iter(revisions)) == entry["first_revision"]
+        assert "14 invitations" in revisions["support"]
+        assert "17 invitations" in revisions["servers"]
+        if entry["variant"] == "with_measurements":
+            assert lines[4:] == ["support: 12", "servers: 25"]
+        else:
+            assert len(lines) == 3
+        normalized.append((system, lines[:2], revisions))
+    assert all(item == normalized[0] for item in normalized)
+    assert endpoint.origin not in str(report) and "invitations" not in str(report)
+
+
+def test_order_check_never_scores_a_failed_pair_as_equal(endpoint):
+    model = PilotModel("local", endpoint.origin, "fixture")
+    endpoint.replies = ["discard-me", '{"count":0}', '{"count":0}', '{"count":14}']
+    report = compare_arbiters(SAMPLE, model, check_order=True)
+    assert report["answers_differ"] == {"revisions_only": None, "with_measurements": False}
+    assert len(endpoint.calls) == 4
+    assert report["attempts"][0]["error"] == "invalid"
+    assert "discard-me" not in str(report)
+
+
+@pytest.mark.parametrize("args", [[], ["--local"], ["--compare-arbiters", str(SAMPLE)]])
+def test_order_check_requires_explicit_local_comparison(args, monkeypatch):
+    configured = Mock()
+    monkeypatch.setattr(PilotModel, "configured", configured)
+    with pytest.raises(SystemExit) as error:
+        main(["--check-order", *args])
+    assert error.value.code == 2
+    configured.assert_not_called()
+
+
+@pytest.mark.parametrize("arm", ["council-memory", "council-context"])
+def test_offline_council_is_stable_when_speakers_swap(arm, monkeypatch):
+    from brainhouse.experiment import CASES, Trial
+
+    for limits in CASES:
+        trial = Trial(arm, None)
+        normal = trial.run(*limits)
+        prepare = trial._prepare
+        with monkeypatch.context() as patch:
+            patch.setattr(trial, "_prepare", lambda *args, build=prepare: build(*args)[::-1])
+            swapped = trial.run(*limits)
+        assert normal["error"] is swapped["error"] is None
+        for stage in ("propose", "revise"):
+            assert list(normal["positions"][stage]) == ["support", "servers"]
+            assert list(swapped["positions"][stage]) == ["servers", "support"]
+        assert normal["positions"] == swapped["positions"]
+        assert normal["answer"] == swapped["answer"] == min(limits)

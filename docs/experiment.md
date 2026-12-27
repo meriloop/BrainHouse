@@ -756,6 +756,39 @@ The other request is still attempted. To check for order effects, repeat with
 `--measurements-first` for two more calls in reverse order. Keep the model and
 runtime fixed. A single pair cannot establish a general accuracy improvement.
 
+### Does the order of revised positions matter?
+
+The offline regression test reverses the two speakers for each of the eight
+cases with memory and again with direct context. The proposals, revisions
+and decisions were identical by team in all 16 pairs. The offline arbiter
+takes the minimum, which is insensitive to ordering.
+
+For a local model, hold the public discussion fixed and change only the
+presentation of the two revisions to the arbiter. The following command
+makes **four local requests in total** after verification.
+
+```sh
+python -m brainhouse.experiment --local --compare-arbiters docs/pilot-over-capacity.json --check-order
+```
+
+| Request | Information | First revision |
+| --- | --- | --- |
+| 1 | Revisions only | Support |
+| 2 | Revisions and measurements | Servers |
+| 3 | Revisions and measurements | Support |
+| 4 | Revisions only | Servers |
+
+Team labels stay attached to their own counts. The measurement lines
+always list Support first. `--measurements-first` exchanges the information
+conditions in the table while preserving the order of the first speakers.
+The original recording is unchanged.
+
+Inspect `first_revision` in each attempt and `answers_differ` for each
+information condition. A null comparison means at least one request failed.
+Equal answers can both be wrong. Compare each `capacity_delta` with zero.
+A difference on one pair could also reflect variation between repeated
+calls. The experiment does not infer a position preference from one run.
+
 ## Retrieval results
 
 A separate offline run of the [retrieval probe](storage.md#reproduce-the-retrieval-probe)
