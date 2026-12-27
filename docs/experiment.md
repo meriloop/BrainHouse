@@ -1,0 +1,64 @@
+# Paired decision experiment
+
+Run `python -m brainhouse.experiment` for the offline JSON report. The command
+uses temporary databases, fixed inputs and no provider. Each of eight pairs of
+limits appears in every condition. The starting condition rotates across pairs.
+The suite covers ties, zero capacity, both possible bottlenecks and the maximum
+allowed count. The target is the largest invitation count within both limits.
+
+## Offline result
+
+| Decision process | Source | Correct | Current records delivered | Response calls | Model requests |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Single | Direct | 8/8 | 16/16 | 8 | 0 |
+| Single | Memory | 8/8 | 16/16 | 8 | 0 |
+| Council | Direct | 8/8 | 16/16 | 56 | 0 |
+| Council | Memory | 8/8 | 16/16 | 56 | 0 |
+
+The small rule-based task showed **zero accuracy improvement** from either
+retrieval or deliberation. All four inputs per case fit in the retrieval window.
+The council made seven times as many response calls. Both council conditions
+passed 16 checks each for accidental sharing before proposals. This does not
+establish a privacy boundary against code or a model provider with access to
+both agents. These results measure program behavior on synthetic data.
+
+## What varies
+
+- Each team has one current and one archived limit. The archived value is a
+  deterministic distractor. A single planner sees both teams' records together.
+  Council members see their own records in the first round. Reviews, revisions
+  and arbitration use the standard [council protocol](council.md).
+- Direct runs append the assigned records to a proposal with no stored facts.
+  Memory runs seed the same records and use actual lexical recall. Both paths
+  sort delivered records before inference to control for position. Missing
+  records stay missing. Context runs still use the ordinary agent lifecycle,
+  including an empty lookup and the council's final episode write.
+- The offline planner parses current limits from the delivered prompt. Council
+  members use the CLI reviewer and arbiter. The evaluator scores the returned
+  number after the run. The target is never sent to a responder. This task
+  tests the wiring and cost of a known rule, with no learned reasoning.
+- The isolation check looks for a peer's exact tagged record in the initial
+  proposal prompt. Intended cross-review messages are outside that check.
+- The JSON includes every answer, expected value, typed error and per-stage
+  callback count. Accuracy includes failures in the denominator. Wrong numeric
+  decisions and aborted runs have separate counters. Coverage counts delivered
+  evidence over all scheduled evidence, including skipped proposals after errors.
+  Median latency runs from proposal start through the final result and includes
+  retrieval and episode writes. It excludes seeding, setup and cleanup.
+
+## Local model comparison
+
+After configuring a compatible [local provider](studio.md), use
+`python -m brainhouse.experiment --local` for up to **128 local requests**.
+Cloud mode is disabled for this experiment. The model chooses the numeric
+answers. The runner records every attempted request, including failures. It
+does not replace wrong answers with the known optimum. Results may vary with
+model, runtime and sampling. Keep the model version fixed when comparing runs.
+The two protocols have different call budgets. This comparison cannot isolate
+the effect of debate from extra inference or the split of evidence.
+
+The comparison is inspired by [multiagent debate](https://arxiv.org/abs/2305.14325)
+and its [reference implementation](https://github.com/composable-models/llm_multiagent_debate).
+The synthetic inputs and four-stage protocol are specific to BrainHouse.
+Use the [retrieval probe](storage.md#reproduce-the-retrieval-probe) for ranking,
+paraphrases, updates and missing-answer cases.

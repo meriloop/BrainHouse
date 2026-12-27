@@ -6,6 +6,7 @@ import re
 from contextlib import closing
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPSConnection
+from typing import Protocol
 from urllib.parse import urlsplit
 
 _LOCAL = re.compile(r"http://127[.]0[.]0[.]1(?::[0-9]{1,5})?/?")
@@ -108,10 +109,14 @@ class PilotModel:
         raise ProviderError("Provider unavailable or invalid count")
 
 
+class CountProvider(Protocol):
+    def count(self, stage: str, prompt: str) -> int: ...
+
+
 class ModelReviewer:
     """One stateful reviewer per apartment. Only the public proposal crosses stages."""
 
-    def __init__(self, model: PilotModel, team: str):
+    def __init__(self, model: CountProvider, team: str):
         self.model = model
         self.team = team
         self.proposal = None
