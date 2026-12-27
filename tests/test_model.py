@@ -1,6 +1,7 @@
 """Exercise the wire protocol only against a disposable loopback fixture."""
 
 import json
+from dataclasses import replace
 from http.client import HTTPConnection
 from threading import Event, Thread
 
@@ -51,6 +52,21 @@ def test_invalid_provider_configuration(mode, origin):
         PilotModel(mode, origin, "fixture")
 
 
+def test_local_model_rejects_explicit_or_inherited_cloud_credentials(endpoint):
+    marker = "fixture-only"
+    cloud = PilotModel("cloud", "https://example.invalid", "fixture", credential=marker)
+    with pytest.raises(ValueError, match="cloud mode") as inherited:
+        replace(cloud, mode="local", origin=endpoint.origin)
+    with pytest.raises(ValueError, match="cloud mode") as direct:
+        PilotModel("local", endpoint.origin, "fixture", credential=marker)
+    assert marker not in str(inherited.value) + str(direct.value) + repr(cloud)
+    assert not endpoint.calls
+    local = replace(cloud, mode="local", origin=endpoint.origin, credential="")
+    endpoint.replies = ['{"count": 0}']
+    assert local.count("propose", "Pilot capacity: 0") == 0
+    assert len(endpoint.calls) == 1 and not endpoint.calls[0][1]
+
+
 def test_cloud_run_needs_explicit_confirmation(monkeypatch):
     from unittest.mock import Mock
 
@@ -80,9 +96,13 @@ def test_cloud_run_needs_explicit_confirmation(monkeypatch):
             thread.join()
 
 
-def test_model_run_and_offline_reference(endpoint):
+def test_model_run_and_offline_reference(endpoint, monkeypatch):
     endpoint.replies = [json.dumps({"count": n}) for n in (12, 25, 12, 25, 12, 12, 9)]
-    model = PilotModel("local", endpoint.origin, "fixture")
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    monkeypatch.setenv("BRAINHOUSE_API_KEY", "fixture-only")
+    model = PilotModel.configured("local")
+    assert not model.credential
     assert endpoint.origin not in repr(model)
     with Studio(0, interval=0, model=model) as server:
         thread = Thread(target=server.serve_forever, args=(0.01,))
@@ -124,6 +144,9 @@ def test_model_run_and_offline_reference(endpoint):
             for path, auth, payload in endpoint.calls:
                 assert path == "/v1/chat/completions" and not auth
                 assert payload["model"] == "fixture"
+                assert "fixture-only" not in json.dumps(payload)
+                assert payload["temperature"] == 0 and payload["stream"] is False
+                assert [msg["role"] for msg in payload["messages"]] == ["system", "user"]
             prompts = [call[2]["messages"][1]["content"] for call in endpoint.calls]
             assert "Pilot capacity: 25" not in prompts[0]
             assert "Pilot capacity: 12" not in prompts[1]
@@ -269,12 +292,19 @@ def test_cloud_transport_is_explicit_and_redirect_is_not_followed(monkeypatch):
     response = transport.return_value.getresponse.return_value
     response.status = 302
     monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)
-    model = PilotModel("cloud", "https://example.invalid", "fixture")
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", "https://example.invalid")
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    monkeypatch.setenv("BRAINHOUSE_API_KEY", "fixture-only")
+    model = PilotModel.configured("cloud")
     with pytest.raises(ProviderError, match="rejected") as exc:
         model.count("propose", "pilot")
     assert exc.value.reason == "rejected"
     transport.assert_called_once_with("example.invalid", None, timeout=30)
     transport.return_value.request.assert_called_once()
+    _, _, body, headers = transport.return_value.request.call_args.args
+    assert headers["Authorization"] == "Bearer " + model.credential
+    assert b"fixture-only" not in body
+    assert "fixture-only" not in str(exc.value) + repr(model)
     response.read.assert_not_called()
     transport.return_value.close.assert_called_once()
 

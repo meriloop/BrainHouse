@@ -135,6 +135,8 @@ class PilotModel:
                 "Set BRAINHOUSE_MODEL to the server's model ID "
                 "(1 to 256 printable characters without surrounding whitespace)"
             )
+        if self.mode != "cloud" and self.credential:
+            raise ValueError("Credentials are only accepted in cloud mode")
         if self.credential and not re.fullmatch(r"[!-~]+", self.credential):
             raise ValueError("Invalid credential format")
 
@@ -168,7 +170,7 @@ class PilotModel:
         origin = urlsplit(self.origin)
         connection = HTTPSConnection if self.mode == "cloud" else HTTPConnection
         headers = {"Content-Type": "application/json"}
-        if self.credential:
+        if self.mode == "cloud" and self.credential:
             headers["Authorization"] = "Bearer " + self.credential
         payload = json.dumps(
             {

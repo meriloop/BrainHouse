@@ -188,6 +188,12 @@ for the studio process only.
 | `BRAINHOUSE_MODEL` | Model ID reported by that server |
 | `BRAINHOUSE_API_KEY` | Optional cloud bearer credential, ignored in local and offline modes |
 
+Local requests never include an Authorization header. The Python adapter
+rejects a nonempty `credential` in local mode, including when copying a
+cloud configuration with `dataclasses.replace`. Create a fresh local
+configuration with `PilotModel.configured("local")` after setting the
+local origin and model ID.
+
 ### Try a local server for one session
 
 Activate the Python environment where you installed BrainHouse. Start Basalt
