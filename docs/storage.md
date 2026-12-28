@@ -517,6 +517,12 @@ reuse that set while ranking with the updated weights. Extra writes,
 including writes from triggers, and commits from other connections cause a
 fresh check. Open transactions bypass the cache. Closing the connection clears it.
 
+Semantic lookup also removes cached vectors for corrected facts, retired
+decisions and their tracked dependents. If a correction commits during
+filtering or encoding, the lookup repeats cache cleanup after the batch,
+even when a uniqueness check declines the result. This keeps invalidated
+vectors out of the connection cache. Historical text stays in SQLite.
+
 This is conservative. Retrieving a fact does not prove it affected the decision.
 Conversely, a date copied from a peer, a skill or an untracked older episode may
 still appear after a correction. The filter cannot infer dependencies from text

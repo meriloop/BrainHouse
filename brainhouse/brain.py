@@ -12,7 +12,7 @@ import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
 from uuid import UUID
@@ -258,25 +258,36 @@ class Brain:
             "SELECT COALESCE(MAX(seq), 0) FROM episode_retirements"
         ).fetchone()[0]
 
-    def _discard_replaced_vectors(self) -> None:
+    def _discard_replaced_vectors(self, since: tuple[int, int] | None = None) -> None:
         # A rollback can free a tentative replacement ID for another writer.
         # Only advance the cursor for committed replacements.
         if self._index is None or self.db.in_transaction:
             return
         # Replacement IDs are increasing and indexed. Include other connections'
         # corrections, even when the current query was filtered to another kind.
-        cursor = self._revision_cursor
+        cursor, previous_retirement = since or (self._revision_cursor, self._retirement_cursor)
         for old, new in self.db.execute(
             "SELECT previous_id, next_id FROM fact_revisions WHERE next_id > ? ORDER BY next_id",
-            (self._revision_cursor,),
+            (cursor,),
         ):
             self._index.discard(old)
             self._revision_cursor = new
         retired = self._retirement_version()
-        if cursor != self._revision_cursor or retired != self._retirement_cursor:
+        if cursor != self._revision_cursor or retired != previous_retirement:
             for nid in self._outdated_episodes():
                 self._index.discard(nid)
             self._retirement_cursor = retired
+
+    @contextmanager
+    def _finish_recall(self, reinforce: bool, cursors: tuple[int, int] | None):
+        try:
+            with self._write() if reinforce else nullcontext():
+                yield
+        finally:
+            # An encoder or filter can commit a correction on this connection
+            # before the batch caches its vectors. Replay those invalidations
+            # after leaving the write transaction, including on a refused hit.
+            self._discard_replaced_vectors(cursors)
 
     def _outdated_episodes(self) -> frozenset[int]:
         status = self._episode_status()
@@ -653,6 +664,11 @@ class Brain:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
         version = self._memory_version()
+        cursors = (
+            (self._revision_cursor, self._retirement_cursor)
+            if self._index is not None
+            else None
+        )
         rows = self.db.execute(sql + " ORDER BY id", args).fetchall()
         check_episodes = any(row[1] == "episode" for row in rows)
         if check_episodes:
@@ -712,7 +728,7 @@ class Brain:
             scored.append((score, row))
         scored.sort(key=lambda x: (-x[0], x[1][0]))
         hits = []
-        with self._write() if reinforce and scored else nullcontext():
+        with self._finish_recall(reinforce and bool(scored), cursors):
             if scored and self._memory_version() != version:
                 if require_unique:
                     # A new record could match the predicate without replacing our hit.
@@ -785,7 +801,6 @@ class Brain:
             expected_changes = version[0] + len(hits)
             if cached_version == version and self.db.total_changes == expected_changes:
                 self._episode_cache = ((expected_changes, version[1]), status)
-        self._discard_replaced_vectors()
         if require_unique and not hits:
             raise EvidenceUnavailable("The eligible record was not retrieved")
         return hits

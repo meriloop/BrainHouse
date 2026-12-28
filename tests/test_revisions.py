@@ -1036,6 +1036,56 @@ def test_revision_during_semantic_encoding(tmp_path, reinforce):
             ).fetchone() == (1.0,)
 
 
+@pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize("unique", [False, True])
+@pytest.mark.parametrize("reinforce", [False, True])
+def test_correction_during_encoding_cannot_restore_obsolete_vectors(
+    tmp_path, separate, unique, reinforce
+):
+    home = House(tmp_path).apartment("member")
+    replacements = []
+
+    def encode(batch):
+        if not replacements:
+            writer = peer if separate else reader
+            replacements.append(writer.correct_fact(old, "current schedule"))
+        return [[1]] * len(batch)
+
+    with Agent(home, encoder=encode) as reader, Agent(home) as peer:
+        old = reader.learn("previous schedule")
+        if unique:
+            with pytest.raises(EvidenceUnavailable, match="changed"):
+                reader.recall("schedule", require_unique=True, reinforce=reinforce)
+        else:
+            assert reader.recall("schedule", reinforce=reinforce) == []
+        assert not reader.brain.db.in_transaction
+        assert old not in reader.brain._index._vectors
+        assert [h["id"] for h in reader.recall("schedule")] == replacements
+        assert set(reader.brain._index._vectors) == set(replacements)
+
+
+@pytest.mark.parametrize("when", ["filter", "encoder"])
+def test_retiring_during_search_evicts_only_invalid_episode_vectors(tmp_path, when):
+    def encode(batch):
+        if when == "encoder":
+            reader.retire_episode(old)
+        return [[1]] * len(batch)
+
+    def accept(kind, text):
+        if when == "filter" and text == "prior":
+            reader.retire_episode(old)
+        return True
+
+    with Agent(House(tmp_path).apartment("member"), encoder=encode) as reader:
+        old = reader.learn("prior", "episode")
+        reader.learn(
+            "dependent", "episode", meta={"proposal_sources": [{"id": old, "score": 1}]}
+        )
+        valid = reader.learn("independent", "episode")
+        assert [h["id"] for h in reader.recall("decision", accept=accept)] == [valid]
+        assert set(reader.brain._index._vectors) == {valid}
+
+
 def test_cache_tracks_current_facts_without_losing_history(tmp_path):
     with Agent(House(tmp_path).apartment("team"), encoder=lambda b: [[1]] * len(b)) as agent:
         current = agent.learn("version 0")
