@@ -750,6 +750,35 @@ def test_direct_and_memory_requests_match_on_the_wire(endpoint):
         "Archived pilot capacity for servers: 43",
     }
     assert records("single", 0) == support | servers
+    planner = requests["single-memory"][0][2]["messages"][1]["content"]
+    arbiter = requests["council-memory"][-1][2]["messages"][1]["content"]
+    assert planner.splitlines()[-4:] == [
+        "Archived pilot capacity for support: 17",
+        "Archived pilot capacity for servers: 43",
+        "Pilot capacity for support: 0",
+        "Pilot capacity for servers: 25",
+    ]
+    assert arbiter.splitlines()[-2:] == ["support: 0", "servers: 25"]
+
+
+def test_first_current_reading_does_not_favor_either_protocol():
+    import re
+
+    def first_reading(stage, prompt):
+        records = CURRENT.findall(prompt) or re.findall(
+            r"^(support|servers): (\d+)$", prompt, re.M
+        )
+        if stage == "synthesize":
+            assert len(records) == 2
+        return int(records[0][1]) if records else 0
+
+    provider = Mock(mode="local")
+    provider.count.side_effect = first_reading
+    report = evaluate(provider)
+    for arm in ARMS:
+        rows = report["trials"][arm]
+        assert [r["answer"] for r in rows] == [a for a, _ in CASES]
+        assert sum(r["correct"] for r in rows) == 5
 
 
 def test_missing_recall_is_not_repaired(monkeypatch):

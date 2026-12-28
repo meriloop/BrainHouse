@@ -129,10 +129,12 @@ class Trial:
                 lines = set(prompt.splitlines())
                 records = lines.intersection(assigned)
                 self.facts_seen += len(records)
-                # Normalize order only for records that really reached the proposal.
+                # Keep archives first. Within each group preserve assignment order
+                # (Support, Servers), matching the arbiter's measurement order.
+                delivered = [line for line in assigned if line in records]
+                delivered.sort(key=lambda line: not line.startswith("Archived "))
                 prompt = "\n".join(
-                    [line for line in prompt.splitlines() if line not in records]
-                    + sorted(records)
+                    [line for line in prompt.splitlines() if line not in records] + delivered
                 )
                 readings = {"support": [], "servers": []}
                 for name, value in CURRENT.findall(prompt):

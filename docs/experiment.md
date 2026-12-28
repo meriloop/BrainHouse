@@ -179,8 +179,9 @@ exclude failures. Check `excluded` for incomplete planner runs.
   and arbitration use the standard [council protocol](council.md).
 - Direct runs append the assigned records to a proposal with no stored facts.
   Memory runs seed the same records and use actual lexical recall. Both paths
-  sort delivered records before inference to control for position. Missing
-  records stay missing. Context runs still use the ordinary agent lifecycle,
+  put archived records first and current records last. Within each group
+  Support precedes Servers, matching the order of current measurements
+  in the default arbitration prompt. Missing records stay missing. Context runs still use the ordinary agent lifecycle,
   including an empty lookup and the council's final episode write.
 - The offline planner parses current limits from the delivered prompt. Council
   members use the CLI reviewer and arbiter. The evaluator scores the returned
@@ -196,6 +197,21 @@ exclude failures. Check `excluded` for incomplete planner runs.
   evidence over all scheduled evidence, including skipped proposals after errors.
   Total latency includes retrieval and any episode writes. It excludes seeding,
   setup and cleanup.
+
+### Check for a shortcut based on position
+
+A regression test uses a synthetic responder that always selects the
+first current measurement at the decision stage. It ignores the proposals
+and reviews. When the planner saw Servers first and the arbiter saw
+Support first, this shortcut made them disagree on six of eight cases.
+Each won three cases against the other, so their aggregate scores hid the
+difference. With Support first for both, each scores 5/8 and the answers
+match on all eight cases, with and without memory.
+
+This control checks the order of current readings. The planner still
+sees archived records and the arbiter sees revised proposals. Neither
+the control nor the offline rules establish how a model uses position.
+Compare results from the same build, especially for local model runs.
 
 ## Compare time to an answer
 
