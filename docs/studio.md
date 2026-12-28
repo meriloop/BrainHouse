@@ -1,6 +1,6 @@
 # Council studio
 
-[Watch the 36-second offline demo](studio.mp4). Two runs show how changing the support limit from 12 to 40 moves the decision to the server ceiling of 25. The recording uses synthetic data and the built-in rules.
+[Watch the 36-second offline demo](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4). Two runs show how changing the support limit from 12 to 40 moves the decision to the server ceiling of 25. The recording uses synthetic data and the built-in rules.
 
 | Time | What to look for |
 | --- | --- |

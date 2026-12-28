@@ -8,7 +8,7 @@ BrainHouse 是一个 Python 库，用于研究多个智能体如何利用各自�
 
 **试用计划可以邀请多少人？** 客服可以接待 12 人，服务器可以承载 25 人。决策需要同时满足两个上限。修改一条事实，重新运行讨论，再检查哪条记录决定了新的结果。
 
-[观看 36 秒演示](studio.mp4) · [英文操作指南](studio.md)
+[观看 36 秒演示](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4) · [英文操作指南](studio.md)
 
 [快速开始](guide.zh-CN.md#快速开始) · [通过 Basalt 连接本地模型](guide.zh-CN.md#通过-basalt-连接本地模型) · [可选的云端模型](guide.zh-CN.md#可选的云端模型) · [本地语义检索](guide.zh-CN.md#本地语义检索) · [本地记忆](guide.zh-CN.md#本地记忆) · [常见问题](guide.zh-CN.md#常见问题)
 

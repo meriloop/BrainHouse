@@ -8,7 +8,9 @@
 
 ¿A cuántas personas se puede invitar a una prueba piloto? Soporte conoce su capacidad de atención. El equipo de servidores conoce el límite de tráfico. Cada agente guarda sus datos en SQLite, propone una cifra por separado, evalúa la otra propuesta y revisa la suya. Un árbitro toma la decisión final.
 
-[Ver la demo de 36 segundos](docs/studio.mp4) · [Guía completa](docs/guide.es.md) · [Studio](docs/studio.md) · [Basalt](docs/studio.md#try-a-local-server-for-one-session)
+![Studio muestra la memoria y la decisión de invitar a 12 personas](docs/studio.gif)
+
+[Ver la demo de 36 segundos](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4) · [Guía completa](docs/guide.es.md) · [Studio](docs/studio.md) · [MCP](docs/mcp.md)
 
 ## Prueba sin conexión
 
@@ -28,6 +30,32 @@ Abre [Studio](http://127.0.0.1:8765) y pulsa **Run council**. Selecciona un nodo
 **Play example** reproduce una sesión en la que un modelo local recomendó 14 invitaciones con un límite de 12. Sigue el debate para ver cuándo cambió la cifra. **Export JSON** guarda la cronología pública. **Open JSON** la reproduce sin llamar al modelo.
 
 Studio usa bases de datos temporales y un escenario fijo. Para otras tareas, usa la API de Python con un directorio persistente y tus propias funciones de respuesta.
+
+## Conectar un cliente MCP
+
+Instala desde `main` con Python 3.11 o posterior. El paquete 0.2.0 aún no incluye MCP. En Windows usa `.venv/Scripts/python.exe` en lugar de `.venv/bin/python`.
+
+```sh
+git clone https://github.com/meriloop/BrainHouse.git
+cd BrainHouse
+python -m venv .venv
+.venv/bin/python -m pip install ".[mcp]"
+```
+
+Añade esta entrada a la configuración MCP de un cliente compatible con servidores locales **stdio**. Sustituye las dos rutas por rutas absolutas y guarda los datos en una carpeta privada fuera del repositorio.
+
+```json
+{
+  "mcpServers": {
+    "brainhouse": {
+      "command": "/example/BrainHouse/.venv/bin/python",
+      "args": ["-m", "brainhouse.mcp_server", "--root", "/example/brainhouse-data", "--agent", "planner"]
+    }
+  }
+}
+```
+
+Reinicia el cliente y pide ejecutar `run_pilot` con `support=12` y `servers=25`. La demo usa memoria temporal y devuelve **Invite 12 users.** Usa `recall` para buscar datos persistentes del agente. Añade `--allow-write` a `args` para habilitar `remember`. [Ejemplos y privacidad](docs/mcp.md)
 
 ## Usar la biblioteca de Python
 

@@ -8,7 +8,9 @@
 
 试用计划可以邀请多少人？客服团队知道能接待多少人，服务器团队知道系统的承载上限。两个智能体分别在 SQLite 中保存自己的数据，各自提出人数建议，互相评审后修订方案，最后由仲裁者作出决定。
 
-[观看 36 秒演示](docs/studio.mp4) · [完整指南](docs/guide.zh-CN.md) · [Studio](docs/studio.md) · [Basalt](docs/studio.md#try-a-local-server-for-one-session)
+![Studio 展示智能体的记忆和邀请 12 人的决定](docs/studio.gif)
+
+[观看 36 秒演示](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4) · [完整指南](docs/guide.zh-CN.md) · [Studio](docs/studio.md) · [MCP](docs/mcp.md)
 
 ## 离线体验
 
@@ -28,6 +30,32 @@ python -m brainhouse.studio
 点击 **Play example** 可回放一次本地模型的讨论。上限为 12 人，模型却建议邀请 14 人。沿时间线查看数字在哪一步发生了变化。**Export JSON** 保存公开记录，**Open JSON** 可在不调用模型的情况下回放。
 
 Studio 使用临时数据库和固定场景。处理自己的任务时，请通过 Python API 指定持久化目录并提供自定义响应函数。
+
+## 连接 MCP 客户端
+
+请使用 Python 3.11 或更高版本从 `main` 安装。0.2.0 安装包尚未包含 MCP。Windows 用户请把 `.venv/bin/python` 换成 `.venv/Scripts/python.exe`。
+
+```sh
+git clone https://github.com/meriloop/BrainHouse.git
+cd BrainHouse
+python -m venv .venv
+.venv/bin/python -m pip install ".[mcp]"
+```
+
+将以下条目合并到支持本地 **stdio** 服务器的客户端 MCP 配置中。请将两处示例路径替换为绝对路径，并使用仓库外的私有目录存储数据。
+
+```json
+{
+  "mcpServers": {
+    "brainhouse": {
+      "command": "/example/BrainHouse/.venv/bin/python",
+      "args": ["-m", "brainhouse.mcp_server", "--root", "/example/brainhouse-data", "--agent", "planner"]
+    }
+  }
+}
+```
+
+重启客户端后，请它使用 `support=12` 和 `servers=25` 调用 `run_pilot`。离线演示使用临时记忆，预期结果为 **Invite 12 users.** 使用 `recall` 搜索指定智能体的持久记忆。如需启用 `remember`，请在 `args` 末尾添加 `--allow-write`。[示例与隐私说明](docs/mcp.md)
 
 ## 使用 Python 库
 

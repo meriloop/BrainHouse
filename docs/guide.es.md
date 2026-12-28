@@ -8,7 +8,7 @@ BrainHouse es una biblioteca de Python para estudiar cómo toman decisiones vari
 
 **¿Cuántas personas pueden participar en una prueba piloto?** Soporte puede atender a 12 y los servidores admiten 25. La decisión debe respetar ambos límites. Cambia un dato, repite el consejo y comprueba qué fuente determina el nuevo resultado.
 
-[Vídeo de 36 segundos](studio.mp4) · [Guía en inglés](studio.md)
+[Vídeo de 36 segundos](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4) · [Guía en inglés](studio.md)
 
 [Inicio rápido](guide.es.md#inicio-rápido) · [Conectar un modelo local con Basalt](guide.es.md#conectar-un-modelo-local-con-basalt) · [Proveedor en la nube opcional](guide.es.md#proveedor-en-la-nube-opcional) · [Búsqueda semántica local](guide.es.md#búsqueda-semántica-local) · [Memoria local](guide.es.md#memoria-local) · [Solución de problemas](guide.es.md#solución-de-problemas)
 

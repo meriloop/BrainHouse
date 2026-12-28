@@ -8,7 +8,7 @@ BrainHouse is a Python library for testing how agents use separate memories to m
 
 **How many people can join a pilot?** Support can onboard 12 people. Servers can handle 25. A good decision respects both limits. Change one fact, run the council again and check which source explains the new answer.
 
-[Watch the 36-second demo](studio.mp4) · [Studio guide](studio.md)
+[Watch the 36-second demo](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4) · [Studio guide](studio.md)
 
 [Quick start](guide.md#quick-start) · [Connect a local model with Basalt](guide.md#connect-a-local-model-with-basalt) · [Optional cloud provider](guide.md#optional-cloud-provider) · [Local semantic search](guide.md#local-semantic-search) · [Keep memory local](guide.md#keep-memory-local) · [Troubleshooting](guide.md#troubleshooting)
 

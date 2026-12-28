@@ -24,18 +24,20 @@ def test_translated_entry_points():
         "README.zh-CN.md",
     }
     assert {p.name for p in GUIDES} == {p.name.replace("README", "guide") for p in READMES}
+    demo = "(https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4)"
     for path in READMES:
         text = path.read_text(encoding="utf8")
         assert "docs/" + path.name.replace("README", "guide") in text
         assert version in text and "python -m brainhouse.studio" in text
-        assert "docs/studio.mp4" in text and "**Play example**" in text
+        assert "(docs/studio.gif)" in text and "(docs/mcp.md)" in text
+        assert demo in text and "**Play example**" in text
     for path in GUIDES:
         text = path.read_text(encoding="utf8")
         assert version in text
         assert f"python -m pip install --no-index ./{wheel}" in text.splitlines()
         for module in ("studio", "experiment", "retrieval_probe", "pilot"):
             assert f"python -m brainhouse.{module}" in text
-        assert "(studio.mp4)" in text
+        assert demo in text
         assert "**Play example**" in text
         assert "python -m brainhouse.experiment --studio-depth" in text
         assert "python -m brainhouse.experiment --changing-limits" in text
