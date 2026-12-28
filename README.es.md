@@ -6,11 +6,25 @@
 
 <p align="center"><a href="README.md">English</a> · <strong>Español</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-¿A cuántas personas se puede invitar a una prueba piloto? Soporte conoce su capacidad de atención. El equipo de servidores conoce el límite de tráfico. Cada agente guarda sus datos en SQLite, propone una cifra por separado, evalúa la otra propuesta y revisa la suya. Un árbitro toma la decisión final.
+**BrainHouse te ayuda a localizar el error de un equipo de agentes de IA.** Cada agente tiene su propia memoria SQLite. Puedes comprobar qué datos recuperó, comparar su primera respuesta con la revisión y seguir el debate hasta la decisión final.
 
 ![Studio muestra la memoria y la decisión de invitar a 12 personas](docs/studio.gif)
 
 [Ver la demo de 36 segundos](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4) · [Guía completa](docs/guide.es.md) · [Studio](docs/studio.md) · [MCP](docs/mcp.md)
+
+## Cómo leer la pantalla
+
+Soporte puede atender a **12** personas y los servidores admiten **25**. Hay que respetar ambos límites. La animación muestra cómo las reglas locales aciertan con **12**. Esta captura muestra el mismo problema en una sesión grabada con un modelo local.
+
+![Soporte recuperó el límite de 12 y luego propuso 14. La decisión final superó el límite en dos personas.](docs/recorded-decision.png)
+
+| Dónde mirar | Qué ocurrió |
+| --- | --- |
+| **Memory**, a la izquierda | Cada círculo representa un registro del agente seleccionado. **#1 Capacity** muestra el plan de personal y su límite de **12**. El borde dorado marca los registros recuperados. Las líneas indican similitud textual y las discontinuas señalan coincidencias más débiles. |
+| **Council**, a la derecha | Soporte empezó en **12**. Al evaluar la otra propuesta en el **paso 6**, superó por primera vez su límite. Su revisión fue **14**. Servidores pasó de **20** a **17**. |
+| **Decision** | El árbitro eligió **14**. Las propuestas se acercaron, pero dos personas se habrían quedado sin atención. No se enviaron invitaciones. |
+
+El gráfico confirma que se recuperó el dato. No explica por qué cambió la respuesta. Podemos investigar la revisión. En esa sesión el árbitro solo recibió las propuestas revisadas. [Hoy también recibe los límites medidos.](docs/experiment.md)
 
 ## Prueba sin conexión
 
@@ -27,7 +41,7 @@ Abre [Studio](http://127.0.0.1:8765) y pulsa **Run council**. Selecciona un nodo
 | 12 | 25 | 12 invitaciones |
 | 40 | 25 | 25 invitaciones |
 
-**Play example** reproduce una sesión en la que un modelo local recomendó 14 invitaciones con un límite de 12. Sigue el debate para ver cuándo cambió la cifra. **Export JSON** guarda la cronología pública. **Open JSON** la reproduce sin llamar al modelo.
+Pulsa **Play example** y luego **First excess** para examinar el paso 6. En **Measured limits**, elige **Support 12** para comparar la respuesta con la fuente. **Export JSON** guarda la cronología y **Open JSON** la reproduce sin llamar al modelo.
 
 Studio usa bases de datos temporales y un escenario fijo. Para otras tareas, usa la API de Python con un directorio persistente y tus propias funciones de respuesta.
 

@@ -6,11 +6,25 @@
 
 <p align="center"><strong>English</strong> · <a href="README.es.md">Español</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
-How many people can you invite to a pilot? Support knows how many people it can onboard. The server team knows how much traffic it can handle. Each agent keeps its own facts in SQLite, proposes a number independently, reviews the other proposal and revises its position. An arbiter makes the final call.
+**BrainHouse helps you find where a team of AI agents went wrong.** Each agent has its own SQLite memory. You can check which facts it retrieved, compare its first answer with its revision and trace the final decision back to the discussion.
 
 ![Studio recalls agent memories and resolves two estimates to 12 invitations](docs/studio.gif)
 
 [Watch the 36-second demo](https://cdn.jsdelivr.net/gh/meriloop/BrainHouse@v0.2.0/docs/studio.mp4) · [Full guide](docs/guide.md) · [Studio](docs/studio.md) · [Local models](docs/studio.md#try-a-local-server-for-one-session) · [MCP](docs/mcp.md)
+
+## What am I looking at?
+
+Support can onboard **12** people. The servers can handle **25**. Both limits apply, so the largest safe invitation list is **12**. The animation above shows the offline rules getting it right. Here is the same problem in a recorded local model run.
+
+![Support recalled a capacity of 12 but revised its answer to 14. The final decision exceeded capacity by two.](docs/recorded-decision.png)
+
+| Where to look | What happened |
+| --- | --- |
+| **Memory** on the left | Each circle is one record for the selected agent. Select **#1 Capacity** to see the staffing plan and its limit of **12**. Gold outlines mark retrieved records. Lines show text similarity, with dashes for weaker matches. |
+| **Council** on the right | Support started at **12**. At **Step 6**, while reviewing the other proposal, it first exceeded its own limit. Its revised answer was **14**. Servers went from **20** to **17**. |
+| **Decision** | The arbiter chose **14**. The agents moved closer together, yet two people would have gone without support. No invitations were sent. |
+
+The graph shows what was retrieved. It cannot tell us why the model changed its answer. Here we can rule out a missing record and inspect the review step. In this earlier run the arbiter received only the revisions. [The current prompt also includes the measured limits.](docs/experiment.md)
 
 ## Try it offline
 
@@ -27,7 +41,7 @@ Open [Studio](http://127.0.0.1:8765) and click **Run council**. Select a node in
 | 12 | 25 | 12 invitations |
 | 40 | 25 | 25 invitations |
 
-**Play example** replays a local model run that recommended 14 invitations despite a limit of 12. Follow the discussion to see where the number changed. **Export JSON** saves the public timeline. **Open JSON** replays it without calling a model.
+Select **Play example**, then **First excess** to inspect Step 6. Select **Support 12** under **Measured limits** to compare the reply with its source. **Export JSON** saves the timeline. **Open JSON** replays it without a model call.
 
 Studio uses temporary databases and a fixed scenario. For your own tasks, use the Python API with a persistent directory and your own response functions.
 
