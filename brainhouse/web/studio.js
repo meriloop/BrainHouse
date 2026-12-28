@@ -177,16 +177,18 @@ function compareEvidence(history) {
     // A lower initial offer is feasible. A lower revision can reflect peer review.
     if (stage === "propose" && delta === 0) continue;
     if (stage !== "propose" && (delta <= 0 || exceeded)) continue;
-    if (delta > 0) exceeded = true;
+    const firstExcess = delta > 0 && !exceeded;
+    if (firstExcess) exceeded = true;
     // A timeline only grows or shrinks by a suffix. Keep focused buttons in place.
     shown++;
     if (panel.childElementCount >= shown) continue;
     const team = agent === "support" ? "Support" : "Servers";
-    const label = "Step "+seq+" · "+team+" "+labels[stage].toLowerCase()+" · "+value+
+    const label = (firstExcess ? "First excess · " : "")+
+      "Step "+seq+" · "+team+" "+labels[stage].toLowerCase()+" · "+value+
       " vs "+limits[agent]+" ("+Math.abs(delta)+(delta > 0 ? " over" : " below")+")";
     const button = sourceButton(agent, 1, label);
     button.title = "Show the reply and "+team+" measurement";
-    button.classList.toggle("excess", delta > 0);
+    button.classList.toggle("excess", firstExcess);
     button.addEventListener("click", () => {
       const feed = $("feed"), row = feed.children[seq-1];
       feed.scrollTop += row.getBoundingClientRect().top - feed.getBoundingClientRect().top;

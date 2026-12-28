@@ -56,7 +56,11 @@ entire recording even if playback is paused.
 
 When a proposal differs from its team's own measurement, a step button
 under the votes shows the difference. A lower proposal leaves room within
-that limit. The first reply above its author's limit is also marked in gold.
+that limit. The first reply above its author's limit is marked in gold and labeled
+**First excess**. If both proposals exceed their own limits, both
+measurement links remain available. Only the earlier reply gets this
+label. A final decision above capacity has a separate warning, even if
+every agent stayed within its own limit.
 Select a button to highlight the reply and open the measurement in the
 graph. This leaves the replay position and exported events unchanged.
 

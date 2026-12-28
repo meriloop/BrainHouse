@@ -386,7 +386,7 @@ def test_model_error_preserves_public_prefix(endpoint, monkeypatch, failing_clea
         expect(page.locator("#partial")).to_be_visible()
         expect(page.locator("#feed .entry")).to_have_count(5)
         expect(page.locator("#decision")).to_have_text("—")
-        gap = "Step 3 · Support proposal · 15 vs 12 (3 over)"
+        gap = "First excess · Step 3 · Support proposal · 15 vs 12 (3 over)"
         expect(page.locator("#checks .excess")).to_have_text(gap)
         with page.expect_download() as event:
             page.click("#save")
@@ -929,7 +929,7 @@ def test_trace_proposal_gap_and_first_local_excess(studio_page):
     page.on("request", lambda r: requests.append(r.method))
     checks = page.locator("#checks button")
     proposal = "Step 5 · Servers proposal · 20 vs 25 (5 below)"
-    review = "Step 6 · Support review · 14 vs 12 (2 over)"
+    review = "First excess · Step 6 · Support review · 14 vs 12 (2 over)"
     expect(checks).to_have_text([proposal, review])
     expect(page.locator("#checks .excess")).to_have_text(review)
     page.fill("#servers", "999")
@@ -1046,7 +1046,9 @@ def test_decision_comparison_handles_zero_and_equal_revisions(studio_page):
         expect(page.locator("#decision")).to_have_text(str(decision))
         checks = page.locator("#checks button")
         if y:
-            expect(checks).to_have_text([f"Step 9 · Servers revision · {y} vs 0 ({y} over)"])
+            expect(checks).to_have_text(
+                [f"First excess · Step 9 · Servers revision · {y} vs 0 ({y} over)"]
+            )
         else:
             expect(checks).to_have_count(0)
 
@@ -1194,3 +1196,55 @@ def test_recall_rank_and_energy_follow_visible_agent_history(studio_page):
     page.locator('#graph g[data-id="1"]').click()
     expect(details).to_contain_text("Energy 0.95 → 1.05")
     expect(details).to_contain_text("Recalled 1 of 5")
+
+
+def test_studio_excess_steps_match_offline_inspection(studio_page, tmp_path):
+    from playwright.sync_api import expect
+
+    from brainhouse.experiment import compare_arbiters
+    from brainhouse.session import RecordedModel, session
+
+    page = studio_page
+    recording = tmp_path / "pilot.json"
+    for servers, counts, expected_first in (
+        (0, [5, 2, 4, 0, 4, 0, 0], 3),
+        (0, [4, 2, 4, 0, 4, 0, 0], 5),
+        (0, [4, 0, 4, 0, 4, 0, 1], None),
+        (0, [3, 0, 4, 1, 4, 0, 0], 7),
+        (0, [4, 0, 4, 0, 5, 1, 999], 8),
+        (0, [4, 0, 4, 0, 4, 1, 0], 9),
+        (4, [4, 4, 5, 4, 4, 4, 3], 6),
+    ):
+        events = []
+        session(4, servers, events.append, model=RecordedModel("local", counts))
+        recording.write_text(json.dumps(events), encoding="utf8")
+        report = compare_arbiters(recording)
+        page.set_input_files("#file", recording)
+        expect(page.locator("#feed .model-count")).to_have_text([str(n) for n in counts])
+        first = report["first_team_excess_step"]
+        assert first == expected_first
+        marked = page.locator("#checks .excess")
+        expect(marked).to_have_count(int(first is not None))
+        if first is not None:
+            expect(marked).to_contain_text(f"First excess · Step {first} ·")
+        rows = [
+            e
+            for e in report["recorded_trace"]
+            if e["step"] == first or (e["stage"] == "propose" and e["delta"])
+        ]
+        checks = page.locator("#checks button")
+        expect(checks).to_have_count(len(rows))
+        for i, row in enumerate(rows):
+            button = checks.nth(i)
+            expect(button).to_contain_text(f"Step {row['step']} ·")
+            button.click()
+            expect(page.locator("#agent")).to_have_value(row["actor"])
+            expect(page.locator("#details")).to_contain_text(f"Pilot capacity: {row['limit']}")
+            inspected = page.locator(f"#feed .entry.inspected:nth-child({row['step']})")
+            expect(inspected.locator(".model-count")).to_have_text(str(row["count"]))
+        delta = report["recorded_capacity_delta"]
+        assert delta == counts[-1] - min(4, servers)
+        message = f"{-delta} unused." if delta < 0 else ""
+        if delta > 0:
+            message = f"Exceeds measured capacity by {delta}."
+        expect(page.locator("#capacity")).to_have_text(message)
