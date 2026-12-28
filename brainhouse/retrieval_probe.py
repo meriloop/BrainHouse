@@ -12,7 +12,15 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
 
-from . import Agent, House, LocalEncoder, RecallPolicy, read_round_decision, run_council
+from . import (
+    Agent,
+    House,
+    LocalEncoder,
+    RecallPolicy,
+    inspect_round,
+    read_round_decision,
+    run_council,
+)
 from ._cli import CommandParser, storage_errors
 from .brain import Brain, _tokens
 from .pilot import Reviewer, decide
@@ -737,8 +745,43 @@ def _receipt_checks(house, jobs, current, retired, wording):
                     }
 
 
+def _classify_update(member, peer, previous, latest):
+    """Compare two coordinator-ordered receipts in a static synthetic store."""
+    old_key, task = previous
+    new_key, new_task = latest
+    if task != new_task or old_key == new_key:
+        return "unverified"
+    agents = [member, peer]
+    old = inspect_round(old_key, agents)
+    participants = old["participants"]
+    if not (
+        old["same_task"]
+        and old["same_synthesis"]
+        and participants[member.name]["status"] == "current"
+        and participants[peer.name]["status"] == "outdated"
+    ):
+        return "unverified"
+    episode = member.read_episode(participants[member.name]["episode"])
+    saved = json.loads(episode["text"])
+    if saved["task"] != task or not saved["synthesis"].strip():
+        return "unverified"
+    decision = read_round_decision(new_key, agents, expected_task=task, verify_history=True)
+    if decision is None:
+        return "unverified"
+    return "confirmed" if decision == saved["synthesis"] else "changed"
+
+
+def _review_updates(house, jobs):
+    with Agent(house.apartment("support")) as member:
+        member.brain.db.execute("PRAGMA query_only=ON")
+        for name, (previous, latest) in jobs.items():
+            with Agent(house.apartment(name)) as peer:
+                peer.brain.db.execute("PRAGMA query_only=ON")
+                yield name, _classify_update(member, peer, previous, latest)
+
+
 def _decision_history(
-    first, current, wording, templates, *, compare_copies=False, partial=False
+    first, current, wording, templates, *, compare_copies=False, partial=False, reviews=None
 ):
     # Hold measurement retrieval constant while varying stored task text.
     def measurement_query(_):
@@ -779,11 +822,18 @@ def _decision_history(
             ids["capacity"] = member.brain.db.execute(
                 "SELECT id FROM nodes WHERE kind='fact' AND text='Pilot capacity: 40'"
             ).fetchone()[0]
+        if reviews is not None:
+            reviews.update(_review_updates(house, jobs))
         for retired in (False, True):
             if retired:
                 with Agent(home) as member:
                     for name, key in old.items():
-                        if not partial or first[name] != current[name]:
+                        withdraw = (
+                            reviews[name] == "changed"
+                            if reviews is not None
+                            else not partial or first[name] != current[name]
+                        )
+                        if withdraw:
                             member.retire_episode(key)
             yield (
                 list(
@@ -836,25 +886,39 @@ def history_answers() -> dict:
         **report,
         "unchanged": _history_results(stable, measurements, checks),
         "partial": _partial_updates(limits, templates["same"]),
+        "reviewed": _partial_updates(limits, templates["same"], review=True),
     }
 
 
-def _partial_updates(limits, templates):
+def _partial_updates(limits, templates, *, review=False):
     """Balance the changed topics across all positions in the insertion order."""
-    cases = []
+    cases, checks = [], []
     for left, right in combinations(limits, 2):
         current = limits.copy()
         current[left], current[right] = limits[right], limits[left]
+        reviews = {} if review else None
         for rows, _, _ in _decision_history(
-            limits, current, "same", templates, compare_copies=True, partial=True
+            limits,
+            current,
+            "same",
+            templates,
+            compare_copies=True,
+            partial=True,
+            reviews=reviews,
         ):
             for row in rows:
                 terms = _history_terms(row["query"])
                 row["swapped"] = [left, right]
                 row["changes"] = len(set(terms) & {left, right})
                 cases.append(row)
+        if review:
+            checks.extend(
+                {"swapped": [left, right], "pilot": name, "result": result}
+                for name, result in reviews.items()
+            )
     return {
-        "retirement_scope": "changed_topics_only",
+        "retirement_scope": "verified_text_changes" if review else "changed_topics_only",
+        **({"reviews": checks} if review else {}),
         "summary": _decision_summary(cases, "changes"),
         "cases": cases,
     }

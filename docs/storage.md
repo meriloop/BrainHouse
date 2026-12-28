@@ -404,6 +404,22 @@ value. Resolving a changed value still requires a reliable update signal.
 These are repeated synthetic comparisons over four topics with no model
 calls. They measure retrieval and the fixed reader's conflict rule.
 
+The `reviewed` control repeats those swaps in fresh stores. The coordinator
+supplies the ordered round keys, task and participants to a read-only
+reviewer. It receives no limits or list of changed topics. The earlier
+receipts must agree on task and decision, with current Support sources
+and outdated partner sources. The reviewer verifies the new decision
+across both agents and its cited history. Only a verified difference in
+decision text triggers withdrawal in the temporary Support store.
+An unverified pair triggers no write and does not certify the old answer.
+
+All 24 previous partner sources were outdated, including 12 confirmations.
+The reviewer distinguished the 12 changes from those confirmations and
+matched the explicit withdrawal control on every ranked list and answer.
+This depends on fixed wording and known round order in idle stores.
+Rephrasing a decision could count as a change even with the same meaning.
+The probe does not enable automatic withdrawal in user databases.
+
 In each summary, `correct_with_both` counts correct answers with both
 required IDs among the hits. `correct_without_both` counts the other
 correct answers. Their sum is `correct`. The independent `both_current`

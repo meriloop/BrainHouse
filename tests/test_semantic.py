@@ -576,6 +576,29 @@ def _check_partial_updates(partial):
                 assert cell["both_current"] == (n if latest else 0)
 
 
+def test_unverified_new_decisions_cannot_trigger_retirement(monkeypatch):
+    from brainhouse import retrieval_probe
+
+    def missing(key, agents, *, expected_task, verify_history):
+        assert verify_history
+        return None
+
+    monkeypatch.setattr(retrieval_probe, "read_round_decision", missing)
+    checks = {}
+    template = "Pilot capacity: how many users can we invite for the {} pilot?"
+    before, after = retrieval_probe._decision_history(
+        {"harbor": 12, "ridge": 8},
+        {"harbor": 8, "ridge": 12},
+        "same",
+        (template, template),
+        partial=True,
+        reviews=checks,
+    )
+    assert checks == {"harbor": "unverified", "ridge": "unverified"}
+    assert before[0]
+    assert [dict(r, retired=True) for r in before[0]] == after[0]
+
+
 def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     from brainhouse import retrieval_probe
 
@@ -584,21 +607,29 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     read = retrieval_probe.read_round_decision
     keys = set()
 
-    def observe(key, agents, *, expected_task):
+    def observe(key, agents, *, expected_task, verify_history=False):
         keys.add(key)
         assert len(agents) == 2
         for agent in agents:
             assert agent.respond is None
             assert agent.brain.db.execute("PRAGMA query_only").fetchone()[0]
-        return read(key, agents, expected_task=expected_task)
+        return read(key, agents, expected_task=expected_task, verify_history=verify_history)
 
     monkeypatch.setattr(retrieval_probe, "read_round_decision", observe)
     retrieval_probe.main(["--history-answers"])
     raw = capsys.readouterr().out
-    assert len(keys) == 96 + 16
+    assert len(keys) == 96 + 16 + 24
     assert all(str(key) not in raw and key.hex not in raw for key in keys)
     report = json.loads(raw)
     _check_partial_updates(report["partial"])
+    reviewed = report["reviewed"]
+    assert reviewed["retirement_scope"] == "verified_text_changes"
+    assert len(reviewed["reviews"]) == 24
+    for check in reviewed["reviews"]:
+        expected = "changed" if check["pilot"] in check["swapped"] else "confirmed"
+        assert check["result"] == expected
+    assert reviewed["cases"] == report["partial"]["cases"]
+    assert reviewed["summary"] == report["partial"]["summary"]
     stable = report["unchanged"]
     assert stable["receipts"]["summary"] == {
         "latest": {"correct": 8},
