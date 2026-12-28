@@ -37,6 +37,21 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
     assert report["model_requests"] == 0
     policies = report["policies"]
     assert {"short_query", "numeric_fact", "recent_numeric"} <= policies.keys()
+    assert report["history_by_age"] == [
+        dict(age=age, both=both, numeric_only=lost, recent_only=gained, neither=neither)
+        for age, (both, lost, gained, neither) in enumerate(
+            [
+                (35, 0, 21, 0),
+                (24, 8, 0, 16),
+                (24, 8, 0, 8),
+                (24, 5, 0, 3),
+                (24, 0, 0, 0),
+                (16, 0, 0, 0),
+                (8, 0, 0, 0),
+            ],
+            1,
+        )
+    ]
     baseline = policies["fresh"]["runs"]
     assert len(baseline) == 8
     for name, arm in policies.items():
@@ -97,6 +112,35 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
         }
     }
     assert policies["four_facts"]["runs"][1]["rounds"][2]["answer"] == 2
+
+
+def test_recent_ranking_preserves_exact_access_to_displaced_rounds(monkeypatch):
+    from brainhouse import experiment
+
+    original = experiment.run_council
+    receipts = []
+    checked = []
+
+    def inspect(task, agents, **kwargs):
+        result = original(task, agents, **kwargs)
+        support = agents[0]
+        before = support.brain.db.total_changes
+        for key, expected in receipts:
+            episode = support.read_episode(support.episode_for_round(key))
+            assert json.loads(episode["text"])["synthesis"] == expected
+            assert not episode["retired"] and not episode["has_replaced_source"]
+            checked.append(key)
+        assert support.brain.db.total_changes == before
+        receipts.append((kwargs["round_id"], result["synthesis"]))
+        return result
+
+    monkeypatch.setattr(experiment, "run_council", inspect)
+    rows = _repeat_case(
+        [(5, n) for n in (0, 1, 2, 3, 4, 5, 8, 12)], "recent_numeric", changing=True
+    )
+    assert len(checked) == 28
+    assert len(rows[-1]["recalls"]["support"]["prior_rounds"]) == 4
+    assert 7 in rows[-1]["recalls"]["support"]["prior_rounds"]
 
 
 def test_short_query_preserves_task_and_does_not_filter_episodes(monkeypatch):

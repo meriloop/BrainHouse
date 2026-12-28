@@ -580,6 +580,29 @@ returned 176 episode hits overall and made the same decisions. This is a
 gain in recency on these sequences. It says nothing about tasks that need
 an older decision, or whether a model would benefit from recent history.
 
+The `history_by_age` report pairs each scheduled round with every earlier
+round in its sequence. A hit means either agent saw that exact round.
+Age is the distance in rounds. There are 224 comparisons across eight
+sequences. Both policies completed every round.
+
+| Age | Both | Numeric only | Recent only | Neither |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 35 | 0 | 21 | 0 |
+| 2 | 24 | 8 | 0 | 16 |
+| 3 | 24 | 8 | 0 | 8 |
+| 4 | 24 | 5 | 0 | 3 |
+| 5 | 24 | 0 | 0 | 0 |
+| 6 | 16 | 0 | 0 | 0 |
+| 7 | 8 | 0 | 0 | 0 |
+
+The gain of 21 immediately preceding decisions came at the cost of
+21 decisions two to four rounds back. Older hits stayed visible here.
+Each policy reinforces its own results over time, so this comparison
+includes feedback from earlier searches. For an audit, keep the round
+UUID and use `episode_for_round()` followed by `read_episode()` in the
+same store. This retrieves the historical record outside the search
+budget. Check its retirement and source status before reusing it.
+
 The numeric filter allows episodes and facts matching the full line
 `Pilot capacity: [0-9]+`. It reserves one fact slot and leaves up to four
 for history. It uses knowledge of the input format and never sees the

@@ -1075,6 +1075,28 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
     return rows
 
 
+def _paired_history_by_age(baseline, recent):
+    """Compare visibility of the same earlier round in matched schedules."""
+    counts = {}
+    for left, right in zip(baseline, recent, strict=True):
+        for a, b in zip(left["rounds"], right["rounds"], strict=True):
+            visible = [
+                {t for hit in row["recalls"].values() for t in hit["prior_rounds"]}
+                for row in (a, b)
+            ]
+            for age in range(1, a["round"]):
+                bucket = counts.setdefault(
+                    age, dict(age=age, both=0, numeric_only=0, recent_only=0, neither=0)
+                )
+                target = a["round"] - age
+                if target in visible[0]:
+                    key = "both" if target in visible[1] else "numeric_only"
+                else:
+                    key = "recent_only" if target in visible[1] else "neither"
+                bucket[key] += 1
+    return list(counts.values())
+
+
 def changing_limits():
     """Change one team at a time. Score exposure separately from the final decision."""
     report = {"mode": "rules", "model_requests": 0, "policies": {}}
@@ -1115,6 +1137,10 @@ def changing_limits():
             ),
             "runs": runs,
         }
+    report["history_by_age"] = _paired_history_by_age(
+        report["policies"]["numeric_fact"]["runs"],
+        report["policies"]["recent_numeric"]["runs"],
+    )
     return report
 
 
