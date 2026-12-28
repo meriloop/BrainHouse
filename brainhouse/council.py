@@ -459,7 +459,7 @@ def run_council(
             emit("recall", agent=name, hits=[ref.copy() for ref in refs])
             check_sources()
 
-        def before_respond():
+        def check_proposal_sources():
             if not active or name not in sources:
                 raise StaleProposal("Missing active proposal recall report")
             check_sources()
@@ -482,8 +482,10 @@ def run_council(
             return invoke if require_current_sources else callback
 
         options = proposal_options.copy()
-        if require_current_sources and _accepts_keyword(agent.propose, "before_respond"):
-            options["before_respond"] = guarded(before_respond)
+        if require_current_sources:
+            for checkpoint in ("before_skill", "before_respond"):
+                if _accepts_keyword(agent.propose, checkpoint):
+                    options[checkpoint] = guarded(check_proposal_sources)
         active = True
         try:
             proposal = agent.propose(task, on_recall=guarded(record_recall), **options)

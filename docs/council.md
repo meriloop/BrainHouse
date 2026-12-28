@@ -80,7 +80,7 @@ in later requests.
 When another writer can correct facts during a round, pass
 `require_current_sources=True`. The council checks each participant's
 reported local IDs after each recall. The built-in agent checks again
-after skills and before calling the proposal responder. When a proposal,
+before each skill and before calling the proposal responder. When a proposal,
 critique, revision or final decision returns, the council checks its
 sources **before publishing the reply**. If a fact changed during the
 request, the observer never receives that reply. If the observer itself
@@ -139,9 +139,13 @@ writers externally if a change between checks would be unacceptable.
 An empty recall report is valid. The guard checks the records actually
 reported and cannot detect omitted evidence, changes to skill output or updates after
 the last check. Custom proposals must call `on_recall` even for an empty list.
-If they do work between recall and inference, accept the optional
-`before_respond` keyword and call it with no arguments immediately before
-inference when supplied. Propagate any exception to stop the round.
+Custom proposals can accept the optional `before_skill` and
+`before_respond` callbacks. When supplied, call the first immediately
+before each skill and the second immediately before inference. Both take
+no arguments. Propagate any exception to stop the round. If a skill
+withdraws evidence, its effects remain, but the built-in agent skips
+the next skill without logging a failure for a call it never made.
+Use `history_rosters` to check earlier participants' stores too.
 With source checks enabled, catching a checkpoint failure inside a
 custom proposal and returning an answer still raises `StaleProposal`
 before publication. This cannot undo calls made inside custom code.

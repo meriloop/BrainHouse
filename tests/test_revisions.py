@@ -529,11 +529,75 @@ def test_guard_checks_previous_participants_after_peer_skills(tmp_path):
             return "ready"
 
         west.add_skill("check", change)
+        west.add_skill("next", lambda _: calls.append("next") or "done")
+        with pytest.raises(TypeError, match="before_skill"):
+            west.propose("pilot", before_skill=True)
         with pytest.raises(TypeError, match="before_respond"):
             west.propose("pilot", before_respond=True)
         with pytest.raises(StaleProposal):
             run_council("pilot", [east, west], arbitrate=reply, require_current_sources=True)
         assert calls == ["propose"]
+
+
+@pytest.mark.parametrize("withdraw", [True, False])
+def test_old_roster_checked_between_skills(tmp_path, withdraw):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    previous, current = uuid4(), uuid4()
+    calls, events = [], []
+
+    def respond(stage, prompt):
+        calls.append(stage)
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+        Agent(house.apartment("north")) as north,
+        Agent(north.home) as writer,
+    ):
+        _save_reference(east, previous, "pilot", east.learn("pilot"))
+        old = _save_reference(north, previous, "pilot", north.learn("pilot"))
+        west.learn("pilot")
+
+        def refresh(task):
+            calls.append("refresh")
+            if withdraw:
+                writer.retire_episode(old)
+            else:
+                writer.learn("unrelated note")
+            return "ready"
+
+        east.add_skill("refresh", refresh)
+        east.add_skill("next", lambda _: calls.append("next") or "done")
+
+        def run():
+            return run_council(
+                "pilot",
+                [east, west],
+                arbitrate=respond,
+                observe=events.append,
+                round_id=current,
+                require_current_sources=True,
+                history_rosters={previous: [east, north]},
+                recall_policy=RecallPolicy(episode_round=previous),
+            )
+
+        if withdraw:
+            with pytest.raises(StaleProposal):
+                run()
+            assert calls == ["refresh"]
+            assert [e["stage"] for e in events] == ["task", "recall"]
+            assert east.episode_for_round(current) is west.episode_for_round(current) is None
+        else:
+            assert run()["synthesis"] == "pilot"
+            assert calls[:3] == ["refresh", "next", "propose"]
+        assert east.brain.db.execute(
+            "SELECT action, outcome FROM events WHERE etype='skill' ORDER BY id"
+        ).fetchall() == (
+            [("refresh", "ok")] if withdraw else [("refresh", "ok"), ("next", "ok")]
+        )
 
 
 def test_guard_follows_retired_ancestors_but_ignores_unrelated_writes(tmp_path):
@@ -1624,7 +1688,7 @@ def test_live_history_read_budget(tmp_path, depth):
     assert cached <= 8 * depth
 
 
-@pytest.mark.parametrize("checkpoint", ["recall", "before_respond"])
+@pytest.mark.parametrize("checkpoint", ["recall", "before_skill", "before_respond"])
 def test_rolled_back_guard_failure_cannot_be_suppressed(tmp_path, monkeypatch, checkpoint):
     from uuid import uuid4
 
@@ -1642,16 +1706,20 @@ def test_rolled_back_guard_failure_cannot_be_suppressed(tmp_path, monkeypatch, c
         ref = _save_reference(a, prior, "pilot", a.learn("pilot"))
         _save_reference(b, prior, "pilot", b.learn("pilot"))
 
-        def propose(task, *, on_recall, before_respond):
+        def propose(task, *, on_recall, before_skill, before_respond):
             def report():
                 on_recall([{"id": ref, "score": 1.0}])
 
-            if checkpoint == "before_respond":
+            if checkpoint != "recall":
                 report()
             b.brain.db.execute("BEGIN")
             try:
                 with pytest.raises(RuntimeError, match="open transaction"):
-                    (report if checkpoint == "recall" else before_respond)()
+                    {
+                        "recall": report,
+                        "before_skill": before_skill,
+                        "before_respond": before_respond,
+                    }[checkpoint]()
             finally:
                 b.brain.db.rollback()
             return "unverified"

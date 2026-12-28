@@ -170,6 +170,7 @@ class Agent:
         task: str,
         *,
         on_recall: Callable[[list], None] | None = None,
+        before_skill: Callable[[], None] | None = None,
         before_respond: Callable[[], None] | None = None,
         reinforce: bool = True,
         recall_policy: RecallPolicy | None = None,
@@ -177,6 +178,8 @@ class Agent:
         """Optionally skip recall reinforcement. Skills and the responder still run."""
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
+        if before_skill is not None and not callable(before_skill):
+            raise TypeError("before_skill must be callable")
         if before_respond is not None and not callable(before_respond):
             raise TypeError("before_respond must be callable")
         kinds, k, minimum = self.recall_kinds, self.recall_k, self.recall_min_facts
@@ -223,6 +226,8 @@ class Agent:
                 self.brain._require_episode(recall_policy.episode_round, hits)
 
         for name, fn in self.skills.items():
+            if before_skill is not None:
+                before_skill()
             check_episode()
             name = _plain_text(name, "skill name")
             try:
