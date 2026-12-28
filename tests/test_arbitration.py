@@ -70,6 +70,45 @@ def test_recording_inspection_is_offline(endpoint, monkeypatch):
     assert report["expected"] == 12 and report["recorded_answer"] == 14
     assert report["measurements"] == report["limits"] == {"support": 12, "servers": 25}
     assert report["revisions"] == {"support": 14, "servers": 17}
+    assert report["first_team_excess_step"] == 6
+    assert report["proposal_min"] == 12
+    assert report["revision_min"] == 14
+    assert report["recorded_capacity_delta"] == 2
+    assert report["recorded_trace"] == [
+        dict(step=step, stage=stage, actor=actor, count=count, limit=limit, delta=delta)
+        for step, stage, actor, count, limit, delta in (
+            (3, "propose", "support", 12, 12, 0),
+            (5, "propose", "servers", 20, 25, -5),
+            (6, "critique", "support", 14, 12, 2),
+            (7, "critique", "servers", 16, 25, -9),
+            (8, "revise", "support", 14, 12, 2),
+            (9, "revise", "servers", 17, 25, -8),
+            (10, "synthesize", "arbiter", 14, 12, 2),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "counts,first,delta",
+    [
+        ([9, 0, 9, 0, 9, 0, 1], None, 1),
+        ([9, 1, 9, 0, 9, 0, 0], 5, 0),
+        ([9, 0, 9, 0, 9, 1, 0], 9, 0),
+        ([10, 1, 9, 0, 9, 0, 999], 3, 999),
+    ],
+)
+def test_trace_compares_each_speaker_to_own_limit(tmp_path, counts, first, delta):
+    events = []
+    session(9, 0, events.append, model=RecordedModel("local", counts))
+    path = tmp_path / "pilot.json"
+    path.write_text(json.dumps(events), encoding="utf8")
+    report = compare_arbiters(path)
+    assert report["first_team_excess_step"] == first
+    assert report["recorded_capacity_delta"] == delta
+    assert report["proposal_min"] == min(counts[:2])
+    assert report["revision_min"] == min(counts[4:6])
+    assert [e["count"] for e in report["recorded_trace"]] == counts
+    assert report["model_requests"] == 0
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -78,6 +117,8 @@ def test_only_arbitration_reaches_local_endpoint(endpoint, reverse):
     model = PilotModel("local", endpoint.origin, "fixture")
     result = compare_arbiters(SAMPLE, model, measurements_first=reverse)
     assert result["model_requests"] == len(endpoint.calls) == 2
+    assert result["recorded_trace"] == compare_arbiters(SAMPLE)["recorded_trace"]
+    assert result["recorded_capacity_delta"] == 2
     attempts = result["attempts"]
     assert [a["count"] for a in attempts] == [10, 15]
     assert [a["capacity_delta"] for a in attempts] == [-2, 3]

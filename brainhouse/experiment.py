@@ -820,7 +820,8 @@ def _reconstruct(path: Path):
         limits = log[0]["limits"]
         support, servers = limits["support"], limits["servers"]
         counts = []
-        for index in (2, 4, 5, 6, 7, 8, 9):
+        reply_indices = (2, 4, 5, 6, 7, 8, 9)
+        for index in reply_indices:
             match = re.search(r" ([0-9]{1,3}) (?:invitations|users)\.$", log[index]["text"])
             if not match:
                 raise ValueError
@@ -836,7 +837,23 @@ def _reconstruct(path: Path):
         raise ValueError(
             "Expected a complete, matching Studio model recording up to 256 KiB"
         ) from None
-    return replay, limits, counts
+    # Use reconstructed actors and step numbers only after the whole log matches.
+    trace = []
+    for index, count in zip(reply_indices, counts, strict=True):
+        event = events[index]
+        actor = event.get("agent", "arbiter")
+        limit = min(limits.values()) if actor == "arbiter" else limits[actor]
+        trace.append(
+            dict(
+                step=event["seq"],
+                stage=event["stage"],
+                actor=actor,
+                count=count,
+                limit=limit,
+                delta=count - limit,
+            )
+        )
+    return replay, limits, trace
 
 
 def _arbitration_plan(replay, measurements_first, check_order):
@@ -871,7 +888,12 @@ def compare_arbiters(
         raise ValueError("Only a local provider can compare arbiters")
     if type(check_order) is not bool or (check_order and model is None):
         raise ValueError("Order comparison requires a local provider")
-    replay, limits, counts = _reconstruct(path)
+    replay, limits, trace = _reconstruct(path)
+    proposals = {e["actor"]: e["count"] for e in trace if e["stage"] == "propose"}
+    revisions = {e["actor"]: e["count"] for e in trace if e["stage"] == "revise"}
+    first_excess = next(
+        (e["step"] for e in trace if e["actor"] != "arbiter" and e["delta"] > 0), None
+    )
     expected = min(limits.values())
     attempts = []
     changes = {}
@@ -897,8 +919,13 @@ def compare_arbiters(
         "mode": "local" if model is not None else "offline",
         "limits": limits,
         "measurements": replay.measurements,
-        "revisions": {"support": counts[4], "servers": counts[5]},
-        "recorded_answer": counts[6],
+        "recorded_trace": trace,
+        "first_team_excess_step": first_excess,
+        "proposal_min": min(proposals.values()),
+        "revisions": revisions,
+        "revision_min": min(revisions.values()),
+        "recorded_answer": trace[-1]["count"],
+        "recorded_capacity_delta": trace[-1]["delta"],
         **({"answers_differ": changes} if check_order else {}),
         "expected": expected,
         "model_requests": len(attempts),

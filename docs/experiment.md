@@ -784,6 +784,21 @@ and compares every field before calling a provider. This checks consistency
 with the pilot, without establishing who created the file. Partial recordings
 and offline rule runs cannot be used for this comparison.
 
+Use `recorded_trace` to follow the seven replies by Studio step number.
+For proposals, reviews and revisions, `delta` subtracts the **speaker's**
+own measurement, even when the review addresses the other team.
+For the arbiter it subtracts the smaller of the two measurements.
+A positive delta exceeds the applicable limit. A negative proposal delta
+can simply reflect a conservative offer.
+
+In this example, step 5 has a delta of −5. The first positive team delta
+occurs at step 6 (+2), so `first_team_excess_step` is 6. This field is
+null when neither team exceeds its own limit, even if the arbiter later
+does. Compare `proposal_min` (12), `revision_min` (14) and
+`recorded_answer` (14) with `expected` (12). The final
+`recorded_capacity_delta` is +2. These comparisons describe the recorded
+counts. The `attempts` array contains only new arbitration requests.
+
 The command stops before sending either request if it cannot read the file,
 reconstruct the events, verify the saved proposal sources or clean up the
 temporary replay database. A cleanup warning means temporary files may
