@@ -444,9 +444,8 @@ The historical text can contain sensitive material. Keep it local.
 
 Read `history["proposal_backend"]` from the same episode to identify
 the [search mode](storage.md#optional-semantic-search) used for the
-proposal. Built-in lookups store `semantic`, `lexical` or `words`.
-The values `lexical-fallback` and `words-fallback` indicate that the
-encoder failed. The string `"none"` means no search ran, for example
+proposal. Built-in lookups store `semantic`, `lexical`, `words` or
+`han_bigrams`. The suffix `-fallback` indicates that the encoder failed. The string `"none"` means no search ran, for example
 because the store was empty. A completed search can also return zero hits.
 
 Python `None` means the mode is unknown. This covers older episodes,

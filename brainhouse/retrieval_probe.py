@@ -385,7 +385,7 @@ def probe(
         "corrections": corrections,
         "lexical_floor": lexical_floor,
         "scores": scores,
-        "fallbacks": counts["lexical-fallback"] + counts["words-fallback"],
+        "fallbacks": sum(n for backend, n in counts.items() if backend.endswith("-fallback")),
         "recall_ms_total": round(elapsed * 1000, 2),
         "cases": cases,
     }
@@ -506,12 +506,15 @@ def multilingual_probe(encoder: Encoder | None = None):
             search = partial(probe, queries=queries, facts=facts)
             baseline = search()
             words = search(lexical_mode="words")
+            han = search(lexical_mode="han_bigrams")
             row = dict(
                 records=language,
                 questions=question_language,
                 baseline=baseline,
                 words=words,
                 words_changes=_changes(_matched_pairs(baseline, words, "words")),
+                han_bigrams=han,
+                han_vs_words=_changes(_matched_pairs(words, han, "han_bigrams")),
             )
             if encoder is not None:
                 candidate = search(encoder)

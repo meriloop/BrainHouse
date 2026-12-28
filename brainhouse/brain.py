@@ -13,6 +13,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
+from itertools import groupby
 from pathlib import Path
 from typing import NamedTuple
 from uuid import UUID
@@ -124,15 +125,38 @@ def _compare_records(text: str, vector: list[float]) -> Callable[[str, str], flo
     return score
 
 
-def _word_vector(text: str) -> dict[str, float]:
-    counts = Counter(_tokens(text))
+def _is_han(char: str) -> bool:
+    return unicodedata.name(char, "").startswith(
+        ("CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-")
+    )
+
+
+def _han_terms(text: str):
+    """Split Han runs into overlapping pairs without joining across token boundaries."""
+    for token in _tokens(text):
+        if token.isascii():
+            yield token
+            continue
+        for han, chars in groupby(token, key=_is_han):
+            run = "".join(chars)
+            if han and len(run) > 1:
+                for start in range(len(run) - 1):
+                    yield run[start : start + 2]
+            else:
+                yield run
+
+
+def _word_vector(text: str, *, han=False) -> dict[str, float]:
+    counts = Counter(_han_terms(text) if han else _tokens(text))
     norm = math.sqrt(sum(n * n for n in counts.values()))
     return {word: n / norm for word, n in counts.items()}
 
 
-def _word_similarity(query: dict[str, float], text: str) -> float:
+def _word_similarity(query: dict[str, float], text: str, *, han=False) -> float:
     # A permutation of identical counts must not win a tie due to summation order.
-    return math.fsum(query.get(word, 0.0) * value for word, value in _word_vector(text).items())
+    return math.fsum(
+        query.get(word, 0.0) * value for word, value in _word_vector(text, han=han).items()
+    )
 
 
 def normalize_kinds(kinds: tuple[str, ...] | list[str] | None) -> tuple[str, ...] | None:
@@ -174,6 +198,8 @@ def _known_backend(value):
         "semantic",
         "lexical-fallback",
         "words-fallback",
+        "han_bigrams",
+        "han_bigrams-fallback",
     ):
         return value
     return None
@@ -280,8 +306,8 @@ class Brain:
         lexical_floor: float = 0.0,
         lexical_mode: str = "hashed",
     ):
-        if lexical_mode not in ("hashed", "words"):
-            raise ValueError("lexical_mode must be hashed or words")
+        if lexical_mode not in ("hashed", "words", "han_bigrams"):
+            raise ValueError("lexical_mode must be hashed, words or han_bigrams")
         self._lexical_mode = lexical_mode
         if not 0 <= semantic_floor <= 1:
             raise ValueError("semantic_floor must be between 0 and 1")
@@ -847,10 +873,12 @@ class Brain:
         else:
             self.last_retrieval = "lexical"
         if similarities is None:
-            if self._lexical_mode == "words":
-                self.last_retrieval = "words-fallback" if self._index is not None else "words"
-                words = _word_vector(query)
-                similarities = [_word_similarity(words, r[2]) for r in rows]
+            if self._lexical_mode in ("words", "han_bigrams"):
+                han = self._lexical_mode == "han_bigrams"
+                backend = "han_bigrams" if han else "words"
+                self.last_retrieval = backend + ("-fallback" if self._index is not None else "")
+                words = _word_vector(query, han=han)
+                similarities = [_word_similarity(words, r[2], han=han) for r in rows]
             else:
                 compare = _compare_records(query, embed(query))
                 similarities = [compare(r[2], r[3]) for r in rows]

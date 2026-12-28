@@ -19,7 +19,7 @@ Each Agent owns a SQLite connection. Use a context manager or call `close()`. Op
 2. Scan the selected agent’s nodes. Rank by cosine similarity multiplied by a factor derived from each node’s energy. Discard scores at or below 0.05.
 3. Return up to five matches by default, with ID, kind, text and score. By default, each returned node gains 0.1 energy. Reading changes future rankings.
 
-Both lexical modes apply Unicode NFC before splitting queries and records
+All lexical modes apply Unicode NFC before splitting queries and records
 into words. For example, a precomposed letter in “über” matches the same
 letter entered as a base character and a combining mark. Marks that
 remain after normalization stay attached to a preceding word. This keeps
@@ -53,11 +53,34 @@ For a word-frequency search, open `Agent(home, lexical_mode="words")`.
 This computes cosine similarity directly from counts of lowercased words
 at query time. It ignores word order and drops adjacent pairs. Words must
 match exactly, with no stemming or translation. Stored vectors and graph
-links still use the default hash representation. Both modes share the same
+links still use the default hash representation. All modes share the same
 weights, filters and revision checks. Use `reinforce=False` for comparisons.
 An encoder still takes priority. Check `agent.brain.last_retrieval` for
 `words` or `words-fallback` if an encoder failed. The default mode is
 `lexical_mode="hashed"`.
+
+### Search text without spaces between Han characters
+
+Use `lexical_mode="han_bigrams"` for an optional word-frequency variant.
+It splits each run of Han ideographs into overlapping pairs. For example,
+“博物馆” yields “博物” and “物馆”. An isolated ideograph stays a single
+term, so a one-character query cannot match the interior of a longer run.
+Pairs never cross punctuation, spaces, digits or a change to a different
+script. Other text still uses whole words. This option needs no downloads
+or migration. It changes retrieval only. Stored hashes and links stay intact.
+
+```python
+from tempfile import TemporaryDirectory
+from brainhouse import Agent, House
+
+with TemporaryDirectory() as root:
+    home = House(root).apartment("reader")
+    with Agent(home) as writer:
+        bridge = writer.learn("北桥星期五重新开放。")
+    with Agent(home, lexical_mode="han_bigrams") as reader:
+        hits = reader.recall("北桥什么时候重新开放？", reinforce=False)
+        assert hits[0]["id"] == bridge
+```
 
 ### Inspect a ranking without changing weights
 
@@ -204,6 +227,8 @@ Inspect `agent.brain.last_retrieval` after each query.
 | `lexical-fallback` | Encoder unavailable or invalid batch, whole query reranked with hashes |
 | `words` | Word frequencies, no encoder configured |
 | `words-fallback` | Encoder unavailable or invalid batch, whole query reranked by word frequency |
+| `han_bigrams` | Word frequencies with overlapping pairs of Han characters |
+| `han_bigrams-fallback` | Encoder failed and the whole query used Han pairs and words |
 
 A failed batch clears the document cache. The next query retries the encoder.
 An empty result from a working encoder stays empty. By default, returned
@@ -212,7 +237,7 @@ hits gain energy even if the encoder failed.
 Use `agent.recall(query, reinforce_fallback=False)` to receive the same
 fallback ranking without increasing the weights of those hits. For proposals
 and councils pass `recall_policy=RecallPolicy(reinforce_fallback=False)`.
-This applies to both `lexical-fallback` and `words-fallback`. Successful
+This applies to all three lexical fallback modes. Successful
 semantic lookups and agents configured without an encoder still reinforce.
 Setting `reinforce=False` disables reinforcement across all search modes.
 Council episodes and their source references are still saved. The option
@@ -302,12 +327,20 @@ in `stores`, plus rankings and matched changes under `pairs`.
 | Spanish | 6 | 6 | 0 | 0 |
 | Simplified Chinese | 0 | 0 | 2 | 2 |
 
-Both lexical modes treat each of these unspaced Chinese sentences as a
+The hashed and word modes treat each unspaced Chinese sentence here as a
 single token. An empty list on both missing questions is therefore a poor
 indicator of quality on its own. For different languages, word search
 found no target among the first three on 36 answerable questions. Hashed
 search found two, both without shared tokens. Hash collisions can produce
 these hits. They do not demonstrate translation ability.
+
+The same command includes `han_bigrams` and its changes relative to
+word search in `han_vs_words`. The Han pairs placed the intended record
+first on all six Chinese questions, up from zero. They also returned a
+record for **both** missing details. The ticket price does not answer
+when the museum opens, and the repair location does not give a price.
+All other language pairs had unchanged hit and empty-list metrics.
+This comparison covers 72 questions for each of the three lexical modes.
 
 To compare a locally configured encoder on the same inputs, omit
 `--words` and set `BRAINHOUSE_ENCODER_DIR`. Check each pair's

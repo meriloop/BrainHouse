@@ -10,7 +10,9 @@ from brainhouse import Agent, House, LocalEncoder, RecallPolicy
 from brainhouse.semantic import SemanticIndex
 
 
-@pytest.mark.parametrize("mode, backend", [("hashed", "lexical"), ("words", "words")])
+@pytest.mark.parametrize(
+    "mode, backend", [("hashed", "lexical"), ("words", "words"), ("han_bigrams", "han_bigrams")]
+)
 def test_fallback_guard_only_freezes_failed_batches(tmp_path, mode, backend):
     home = House(tmp_path).apartment("reader")
     encode = Mock(side_effect=[RuntimeError(), [], [[1], [1]], [[1]], RuntimeError()])
@@ -1302,11 +1304,20 @@ def test_multilingual_pairings_hold_question_targets_and_record_order_fixed(
     for (language, questions), pair in pairs.items():
         assert "candidate" not in pair
         reference = pairs[questions, questions]["baseline"]["cases"]
-        for mode in ("baseline", "words"):
+        for mode in ("baseline", "words", "han_bigrams"):
             rows = pair[mode]["cases"]
             assert [r["expected"] for r in rows] == labels + [None, None]
             assert [r["query"] for r in rows] == [r["query"] for r in reference]
             assert all(set(r["ranked"]) <= set(labels) and len(r["ranked"]) <= 3 for r in rows)
+        if language == questions == "zh-CN":
+            assert pair["han_vs_words"]["hit_at_1"] == {"gained": list(range(6)), "lost": []}
+            assert pair["han_vs_words"]["empty_at_3"] == {"gained": [], "lost": [6, 7]}
+        else:
+            assert all(
+                not indices
+                for changes in pair["han_vs_words"].values()
+                for indices in changes.values()
+            )
         assert pair["words"]["scores"]["words"]["hit_at_1"] == int(
             language == questions and questions != "zh-CN"
         )
@@ -1337,3 +1348,44 @@ def test_multilingual_semantic_fallback_is_local_to_each_pair(monkeypatch, capsy
         for side in ("lexical_on_paired", "semantic_on_paired"):
             assert comparison[side]["answerable"] == 6 - expected_failures // 2
             assert comparison[side]["unanswerable"] == 2 - expected_failures // 2
+
+
+def test_han_bigram_boundaries_and_mixed_scripts():
+    from brainhouse.brain import _han_terms
+
+    assert list(_han_terms("北桥，维修站 ABC007站点123 大 门")) == [
+        "北桥",
+        "维修",
+        "修站",
+        "abc007",
+        "站点",
+        "123",
+        "大",
+        "门",
+    ]
+    assert list(_han_terms("𠀀森林 École U\u0308ber")) == ["𠀀森", "森林", "école", "über"]
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_han_mode_reads_existing_revisions_without_rewriting_vectors(tmp_path, fallback):
+    home = House(tmp_path).apartment("reader")
+    with Agent(home) as writer:
+        old = writer.learn("北桥星期五重新开放。")
+        current = writer.correct_fact(old, "北桥星期六重新开放。")
+        writer.learn("北，桥")
+        writer.learn("编号014")
+        original = writer.brain.db.execute("SELECT * FROM nodes ORDER BY id").fetchall()
+
+    with Agent(
+        home, lexical_mode="han_bigrams", encoder=(lambda batch: []) if fallback else None
+    ) as reader:
+        reader.brain.db.execute("PRAGMA query_only=ON")
+        hits = reader.recall("北桥什么时候重新开放？", reinforce=False)
+        assert [hit["id"] for hit in hits] == [current]
+        assert hits[0]["text"] == "北桥星期六重新开放。"
+        assert reader.brain.last_retrieval == (
+            "han_bigrams-fallback" if fallback else "han_bigrams"
+        )
+        assert reader.recall("14", reinforce=False) == []
+        assert reader.recall("014", reinforce=False)[0]["text"] == "编号014"
+        assert reader.brain.db.execute("SELECT * FROM nodes ORDER BY id").fetchall() == original

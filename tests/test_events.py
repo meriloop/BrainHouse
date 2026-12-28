@@ -366,7 +366,7 @@ def test_reopened_episode_preserves_ranked_local_sources(tmp_path, observed):
         assert west.episode_sources(result["episodes"]["west"]) == []
 
 
-@pytest.mark.parametrize("mode", ["hashed", "words"])
+@pytest.mark.parametrize("mode", ["hashed", "words", "han_bigrams"])
 def test_backend_recorded_before_observer_lookup_and_preserved_on_restart(tmp_path, mode):
     house = House(tmp_path)
 
@@ -408,7 +408,7 @@ def test_backend_recorded_before_observer_lookup_and_preserved_on_restart(tmp_pa
         )
 
     for name, backend in (
-        ("first", "words-fallback" if mode == "words" else "lexical-fallback"),
+        ("first", "lexical-fallback" if mode == "hashed" else mode + "-fallback"),
         ("second", "semantic"),
     ):
         with Agent(house.apartment(name)) as reader:
