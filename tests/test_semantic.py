@@ -583,13 +583,33 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
             assert cell["correct_with_both"] <= cell["both_current"]
             if group is report or group is report["mixed"]:
                 assert cell["correct_without_both"] == 0
+    comparisons = {"latest_copy", "latest_episode"}
+    controls = [cell for cell in stable["summary"] if cell["policy"] in comparisons]
+    assert len(controls) == 8
+    for cell in controls:
+        if cell["policy"] == "latest_copy":
+            assert cell["correct_with_both"] == cell["correct"] == 6
+        else:
+            expected = 3 if cell["budget"] == 2 else 6
+            assert cell["correct"] == expected
+            assert cell["correct_with_both"] == (expected if cell["retired"] else 0)
+    for case in stable["cases"]:
+        if case["policy"] == "latest_copy":
+            assert set(case["required"]) <= set(case["ranked"])
+            assert set(case["superseded"]).isdisjoint(case["ranked"])
     for group, expected_hits in ((stable, 0), (stable["mixed"], 1)):
         for retired in (False, True):
-            cells = [cell for cell in group["summary"] if cell["retired"] == retired]
+            cells = [
+                cell
+                for cell in group["summary"]
+                if cell["retired"] == retired and cell["policy"] not in comparisons
+            ]
             correct = [
                 row
                 for row in group["cases"]
-                if row["retired"] == retired and row["outcome"] == "correct"
+                if row["retired"] == retired
+                and row["outcome"] == "correct"
+                and row["policy"] not in comparisons
             ]
             assert len(correct) == sum(cell["correct"] for cell in cells) == 14
             assert sum(cell["correct_with_both"] for cell in cells) == (14 if retired else 0)
@@ -915,3 +935,44 @@ def test_recent_episode_uses_only_eligible_episode_slots(tmp_path, distinct):
             agent.recall("query", prefer_latest_episode=1)
         with pytest.raises(TypeError):
             RecallPolicy(prefer_latest_episode="false")
+
+
+@pytest.mark.parametrize("distinct", [False, True])
+def test_latest_copy_keeps_text_rank_and_uses_actual_source_score(tmp_path, distinct):
+    with Agent(
+        House(tmp_path).apartment("team"),
+        encoder=lambda batch: [[1]] * len(batch),
+        distinct_episodes=distinct,
+    ) as agent:
+        old = agent.learn("north", "episode")
+        fact = agent.learn("north")
+        other = agent.learn("south", "episode")
+        agent.recall("query", 1)
+        new = agent.learn("north", "episode")
+        recent = agent.learn("south", "episode")
+        retired = agent.learn("north", "episode")
+        agent.retire_episode(retired)
+        hits = agent.recall("query", 3, prefer_latest_copy=True)
+        assert [h["id"] for h in hits] == [new, fact, recent]
+        assert hits[0]["score"] == 1.0
+        assert dict(agent.brain.db.execute("SELECT id,energy FROM nodes")) == {
+            old: 1.1,
+            fact: 1.1,
+            other: 1.0,
+            new: 1.1,
+            recent: 1.1,
+            retired: 1.0,
+        }
+        hits = agent.recall(
+            "query",
+            2,
+            prefer_latest_copy=True,
+            prefer_latest_episode=True,
+            min_facts=1,
+            reinforce=False,
+        )
+        assert [h["id"] for h in hits] == [recent, fact]
+        with pytest.raises(TypeError, match="prefer_latest_copy"):
+            agent.recall("query", prefer_latest_copy=1)
+        with pytest.raises(TypeError, match="prefer_latest_copy"):
+            RecallPolicy(prefer_latest_copy=1)

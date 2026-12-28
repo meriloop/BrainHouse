@@ -365,7 +365,19 @@ the same words in either case.
 | Query and policy | Correct before | Correct with both latest sources before | Correct after | Correct with both latest sources after |
 | --- | ---: | ---: | ---: | ---: |
 | Two decisions, episodes only, two hits | 6/6 | 0/6 | 6/6 | 6/6 |
+| Two decisions, latest episode first, two hits | 3/6 | 0/6 | 3/6 | 3/6 |
+| Two decisions, latest copy per text, two hits | 6/6 | 6/6 | 6/6 | 6/6 |
 | Measurement and decision, interleaved hashing | 4/4 | 0/4 | 4/4 | 4/4 |
+
+The two additional episode policies in `unchanged` use the same questions
+and records. With two hits, `latest_episode` promotes the final pilot even
+when a question asks about two other pilots. The reader then lacks one
+answer and abstains in three cases. With five hits it answers all six but
+still lacks at least one current copy in every case before retirement.
+The [latest copy preference](council.md#repeated-decisions) (`latest_copy`)
+keeps the ranked topics and selects the newer ID for each identical text.
+It retrieves both current copies on all six questions at both budgets.
+This control assumes insertion order follows event order.
 
 In each summary, `correct_with_both` counts correct answers with both
 required IDs among the hits. `correct_without_both` counts the other

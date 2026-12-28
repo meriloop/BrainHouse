@@ -343,11 +343,22 @@ separate evidence, set `distinct_episodes=False` on the agent. The lower-level
 `Brain.recall()` returns individual records unless explicitly passed
 `distinct_episodes=True`. See the [repeated council experiment](experiment.md#repeated-councils).
 
+When multiple rounds have **identical episode text**, use
+`RecallPolicy(prefer_latest_copy=True)` or pass `prefer_latest_copy=True`
+to `Agent.recall()` or `Brain.recall()`. This returns one copy per text
+even if normal deduplication is off. The strongest eligible copy sets the
+text's position. The eligible copy with the largest local ID supplies the
+returned ID, score and references, and only that copy gains energy.
+A lower score can therefore appear ahead of a higher one. Facts and notes
+keep their own slots. A changed number or different wording creates a
+different text and still needs explicit correction or retirement.
+
 When a task needs the most recently stored decision, pass
 `RecallPolicy(prefer_latest_episode=True)` to the council via
 `recall_policy`, or pass `prefer_latest_episode=True` directly to
 `Agent.recall()` or `Brain.recall()`. This puts the eligible episode
-with the largest local ID in the first episode slot. Restrict the topic
+with the largest local ID in the first episode slot. If both preferences
+are enabled, the copy selection runs first. Restrict the topic
 with `accept` if needed. The ID reflects insertion order, which can
 differ from event time for imported records.
 

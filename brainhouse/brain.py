@@ -184,6 +184,23 @@ class _EpisodeStatus(NamedTuple):
     dependent: frozenset[int]
 
 
+def _latest_copies(scored):
+    """Keep the first slot per episode text but return the newest eligible source."""
+    result = []
+    slots = {}
+    for score, row in scored:
+        nid, kind, text = row[:3]
+        if kind == "episode":
+            if text in slots:
+                slot = slots[text]
+                if nid > result[slot][1][0]:
+                    result[slot] = (score, row)
+                continue
+            slots[text] = len(result)
+        result.append((score, row))
+    return result
+
+
 def _prefer_latest_episode(scored, distinct):
     """Rotate episode candidates without moving facts or notes."""
     slots = [i for i, (_, row) in enumerate(scored) if row[1] == "episode"]
@@ -636,9 +653,12 @@ class Brain:
         accept: Callable[[str, str], bool] | None = None,
         require_unique: bool = False,
         prefer_latest_episode: bool = False,
+        prefer_latest_copy: bool = False,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
+        if type(prefer_latest_copy) is not bool:
+            raise TypeError("prefer_latest_copy must be a boolean")
         if type(prefer_latest_episode) is not bool:
             raise TypeError("prefer_latest_episode must be a boolean")
         if type(require_unique) is not bool:
@@ -769,6 +789,8 @@ class Brain:
                     for score, row in scored
                     if row[:3] in current and row[0] not in outdated
                 ]
+            if prefer_latest_copy:
+                scored = _latest_copies(scored)
             if prefer_latest_episode:
                 _prefer_latest_episode(scored, distinct_episodes)
             # Reserve only for eligible facts. A writer may have corrected

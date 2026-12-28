@@ -587,12 +587,17 @@ def _read_decisions(stage, prompt):
     return json.dumps([next(iter(counts[name])) for name in pair])
 
 
-def _decision_cases(home, current, ids, old, retired, wording):
+def _decision_cases(home, current, ids, old, retired, wording, *, compare_copies=False):
     policies = {
         "default": {},
         "four_facts": {"min_facts": 4},
         "episodes": {"kinds": ("episode",)},
     }
+    if compare_copies:
+        policies.update(
+            latest_episode={"kinds": ("episode",), "prefer_latest_episode": True},
+            latest_copy={"kinds": ("episode",), "prefer_latest_copy": True},
+        )
     with Agent(home, respond=_read_decisions) as reader:
         reader.brain.db.execute("PRAGMA query_only=ON")
         for policy, options in policies.items():
@@ -732,7 +737,7 @@ def _receipt_checks(house, jobs, current, retired, wording):
                     }
 
 
-def _decision_history(first, current, wording, templates):
+def _decision_history(first, current, wording, templates, *, compare_copies=False):
     # Hold measurement retrieval constant while varying stored task text.
     def measurement_query(_):
         return "Pilot capacity"
@@ -778,7 +783,11 @@ def _decision_history(first, current, wording, templates):
                     for key in old.values():
                         member.retire_episode(key)
             yield (
-                list(_decision_cases(home, current, ids, old, retired, wording)),
+                list(
+                    _decision_cases(
+                        home, current, ids, old, retired, wording, compare_copies=compare_copies
+                    )
+                ),
                 list(_mixed_cases(home, current, ids, old, retired, wording)),
                 list(_receipt_checks(house, jobs, current, retired, wording)),
             )
@@ -809,7 +818,7 @@ def history_answers() -> dict:
     # separate so it cannot inflate performance on actual changes.
     stable, measurements, checks = [], [], []
     for decisions, mixed_rows, receipt_rows in _decision_history(
-        limits, limits.copy(), "same", templates["same"]
+        limits, limits.copy(), "same", templates["same"], compare_copies=True
     ):
         stable.extend(decisions)
         measurements.extend(mixed_rows)
