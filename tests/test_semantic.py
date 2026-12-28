@@ -549,6 +549,34 @@ def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
     assert reverse["summary"] == summary
 
 
+def _check_wording_control(control):
+    rows = control["cases"]
+    assert len(rows) == 36
+    assert len({(r["variant"], r["reverse"], r["state"]) for r in rows}) == 36
+    for row in rows:
+        if row["state"] != "complete":
+            assert row["decisions"] is None
+            assert set(row["results"].values()) == {"unverified"}
+            continue
+        before, after = row["decisions"]
+        assert (after if row["reverse"] else before) == "Invite 12 users."
+        results = row["results"]
+        if row["variant"] in ("unseen", "condition"):
+            assert results["directive"] == "unverified"
+        else:
+            assert results["directive"] == row["expected"]
+        if row["variant"] in ("negation", "condition"):
+            assert results["number"] == "confirmed" and row["expected"] == "changed"
+    summary = control["summary"]
+    assert summary["literal"]["false_change"] == 4
+    assert summary["number"]["false_confirmation"] == 4
+    assert summary["directive"]["abstained"] == 4
+    for scores in summary.values():
+        assert scores["correct"] == 8
+        assert scores["declined"] == 24
+        assert sum(scores.values()) == 36
+
+
 def _check_partial_updates(partial):
     assert partial["retirement_scope"] == "changed_topics_only"
     assert len(partial["cases"]) == 6 * 6 * 5 * 2 * 2
@@ -618,9 +646,10 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     monkeypatch.setattr(retrieval_probe, "read_round_decision", observe)
     retrieval_probe.main(["--history-answers"])
     raw = capsys.readouterr().out
-    assert len(keys) == 96 + 16 + 24
+    assert len(keys) == 96 + 16 + 24 + 36
     assert all(str(key) not in raw and key.hex not in raw for key in keys)
     report = json.loads(raw)
+    _check_wording_control(report["wording_control"])
     _check_partial_updates(report["partial"])
     reviewed = report["reviewed"]
     assert reviewed["retirement_scope"] == "verified_text_changes"

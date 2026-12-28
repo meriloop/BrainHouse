@@ -745,12 +745,12 @@ def _receipt_checks(house, jobs, current, retired, wording):
                     }
 
 
-def _classify_update(member, peer, previous, latest):
+def _verified_pair(member, peer, previous, latest):
     """Compare two coordinator-ordered receipts in a static synthetic store."""
     old_key, task = previous
     new_key, new_task = latest
     if task != new_task or old_key == new_key:
-        return "unverified"
+        return None
     agents = [member, peer]
     old = inspect_round(old_key, agents)
     participants = old["participants"]
@@ -760,15 +760,24 @@ def _classify_update(member, peer, previous, latest):
         and participants[member.name]["status"] == "current"
         and participants[peer.name]["status"] == "outdated"
     ):
-        return "unverified"
+        return None
     episode = member.read_episode(participants[member.name]["episode"])
     saved = json.loads(episode["text"])
     if saved["task"] != task or not saved["synthesis"].strip():
-        return "unverified"
+        return None
     decision = read_round_decision(new_key, agents, expected_task=task, verify_history=True)
     if decision is None:
+        return None
+    return saved["synthesis"], decision
+
+
+def _compare_pair(pair, extract=str):
+    if pair is None:
         return "unverified"
-    return "confirmed" if decision == saved["synthesis"] else "changed"
+    before, after = map(extract, pair)
+    if before is None or after is None:
+        return "unverified"
+    return "confirmed" if before == after else "changed"
 
 
 def _review_updates(house, jobs):
@@ -777,7 +786,144 @@ def _review_updates(house, jobs):
         for name, (previous, latest) in jobs.items():
             with Agent(house.apartment(name)) as peer:
                 peer.brain.db.execute("PRAGMA query_only=ON")
-                yield name, _classify_update(member, peer, previous, latest)
+                yield name, _compare_pair(_verified_pair(member, peer, previous, latest))
+
+
+def _directive(text):
+    """Closed pilot vocabulary. Never interpret a fragment of a longer decision."""
+    match = re.fullmatch(
+        r"(Invite|Send invitations to|Do not invite|Do not send invitations to) ([0-9]{1,6}) users[.]",
+        text,
+    )
+    if match:
+        return match[1].startswith("Do not"), int(match[2])
+    return None
+
+
+def _single_number(text):
+    numbers = re.findall(r"[0-9]+", text)
+    return numbers[0] if len(numbers) == 1 else None
+
+
+def _wording_pair(home, partner, limits, formats):
+    class InterruptedSave(Exception):
+        pass
+
+    def interrupt(name, episode):
+        raise InterruptedSave
+
+    def render(pattern, stage, prompt):
+        count = decide(stage, prompt).split()[1]
+        return pattern.format(count)
+
+    interrupted = uuid4()
+    task = "Pilot capacity"
+    keys = [uuid4(), uuid4()]
+    with (
+        Agent(home, respond=Reviewer(), recall_kinds=("fact",)) as member,
+        Agent(partner, respond=Reviewer(), recall_kinds=("fact",)) as peer,
+    ):
+        member.learn("Pilot capacity: 40")
+        fact = None
+        for key, limit, template in zip(keys, limits, formats, strict=True):
+            text = f"Pilot capacity: {limit}"
+            fact = peer.learn(text) if fact is None else peer.correct_fact(fact, text)
+
+            run_council(
+                task,
+                [member, peer],
+                arbitrate=partial(render, template),
+                round_id=key,
+                require_current_sources=True,
+            )
+        try:
+            run_council(
+                task,
+                [member, peer],
+                arbitrate=partial(render, formats[-1]),
+                round_id=interrupted,
+                on_episode=interrupt,
+                require_current_sources=True,
+            )
+        except InterruptedSave:
+            pass
+    with Agent(home) as member, Agent(partner) as peer:
+        for agent in (member, peer):
+            agent.brain.db.execute("PRAGMA query_only=ON")
+        previous = (keys[0], task)
+        pair = _verified_pair(member, peer, previous, (keys[1], task))
+        missing = _verified_pair(member, peer, previous, (uuid4(), task))
+        if (
+            member.episode_for_round(interrupted) is None
+            or peer.episode_for_round(interrupted) is not None
+        ):
+            raise RuntimeError("Expected only the first participant to have saved the round")
+        incomplete = _verified_pair(member, peer, previous, (interrupted, task))
+        return {"complete": pair, "missing": missing, "interrupted": incomplete}
+
+
+def _wording_control():
+    """Score literal and structured comparisons on the same ordered receipt pairs."""
+    invite = "Invite {} users."
+    variants = (
+        ("repeat", invite, 12, "confirmed"),
+        ("paraphrase", "Send invitations to {} users.", 12, "confirmed"),
+        ("new_count", "Send invitations to {} users.", 25, "changed"),
+        ("negation", "Do not invite {} users.", 12, "changed"),
+        ("unseen", "Please invite {} users.", 12, "confirmed"),
+        ("condition", "Invite {} users only after approval.", 12, "changed"),
+    )
+    readers = {"literal": str, "number": _single_number, "directive": _directive}
+    cases = []
+    for label, variant, limit, expected in variants:
+        for reverse in (False, True):
+            formats, limits = (invite, variant), (12, limit)
+            if reverse:
+                formats, limits = formats[::-1], limits[::-1]
+            with TemporaryDirectory() as root:
+                house = House(root)
+                pairs = _wording_pair(
+                    house.apartment("support"), house.apartment("partner"), limits, formats
+                )
+            for state, values in pairs.items():
+                cases.append(
+                    {
+                        "variant": label,
+                        "reverse": reverse,
+                        "state": state,
+                        "expected": expected if state == "complete" else "unverified",
+                        "decisions": values,
+                        "results": {
+                            name: _compare_pair(values, extract)
+                            for name, extract in readers.items()
+                        },
+                    }
+                )
+    summary = {}
+    for name in readers:
+        counts = Counter()
+        for row in cases:
+            result = row["results"][name]
+            if row["state"] != "complete":
+                counts["declined" if result == "unverified" else "unsupported"] += 1
+            elif result == "unverified":
+                counts["abstained"] += 1
+            elif result == row["expected"]:
+                counts["correct"] += 1
+            else:
+                counts["false_change" if result == "changed" else "false_confirmation"] += 1
+        summary[name] = {
+            key: counts[key]
+            for key in (
+                "correct",
+                "false_change",
+                "false_confirmation",
+                "abstained",
+                "declined",
+                "unsupported",
+            )
+        }
+    return {"summary": summary, "cases": cases}
 
 
 def _decision_history(
@@ -887,6 +1033,7 @@ def history_answers() -> dict:
         "unchanged": _history_results(stable, measurements, checks),
         "partial": _partial_updates(limits, templates["same"]),
         "reviewed": _partial_updates(limits, templates["same"], review=True),
+        "wording_control": _wording_control(),
     }
 
 

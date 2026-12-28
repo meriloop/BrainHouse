@@ -420,6 +420,27 @@ This depends on fixed wording and known round order in idle stores.
 Rephrasing a decision could count as a change even with the same meaning.
 The probe does not enable automatic withdrawal in user databases.
 
+The separate `wording_control` checks what a text comparison misses.
+Two agents calculate a pilot count from stored limits. A test renderer
+varies the instruction around that count. Six pairs run in both orders,
+including a repeated instruction, two paraphrases, a count change, a
+prohibition and a condition. Each comparison reads the same saved pair
+after closing and reopening both databases.
+
+| Comparison on 12 complete pairs | Correct | False changes | False confirmations | Abstentions |
+| --- | ---: | ---: | ---: | ---: |
+| Exact text | 8 | 4 | 0 | 0 |
+| Single number | 8 | 0 | 4 | 0 |
+| Restricted instruction grammar | 8 | 0 | 0 | 4 |
+
+The grammar recognizes two invitation verbs and their negations. It
+declines the unfamiliar polite request and the conditional instruction
+in both orders. This trades coverage for fewer mistakes on a controlled
+vocabulary. All three comparisons decline another 12 missing rounds and
+12 rounds interrupted after only Support saved its decision. Receipt
+checks establish who recorded the decision. They cannot establish that
+two free-form sentences have the same meaning.
+
 In each summary, `correct_with_both` counts correct answers with both
 required IDs among the hits. `correct_without_both` counts the other
 correct answers. Their sum is `correct`. The independent `both_current`
