@@ -78,6 +78,8 @@ footer{margin-bottom:30px}
 .votes span{display:block;font-size:13px;color:var(--muted)}
 .votes b{font-size:clamp(16px,1.6vw,21px);font-variant-numeric:tabular-nums;white-space:nowrap}
 #positions{margin:10px 0 0;border-bottom:1px solid var(--line)}
+#wording{color:var(--muted);font-size:13px;margin-bottom:9px}
+.entry .model-count{color:var(--aqua)}
 #timeline{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;margin-bottom:9px;font-size:13px;color:var(--muted)}
 #origin{color:var(--aqua);font-weight:600}
 #partial{color:var(--accent)}

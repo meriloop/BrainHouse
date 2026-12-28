@@ -100,6 +100,14 @@ a run started here. **JSON** marks an imported recording. For a model file,
 the local or cloud label comes from the file and its origin is unverified.
 Opening a recording never changes the server mode.
 
+In model timelines the bold number in each proposal, review, revision
+and decision is the accepted count. Studio supplies the surrounding
+sentence. The label above the votes distinguishes counts received during
+this session from counts reconstructed from a recording. For example,
+the recorded Support review uses 14. Its phrasing is a template. The JSON
+contains the formatted reply and excludes raw provider output. Successful
+reconstruction checks consistency and cannot authenticate the provider.
+
 The limits beside that label belong to the displayed run. Editing inputs,
 pausing playback or failing to open a file leaves them intact. When the inputs
 differ, a note under the form shows which limits the graph and JSON export use.

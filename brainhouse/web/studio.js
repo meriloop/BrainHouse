@@ -260,6 +260,13 @@ function render(n) {
     row.append(title,document.createElement("br"));
     if (e.stage==="recall") {
       row.append("Retrieved ", ...e.hits.map(hit => sourceButton(e.agent,hit.id)));
+    } else if (frames[0].mode !== "offline" &&
+               ["propose","critique","revise","synthesize"].includes(e.stage)) {
+      const [before, number, after] = e.text.split(/(\d+)/);
+      const count = document.createElement("b");
+      count.className = "model-count";
+      count.textContent = number;
+      row.append(before, count, after);
     } else {
       row.append(e.stage==="saved" ? "Both agents recorded the decision in temporary memory. Export JSON to keep it." :
         e.text.replace(/ cap=\d+$/, ""));
@@ -295,6 +302,11 @@ function startTimeline(events, origin = "session") {
   $("origin").textContent = origin==="example" ? "Example · Recorded local model" : origin==="file" ?
     "JSON · "+label+(source==="offline" ? "" : " · Unverified origin") :
     "This session · "+label;
+  const wording = $("wording");
+  wording.hidden = source==="offline";
+  wording.textContent = wording.hidden ? "" :
+    (origin==="session" ? "The model supplies" : "The recording supplies")+
+    " the bold counts. Studio writes the sentences.";
   $("limits").textContent = "Support "+limits.support+" · Servers "+limits.servers;
   frames = events;
   if (origin==="file") restoreLimits();

@@ -315,6 +315,7 @@ def test_example_replays_public_counts_without_inference(monkeypatch):
         expect(page.locator("#status")).to_have_text("Replay")
         expect(page.locator("#mode")).to_contain_text("Cloud model")
         expect(page.locator("#origin")).to_have_text("Example · Recorded local model")
+        expect(page.locator("#wording")).to_contain_text("The recording supplies")
         expect(page.locator("#notice")).to_contain_text("No model contacted")
         expect(example).to_be_disabled()
         expect(page.locator("#stop")).to_be_focused()
@@ -377,6 +378,8 @@ def test_model_error_preserves_public_prefix(endpoint, monkeypatch, failing_clea
             expect(status).to_have_text("Model error")
             assert ("Temporary files may remain" in page.inner_text("#notice")) == secondary
         expect(page.locator("#origin")).to_have_text("This session · Local model")
+        expect(page.locator("#wording")).to_contain_text("The model supplies")
+        expect(page.locator("#feed .model-count")).to_have_text(["15", "25"])
         expect(page.locator("#notice")).to_contain_text(
             "Review · Model returned an invalid count."
         )
@@ -778,6 +781,12 @@ def test_recorded_model_import_without_provider(studio_page):
         )
         expect(page.locator("#feed .entry")).to_have_count(length)
         expect(page.locator("#origin")).to_have_text("JSON · Cloud model · Unverified origin")
+        expect(page.locator("#wording")).to_contain_text("The recording supplies")
+        visible = {2: 0, 6: 3, 11: 7}[length]
+        expect(page.locator("#feed .model-count")).to_have_count(visible)
+        assert page.locator("#feed .model-count").all_text_contents() == [
+            str(value) for value in counts[:visible]
+        ]
         expect(page.locator("#status")).to_have_text(
             "Reconstructed" if length == 11 else "Reconstructed · partial"
         )
@@ -1051,6 +1060,15 @@ def test_recording_origin_survives_status_changes(studio_page):
     page.set_input_files("#file", recording)
     label = "JSON · Local model · Unverified origin"
     expect(origin).to_have_text(label)
+    wording = page.locator("#wording")
+    expect(wording).to_have_text(
+        "The recording supplies the bold counts. Studio writes the sentences."
+    )
+    numbers = page.locator("#feed .model-count")
+    expect(numbers).to_have_text(["12", "20", "14", "16", "14", "17", "14"])
+    page.locator("#seek").press("Home")
+    expect(numbers).to_have_count(0)
+    page.locator("#seek").press("End")
     expect(page.locator("#mode")).to_have_text("Server · Offline rules")
     page.click("#replay")
     page.click("#stop")
@@ -1068,9 +1086,12 @@ def test_recording_origin_survives_status_changes(studio_page):
     expect(page.locator("#status")).to_contain_text("Busy")
     expect(origin).to_have_text(label)
     expect(page.locator("#limits")).to_have_text("Support 12 · Servers 25")
+    expect(wording).to_be_visible()
     page.unroute("**/run")
     page.click("#run")
     expect(origin).to_have_text("This session · Offline rules")
+    expect(wording).to_be_hidden()
+    expect(numbers).to_have_count(0)
     expect(page.locator("#limits")).to_have_text("Support 999 · Servers 25")
     expect(page.locator("#status")).to_have_text("Complete")
     expect(page.locator("#decision")).to_have_text("25")
