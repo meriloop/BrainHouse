@@ -960,17 +960,18 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
     previous_round = None
     task = "Pilot capacity" if policy == "short_task" else STUDIO_TASK
     query = (lambda _: "Pilot capacity") if policy == "short_query" else None
+    numeric = RecallPolicy(
+        min_facts=1,
+        prefer_latest_episode=policy == "recent_numeric",
+        accept=lambda kind, text: (
+            kind == "episode"
+            or (kind == "fact" and re.fullmatch(r"Pilot capacity: [0-9]+", text) is not None)
+        ),
+    )
     selection = {
         "facts": RecallPolicy(kinds=("fact",)),
-        "numeric_fact": RecallPolicy(
-            min_facts=1,
-            accept=lambda kind, text: (
-                kind == "episode"
-                or (
-                    kind == "fact" and re.fullmatch(r"Pilot capacity: [0-9]+", text) is not None
-                )
-            ),
-        ),
+        "numeric_fact": numeric,
+        "recent_numeric": numeric,
         "one_fact": RecallPolicy(min_facts=1),
         "four_facts": RecallPolicy(min_facts=4),
     }.get(policy)
@@ -1085,6 +1086,7 @@ def changing_limits():
         "facts",
         "short_query",
         "numeric_fact",
+        "recent_numeric",
     ):
         runs = []
         for fixed, values in (

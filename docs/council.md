@@ -343,6 +343,21 @@ separate evidence, set `distinct_episodes=False` on the agent. The lower-level
 `Brain.recall()` returns individual records unless explicitly passed
 `distinct_episodes=True`. See the [repeated council experiment](experiment.md#repeated-councils).
 
+When a task needs the most recently stored decision, pass
+`RecallPolicy(prefer_latest_episode=True)` to the council via
+`recall_policy`, or pass `prefer_latest_episode=True` directly to
+`Agent.recall()` or `Brain.recall()`. This puts the eligible episode
+with the largest local ID in the first episode slot. Restrict the topic
+with `accept` if needed. The ID reflects insertion order, which can
+differ from event time for imported records.
+
+Filtering and score thresholds still apply. The preference cannot
+create an episode slot if facts occupy every slot. Scores retain their
+original values, so returned scores can appear out of order. With
+distinct episodes enabled, the newest eligible copy wins for its text.
+Other episode texts keep their relative order. For a specific known
+round, use `episode_for_round()` instead.
+
 ## Keep room for facts
 
 Past decisions can occupy every result even when their wording differs.

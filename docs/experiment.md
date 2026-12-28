@@ -546,7 +546,7 @@ fixture. It is not an estimate of the best setting on unseen data. See
 Run `python -m brainhouse.experiment --changing-limits` offline. One team
 keeps a limit of 5 or 25 for eight rounds. The other reports 0, 1, 2, 3, 4,
 5, 8, 12 against 5 or 0, 4, 8, 12, 20, 25, 32, 40 against 25. Swap the
-teams and run each sequence in both directions. All seven policies use the
+teams and run each sequence in both directions. All eight policies use the
 same eight sequences, Studio records, five retrieval slots and rule-based
 reviewers. No model runs.
 
@@ -559,6 +559,7 @@ reviewers. No model runs.
 | Facts only | 64 | 0 | 0 | 0 | 0 |
 | Short search query | 64 | 0 | 0 | 0 | 0 |
 | Reserve one numeric fact slot | 64 | 0 | 56 | 48 | 48 |
+| Same filter, latest eligible episode first | 64 | 0 | 56 | 48 | 48 |
 
 How recent was that history? Each entry in `prior_rounds` identifies the
 source round of the corresponding `prior_answers` entry. The score
@@ -568,6 +569,16 @@ qualify. Of 56 rounds after the initial decisions, four reserved fact
 slots surfaced the previous round 8 times. The `numeric_fact` policy
 did so 35 times. Both solved all 64 tasks. The distinct baseline saw
 the previous round 30 times, including rounds that lacked a measurement.
+
+In all 21 misses for `numeric_fact`, even the previous answer value was
+absent. With Support fixed at 5 and Servers increasing from 0, the first
+four decisions kept filling the four episode slots in rounds six to eight.
+The `recent_numeric` control changes only the
+[episode preference](council.md#repeated-decisions). It retrieved the
+immediately preceding decision in 56 of 56 follow-up rounds. Both policies
+returned 176 episode hits overall and made the same decisions. This is a
+gain in recency on these sequences. It says nothing about tasks that need
+an older decision, or whether a model would benefit from recent history.
 
 The numeric filter allows episodes and facts matching the full line
 `Pilot capacity: [0-9]+`. It reserves one fact slot and leaves up to four
@@ -596,7 +607,7 @@ same. The notification includes no new measurement.
 The report lists recalled decisions in `prior_answers`. The `history_seen`
 count includes rounds where at least one agent recalled any previous count.
 A wrong numeric decision matching a retrieved count contributes to
-`wrong_matches_history`. This was zero for all seven policies. A match alone
+`wrong_matches_history`. This was zero for all eight policies. A match alone
 cannot show that a reviewer copied a past answer. A round counts once
 toward `conflicting_history` if any retrieved count differs from the current
 optimum. Scoring happens after the search. For example, with Support fixed
@@ -607,7 +618,7 @@ five and one old answer. The council returned 2.
 
 All 34 misses occurred on the unchanged side. No completed answer was wrong.
 The reviewer requires an explicit measurement line and ignores numbers in
-episode text. In 878 proposal inputs across the seven policies, 168 contained
+episode text. In 1,006 proposal inputs across the eight policies, 224 contained
 old decisions. Of those, 34 lacked a current reading. These are counts of
 proposal inputs, including the one that stopped each failed round. A stopped
 round can skip the second participant. The default model reviewer also

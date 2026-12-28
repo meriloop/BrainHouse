@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from brainhouse import Agent, House, LocalEncoder
+from brainhouse import Agent, House, LocalEncoder, RecallPolicy
 from brainhouse.semantic import SemanticIndex
 
 
@@ -829,3 +829,56 @@ def test_accept_before_encoding_and_fallback(tmp_path):
         assert agent.brain.last_retrieval == "lexical-fallback"
         assert agent.recall("cargo", accept=lambda *_: False) == []
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize("distinct", [True, False])
+def test_recent_episode_uses_only_eligible_episode_slots(tmp_path, distinct):
+    def encode(batch):
+        return [[0, 1] if t == "unrelated" else [1, 0] for t in batch]
+
+    with Agent(
+        House(tmp_path).apartment("reviewer"),
+        encoder=encode,
+        distinct_episodes=distinct,
+        respond=lambda stage, prompt: prompt,
+    ) as agent:
+        old = agent.learn("old", "episode")
+        fact = agent.learn("fact")
+        copy = agent.learn("repeated", "episode")
+        note = agent.learn("memo", "note")
+        newest = agent.learn("repeated", "episode")
+        agent.learn("filtered", "episode")
+        agent.learn("unrelated", "episode")
+
+        def allowed(kind, text):
+            return text != "filtered"
+
+        def inspect(recent):
+            return [
+                h["id"]
+                for h in agent.recall(
+                    "query", 7, accept=allowed, prefer_latest_episode=recent, reinforce=False
+                )
+            ]
+
+        assert inspect(False) == [old, fact, copy, note] + ([] if distinct else [newest])
+        assert inspect(True) == [newest, fact, old, note] + ([] if distinct else [copy])
+        refs = []
+        agent.propose(
+            "query",
+            on_recall=refs.extend,
+            recall_policy=RecallPolicy(
+                k=2, min_facts=1, accept=allowed, prefer_latest_episode=True
+            ),
+        )
+        assert [h["id"] for h in refs] == [newest, fact]
+        assert agent.brain.db.execute(
+            "SELECT id FROM nodes WHERE energy > 1 ORDER BY id"
+        ).fetchall() == [(fact,), (newest,)]
+        assert (
+            agent.recall("query", 1, min_facts=1, prefer_latest_episode=True)[0]["id"] == fact
+        )
+        with pytest.raises(TypeError):
+            agent.recall("query", prefer_latest_episode=1)
+        with pytest.raises(TypeError):
+            RecallPolicy(prefer_latest_episode="false")

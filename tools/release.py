@@ -320,6 +320,7 @@ def check_readme_commands(python, folder):
             "facts",
             "short_query",
             "numeric_fact",
+            "recent_numeric",
         }
         or any(
             arm["scheduled"] != 64

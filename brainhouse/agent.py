@@ -27,9 +27,12 @@ class RecallPolicy:
     min_facts: int | None = None
     accept: Callable[[str, str], bool] | None = None
     require_unique: bool = False
+    prefer_latest_episode: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, "kinds", normalize_kinds(self.kinds))
+        if type(self.prefer_latest_episode) is not bool:
+            raise TypeError("prefer_latest_episode must be a boolean")
         if type(self.require_unique) is not bool:
             raise TypeError("require_unique must be a boolean")
         if self.accept is not None and not callable(self.accept):
@@ -125,6 +128,7 @@ class Agent:
         min_facts: int = 0,
         accept: Callable[[str, str], bool] | None = None,
         require_unique: bool = False,
+        prefer_latest_episode: bool = False,
     ) -> list[dict]:
         """Filter records before ranking. Use reinforce=False for inspection."""
         return self.brain.recall(
@@ -136,6 +140,7 @@ class Agent:
             min_facts=min_facts,
             accept=accept,
             require_unique=require_unique,
+            prefer_latest_episode=prefer_latest_episode,
         )
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
@@ -180,6 +185,8 @@ class Agent:
             options["accept"] = recall_policy.accept
         if recall_policy is not None and recall_policy.require_unique:
             options["require_unique"] = True
+        if recall_policy is not None and recall_policy.prefer_latest_episode:
+            options["prefer_latest_episode"] = True
         if not reinforce:
             options["reinforce"] = False
         if minimum:

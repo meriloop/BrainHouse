@@ -102,6 +102,7 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
                 "facts",
                 "short_query",
                 "numeric_fact",
+                "recent_numeric",
             )
         },
     }

@@ -184,6 +184,24 @@ class _EpisodeStatus(NamedTuple):
     dependent: frozenset[int]
 
 
+def _prefer_latest_episode(scored, distinct):
+    """Rotate episode candidates without moving facts or notes."""
+    slots = [i for i, (_, row) in enumerate(scored) if row[1] == "episode"]
+    if not slots:
+        return
+    newest = max(slots, key=lambda i: scored[i][1][0])
+    latest = scored[newest]
+    pending = latest
+    for i in slots:
+        scored[i], pending = pending, scored[i]
+        if i == newest:
+            break
+        if distinct and pending[1][2] == latest[1][2]:
+            # The displaced copy will be skipped by normal text deduplication.
+            scored[newest] = pending
+            break
+
+
 class Brain:
     def __init__(
         self,
@@ -606,9 +624,12 @@ class Brain:
         min_facts: int = 0,
         accept: Callable[[str, str], bool] | None = None,
         require_unique: bool = False,
+        prefer_latest_episode: bool = False,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
+        if type(prefer_latest_episode) is not bool:
+            raise TypeError("prefer_latest_episode must be a boolean")
         if type(require_unique) is not bool:
             raise TypeError("require_unique must be a boolean")
         if accept is not None and not callable(accept):
@@ -711,6 +732,8 @@ class Brain:
                     for score, row in scored
                     if row[:3] in current and row[0] not in outdated
                 ]
+            if prefer_latest_episode:
+                _prefer_latest_episode(scored, distinct_episodes)
             # Reserve only for eligible facts. A writer may have corrected
             # a candidate during encoding, so count against the current snapshot.
             other_slots = k
@@ -729,7 +752,7 @@ class Brain:
             for score, (nid, kind, text, _, _) in scored:
                 if kind != "fact" and not other_slots:
                     continue
-                # Only the strongest eligible copy uses a slot and gains energy.
+                # Only the first eligible copy uses a slot and gains energy.
                 episode = distinct_episodes and kind == "episode"
                 if episode and text in seen_episodes:
                     continue

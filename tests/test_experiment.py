@@ -36,7 +36,7 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
     report = json.loads(capsys.readouterr().out)
     assert report["model_requests"] == 0
     policies = report["policies"]
-    assert {"short_query", "numeric_fact"} <= policies.keys()
+    assert {"short_query", "numeric_fact", "recent_numeric"} <= policies.keys()
     baseline = policies["fresh"]["runs"]
     assert len(baseline) == 8
     for name, arm in policies.items():
@@ -44,21 +44,23 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
             "distinct": 30,
             "four_facts": 8,
             "numeric_fact": 35,
+            "recent_numeric": 56,
         }.get(name, 0)
         assert arm["scheduled"] == 64
         assert arm["history_seen"] == (
-            56 if name in ("distinct", "four_facts", "numeric_fact") else 0
+            56 if name in ("distinct", "four_facts", "numeric_fact", "recent_numeric") else 0
         )
         assert arm["wrong_matches_history"] == 0
         assert arm["correct"] == (30 if name == "distinct" else 64)
         assert arm["missing_capacity"] == (34 if name == "distinct" else 0)
         assert arm["conflicting_history"] == (
-            48 if name in ("distinct", "four_facts", "numeric_fact") else 0
+            48 if name in ("distinct", "four_facts", "numeric_fact", "recent_numeric") else 0
         )
         assert arm["correct_with_conflict"] == {
             "distinct": 15,
             "four_facts": 48,
             "numeric_fact": 48,
+            "recent_numeric": 48,
         }.get(name, 0)
         for run, control in zip(arm["runs"], baseline, strict=True):
             team = run["changed_team"]
