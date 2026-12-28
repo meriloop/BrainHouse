@@ -138,6 +138,56 @@ def test_session(support, servers):
     assert "vec" not in json.dumps(frames)
 
 
+@pytest.mark.parametrize("damage", ["duplicate", "other", "substitute", "label"])
+def test_studio_checks_seed(monkeypatch, damage):
+    from brainhouse.session import seed_memory
+
+    def altered(brain, name, limit):
+        labels = seed_memory(brain, name, limit)
+        if name == "servers":
+            if damage == "label":
+                labels[1] = "unexpected"
+            elif damage == "substitute":
+                brain.db.execute("UPDATE nodes SET text='unexpected' WHERE id=6")
+                brain.db.commit()
+            else:
+                brain.add(
+                    "Pilot capacity: 4" if damage == "duplicate" else "unexpected", "fact"
+                )
+        return labels
+
+    monkeypatch.setattr("brainhouse.session.seed_memory", altered)
+    frames = []
+    with pytest.raises(SourceMismatch) as exc:
+        session(12, 25, frames.append)
+    assert frames == []
+    assert "unexpected" not in str(exc.value)
+
+
+@pytest.mark.parametrize("after", ["task", "synthesize"])
+def test_studio_checks_late_insert(monkeypatch, after):
+    from brainhouse.session import seed_memory
+
+    stores = {}
+
+    def collect(brain, name, limit):
+        stores[name] = brain
+        return seed_memory(brain, name, limit)
+
+    frames = []
+
+    def publish(frame):
+        frames.append(frame)
+        if frame["stage"] == after:
+            stores["servers"].add("unexpected", "note")
+
+    monkeypatch.setattr("brainhouse.session.seed_memory", collect)
+    with pytest.raises(SourceMismatch):
+        session(12, 25, publish)
+    assert frames[-1]["stage"] == after
+    assert "unexpected" not in json.dumps(frames)
+
+
 @pytest.mark.parametrize("team", ["support", "servers"])
 @pytest.mark.parametrize("change", ["omit", "reverse", "score", "invalid"])
 def test_unconfirmed_save_on_changed_sources(monkeypatch, team, change):

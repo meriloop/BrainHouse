@@ -141,6 +141,11 @@ source was withdrawn while the agent was responding, **Source mismatch**
 ends the stream before that reply. Export retains only the events already
 received. The interrupted request may still have consumed a model call.
 
+Before sending each memory snapshot, Studio compares both teams’ fact IDs,
+types, texts and source labels with the six synthetic records expected per
+team. An extra reading or an altered note stops the stream with **Source
+mismatch** before the affected snapshot reaches the browser.
+
 Before confirming a save, Studio reads both episodes back from SQLite and
 compares the record IDs, order and scores with each agent's original recall.
 It also checks each saved task, received review, revision and shared

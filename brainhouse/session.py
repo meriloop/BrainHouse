@@ -18,10 +18,9 @@ SOURCES = {
 }
 
 
-def seed_memory(brain: Brain, name: str, limit: int) -> dict[int, str]:
-    """Populate one fresh studio store, including its five distractors."""
-    label, resource, method, reserve = SOURCES[name]
-    notes = [
+def _pilot_facts(name: str, limit: int) -> list[str]:
+    _, resource, method, reserve = SOURCES[name]
+    return [
         f"Pilot capacity: {limit}",
         f"Pilot capacity: {resource} budget",
         f"Pilot capacity: {resource} budget verified",
@@ -29,6 +28,12 @@ def seed_memory(brain: Brain, name: str, limit: int) -> dict[int, str]:
         f"Pilot capacity: reserve for {reserve}",
         f"Pilot capacity: reserve for {reserve} excluded",
     ]
+
+
+def seed_memory(brain: Brain, name: str, limit: int) -> dict[int, str]:
+    """Populate one fresh studio store, including its five distractors."""
+    label = SOURCES[name][0]
+    notes = _pilot_facts(name, limit)
     sources = {brain.add(note, kind="fact"): label for note in notes}
     brain.decay(0.95)
     return sources
@@ -114,6 +119,25 @@ def _snapshot(agent: Agent) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
+def _checked_snapshot(agent: Agent, limit: int, sources: dict, saved: bool) -> dict:
+    """Expose only the seeded demo records and, at save time, its checked episode."""
+    memory = _snapshot(agent)
+    facts = _pilot_facts(agent.name, limit)
+    expected = {i: SOURCES[agent.name][0] for i in range(1, len(facts) + 1)}
+    nodes = memory["nodes"]
+    if (
+        sources != expected
+        or len(nodes) != len(facts) + int(saved)
+        or any(
+            (node["id"], node["kind"], node["text"]) != (key, "fact", facts[key - 1])
+            for key, node in enumerate(nodes[: len(facts)], 1)
+        )
+        or (saved and nodes[-1]["kind"] != "episode")
+    ):
+        raise SourceMismatch("Unexpected pilot memory")
+    return memory
+
+
 class PilotReviewer(Reviewer):
     """Keep the numeric handoff used by the CLI and add public explanations."""
 
@@ -196,11 +220,16 @@ def session(
                 event.update(
                     schema=1,
                     mode=model.mode if model else "offline",
-                    sources=sources,
+                    sources={name: labels.copy() for name, labels in sources.items()},
                     limits=limits.copy(),
                 )
             if stage in ("task", "recall", "saved"):
-                event["memory"] = {a.name: _snapshot(a) for a in agents}
+                event["memory"] = {
+                    a.name: _checked_snapshot(
+                        a, limits[a.name], sources[a.name], stage == "saved"
+                    )
+                    for a in agents
+                }
             if stage == "saved":
                 for agent in agents:
                     name = agent.name
