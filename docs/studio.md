@@ -144,7 +144,9 @@ received. The interrupted request may still have consumed a model call.
 Before sending each memory snapshot, Studio compares both teams’ fact IDs,
 types, texts and source labels with the six synthetic records expected per
 team. An extra reading or an altered note stops the stream with **Source
-mismatch** before the affected snapshot reaches the browser.
+mismatch** before the affected snapshot reaches the browser. If the first
+snapshot fails, no new timeline starts. Export still refers to the previous
+timeline if one was open. Otherwise it stays disabled.
 
 Before confirming a save, Studio reads both episodes back from SQLite and
 compares the record IDs, order and scores with each agent's original recall.

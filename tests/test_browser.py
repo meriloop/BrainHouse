@@ -208,6 +208,46 @@ def test_partial_replay_does_not_repeat_failed_episode_write(studio_page, monkey
     assert attempts == ["support", "servers"]
 
 
+def test_seed_rejection_before_task(studio_page, monkeypatch):
+    from playwright.sync_api import expect
+    from brainhouse.session import seed_memory
+
+    def altered(brain, name, limit):
+        labels = seed_memory(brain, name, limit)
+        if name == "support":
+            brain.add("unexpected note", "fact")
+        return labels
+
+    page = studio_page
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    for previous in (False, True):
+        if previous:
+            page.set_input_files("#file", recording)
+            expect(page.locator("#status")).to_have_text("Reconstructed")
+            page.fill("#support", "40")
+        with monkeypatch.context() as patch:
+            patch.setattr("brainhouse.session.seed_memory", altered)
+            with page.expect_response("**/run") as response:
+                page.click("#run")
+            expect(page.locator("#status")).to_have_text("Source mismatch")
+            assert response.value.json() == {"stage": "error", "code": "sources"}
+            expect(page.locator("#notice")).to_contain_text("No new timeline")
+            if previous:
+                expect(page.locator("#notice")).to_contain_text("previous timeline")
+                expect(page.locator("#decision")).to_have_text("14")
+                with page.expect_download() as export:
+                    page.click("#save")
+                assert json.loads(export.value.path().read_bytes()) == json.loads(
+                    recording.read_bytes()
+                )
+            else:
+                expect(page.locator("#save")).to_be_disabled()
+                expect(page.locator("#notice")).not_to_contain_text("Export")
+    page.click("#run")
+    expect(page.locator("#status")).to_have_text("Complete")
+    expect(page.locator("#decision")).to_have_text("25")
+
+
 def test_changed_source_stops_stream_before_public_reply(studio_page, monkeypatch):
     from playwright.sync_api import expect
     from brainhouse import Agent

@@ -436,7 +436,10 @@ $("controls").onsubmit=async e=>{
           return state("Missing or ambiguous limit");
         }
         if(frame.code==="sources") {
-          $("notice").textContent="The sources or saved decision could not be verified. Export JSON keeps the events received so far."+warning;
+          $("notice").textContent="The sources or saved decision could not be verified. "+
+            (started ? "Export JSON keeps the events received so far." :
+              frames.length ? "No new timeline was created. Export JSON keeps the previous timeline." :
+                "No new timeline was created.")+warning;
           return state("Source mismatch");
         }
         if(frame.code==="provider") {
