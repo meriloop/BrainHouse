@@ -660,14 +660,23 @@ def _mixed_cases(home, current, ids, old, retired, wording):
                     }
 
 
+def _count_answer(counts, row):
+    counts[row["outcome"]] += 1
+    if row["expected"] is None:
+        return
+    both = set(row["required"]).issubset(row["ranked"])
+    counts["both_current"] += both
+    if row["outcome"] == "correct":
+        counts["correct_with_both" if both else "correct_without_both"] += 1
+
+
 def _mixed_summary(rows):
     totals = {}
     for row in rows:
         key = (row["backend"], row["retired"], row["policy"])
         counts = totals.setdefault(key, Counter())
-        counts[row["outcome"]] += 1
+        _count_answer(counts, row)
         if row["expected"] is not None:
-            counts["both_current"] += set(row["required"]).issubset(row["ranked"])
             counts["both_versions"] += (
                 row["required"][1] in row["ranked"] and row["superseded"] in row["ranked"]
             )
@@ -685,6 +694,8 @@ def _mixed_summary(rows):
                     "abstained",
                     "unsupported",
                     "both_current",
+                    "correct_with_both",
+                    "correct_without_both",
                     "both_versions",
                 )
             },
@@ -785,7 +796,6 @@ def history_answers() -> dict:
         "direct_last": (alternate, direct),
     }
     cases, mixed, receipts = [], [], []
-    groups = {}
     for wording, pair in templates.items():
         for direction, (first, current) in enumerate(((limits, swapped), (swapped, limits))):
             for decisions, measurements, checks in _decision_history(
@@ -794,12 +804,34 @@ def history_answers() -> dict:
                 receipts.extend(dict(row, reverse=bool(direction)) for row in checks)
                 mixed.extend(measurements)
                 cases.extend(decisions)
-                for row in decisions:
-                    key = (wording, row["retired"], row["policy"], row["budget"])
-                    groups.setdefault(key, []).append(row)
+    report = _history_results(cases, mixed, receipts)
+    # A new round can confirm exactly the old numbers. Keep its results
+    # separate so it cannot inflate performance on actual changes.
+    stable, measurements, checks = [], [], []
+    for decisions, mixed_rows, receipt_rows in _decision_history(
+        limits, limits.copy(), "same", templates["same"]
+    ):
+        stable.extend(decisions)
+        measurements.extend(mixed_rows)
+        checks.extend(receipt_rows)
+    return {
+        "model_requests": 0,
+        "templates": templates,
+        **report,
+        "unchanged": _history_results(stable, measurements, checks),
+    }
+
+
+def _history_results(cases, mixed, receipts):
+    groups = {}
+    for row in cases:
+        key = (row["wording"], row["retired"], row["policy"], row["budget"])
+        groups.setdefault(key, []).append(row)
     summary = []
     for (wording, retired, policy, budget), rows in groups.items():
-        totals = Counter(r["outcome"] for r in rows)
+        totals = Counter()
+        for row in rows:
+            _count_answer(totals, row)
         summary.append(
             {
                 "wording": wording,
@@ -807,13 +839,13 @@ def history_answers() -> dict:
                 "policy": policy,
                 "budget": budget,
                 "questions": len(rows),
-                "both_current": sum(set(r["required"]).issubset(r["ranked"]) for r in rows),
+                "both_current": totals["both_current"],
+                "correct_with_both": totals["correct_with_both"],
+                "correct_without_both": totals["correct_without_both"],
                 **{key: totals[key] for key in ("correct", "wrong", "unknown")},
             }
         )
     return {
-        "model_requests": 0,
-        "templates": templates,
         "summary": summary,
         "cases": cases,
         "mixed": {"summary": _mixed_summary(mixed), "cases": mixed},

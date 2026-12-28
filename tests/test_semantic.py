@@ -568,9 +568,42 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     monkeypatch.setattr(retrieval_probe, "read_round_decision", observe)
     retrieval_probe.main(["--history-answers"])
     raw = capsys.readouterr().out
-    assert len(keys) == 96
+    assert len(keys) == 96 + 16
     assert all(str(key) not in raw and key.hex not in raw for key in keys)
     report = json.loads(raw)
+    stable = report["unchanged"]
+    assert stable["receipts"]["summary"] == {
+        "latest": {"correct": 8},
+        "previous": {"declined": 8},
+        "pending": {"declined": 8},
+    }
+    for group in (report, report["mixed"], stable, stable["mixed"]):
+        for cell in group["summary"]:
+            assert cell["correct"] == cell["correct_with_both"] + cell["correct_without_both"]
+            assert cell["correct_with_both"] <= cell["both_current"]
+            if group is report or group is report["mixed"]:
+                assert cell["correct_without_both"] == 0
+    for group, expected_hits in ((stable, 0), (stable["mixed"], 1)):
+        for retired in (False, True):
+            cells = [cell for cell in group["summary"] if cell["retired"] == retired]
+            correct = [
+                row
+                for row in group["cases"]
+                if row["retired"] == retired and row["outcome"] == "correct"
+            ]
+            assert len(correct) == sum(cell["correct"] for cell in cells) == 14
+            assert sum(cell["correct_with_both"] for cell in cells) == (14 if retired else 0)
+            for row in correct:
+                assert row["answer"] == row["expected"]
+                assert len(set(row["required"]).intersection(row["ranked"])) == (
+                    2 if retired else expected_hits
+                )
+                old = row["superseded"] if group is stable else [row["superseded"]]
+                assert (
+                    set(old).isdisjoint(row["ranked"])
+                    if retired
+                    else set(old) <= set(row["ranked"])
+                )
     receipts = report["receipts"]
     assert receipts["summary"] == {
         "latest": {"correct": 48},

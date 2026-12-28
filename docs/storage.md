@@ -354,6 +354,28 @@ This tradeoff matters when choosing a policy for
 [changing limits](experiment.md#changing-limits). Retirement requires an
 explicit update signal. No language model or automatic time inference runs.
 
+#### When an older decision has the right number
+
+The same command reports an `unchanged` control separately. Each partner
+confirms the same numeric limit in a second round with identical task
+wording. The new fact and vote have new local IDs. Before retirement,
+identical episode texts tie and the earlier copy wins. The reader sees
+the same words in either case.
+
+| Query and policy | Correct before | Correct with both latest sources before | Correct after | Correct with both latest sources after |
+| --- | ---: | ---: | ---: | ---: |
+| Two decisions, episodes only, two hits | 6/6 | 0/6 | 6/6 | 6/6 |
+| Measurement and decision, interleaved hashing | 4/4 | 0/4 | 4/4 | 4/4 |
+
+In each summary, `correct_with_both` counts correct answers with both
+required IDs among the hits. `correct_without_both` counts the other
+correct answers. Their sum is `correct`. The independent `both_current`
+count includes retrievals where the reader abstained or answered wrongly.
+For the mixed questions, the Support fact was current even before
+retirement. Only the decision was stale. Missing-pilot questions are
+scored separately. These checks measure which sources reached the reader.
+They do not establish which source caused an answer.
+
 #### Current measurement and one revised decision
 
 The same command includes a `mixed` section. The reader must return the
