@@ -10,6 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 READMES = sorted(ROOT.glob("README*.md"))
+GUIDES = sorted((ROOT / "docs").glob("guide*.md"))
 DOCS = [*READMES, *sorted((ROOT / "docs").glob("*.md")), ROOT / "CONTRIBUTING.md"]
 
 
@@ -22,13 +23,19 @@ def test_translated_entry_points():
         "README.es.md",
         "README.zh-CN.md",
     }
+    assert {p.name for p in GUIDES} == {p.name.replace("README", "guide") for p in READMES}
     for path in READMES:
+        text = path.read_text(encoding="utf8")
+        assert "docs/" + path.name.replace("README", "guide") in text
+        assert version in text and "python -m brainhouse.studio" in text
+        assert "docs/studio.mp4" in text and "**Play example**" in text
+    for path in GUIDES:
         text = path.read_text(encoding="utf8")
         assert version in text
         assert f"python -m pip install --no-index ./{wheel}" in text.splitlines()
         for module in ("studio", "experiment", "retrieval_probe", "pilot"):
             assert f"python -m brainhouse.{module}" in text
-        assert "docs/studio.mp4" in text
+        assert "(studio.mp4)" in text
         assert "**Play example**" in text
         assert "python -m brainhouse.experiment --studio-depth" in text
         assert "python -m brainhouse.experiment --changing-limits" in text
@@ -54,7 +61,10 @@ def test_local_links(path):
 
 
 @pytest.mark.parametrize(
-    "name", [p.name for p in READMES] + ["docs/council.md", "docs/storage.md"]
+    "name",
+    [p.name for p in READMES]
+    + ["docs/" + p.name for p in GUIDES]
+    + ["docs/council.md", "docs/storage.md"],
 )
 def test_offline_examples(name, tmp_path):
     text = (ROOT / name).read_text(encoding="utf8")
@@ -77,7 +87,7 @@ def test_offline_examples(name, tmp_path):
             timeout=15,
             capture_output=True,
         )
-        if name.startswith("README") and "inspect_round(" in code:
+        if name.startswith("docs/guide") and "inspect_round(" in code:
             assert result.stdout.splitlines() == [
                 b"Invite 12 users.",
                 b"support outdated",

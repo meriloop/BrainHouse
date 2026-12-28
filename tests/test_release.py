@@ -194,7 +194,7 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "check_output", capture)
     release["check_readme_commands"]("python", tmp_path)
-    for path in Path(__file__).resolve().parents[1].glob("README*.md"):
+    for path in (Path(__file__).resolve().parents[1] / "docs").glob("guide*.md"):
         commands = re.findall(
             r"^python -m (brainhouse\.(?:experiment|retrieval_probe)\b.*)$",
             path.read_text(encoding="utf8"),

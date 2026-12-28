@@ -60,11 +60,11 @@ the smoke checks pass. The command replaces existing artifacts of the same
 version. It never publishes packages.
 
 Use `python tools/release.py --test-sdist` to run pytest from the unpacked
-archive and the README experiment and retrieval commands from the installed
+archive and the setup guide experiment and retrieval commands from the installed
 wheel. The release script drops BrainHouse model settings from subprocesses,
 including build tools and tests. It retains `BRAINHOUSE_BROWSER` for optional
 browser checks. The installed examples run outside the checkout. A regression
-test compares the commands exercised with all four README files.
+test compares the commands exercised with all three translated setup guides.
 The CI build uses this option. To check a source distribution
 without Git, unpack a trusted archive and enter the directory containing
 `pyproject.toml`. With the development dependencies already installed, run
