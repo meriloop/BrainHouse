@@ -686,6 +686,64 @@ cycle returns `None`. The check follows recorded references only. It cannot
 tell whether a recalled source changed the answer or identify participants
 omitted by the caller. It does not retire records or change future searches.
 
+### Follow a decision across changes in membership
+
+If the roster changes, keep the participant list for each round in the
+coordinator alongside its key. For example, East and West made the first
+decision, West and North used it in the second, and North and South used
+the second in the final round. Open each agent once for this read.
+
+```python
+from contextlib import ExitStack
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from brainhouse import Agent, House, read_round_decision, run_council
+from brainhouse.pilot import Reviewer, decide
+
+with TemporaryDirectory() as root, ExitStack() as stack:
+    house = House(root)
+    east, west, north, south = [
+        stack.enter_context(Agent(house.apartment(name), respond=Reviewer()))
+        for name in ("east", "west", "north", "south")
+    ]
+    source = east.learn("Pilot capacity: 12")
+    for agent in (west, north, south):
+        agent.learn("Pilot capacity: 25")
+
+    first, second, last = uuid4(), uuid4(), uuid4()
+    history = {first: [east, west], second: [west, north]}
+    task = "Pilot capacity"
+    for key, members in [*history.items(), (last, [north, south])]:
+        run_council(task, members, round_id=key, arbitrate=decide)
+
+    def read():
+        return read_round_decision(
+            last, [north, south], expected_task=task,
+            verify_history=True, history_rosters=history,
+        )
+
+    assert read() == "Invite 25 users."
+    east.correct_fact(source, "Pilot capacity: 3")
+    assert read() is None
+```
+
+Supply only earlier rounds in `history_rosters`. With this mapping,
+every cited round needs an entry, even if its roster matches the final
+one. A missing entry returns `None`. Unreferenced entries are ignored.
+Each participant who cited a round must appear in that round's roster.
+Reuse the same open Agent instance wherever its name occurs. Conflicting
+instances return `None`. As for the final round, a roster must contain
+at least two distinct participant names.
+
+The check reads the participating stores without invoking a model or
+changing weights. It checks for writes during inspection, including in
+stores used only by earlier rounds. A correction by East can invalidate
+the final result even though East left after the first round. The caller
+still has to supply complete, trustworthy rosters. The records cannot
+reveal an omitted participant who did not carry a citation into the next
+round. Event-time lookup with `read_decision_at` still uses a fixed roster.
+
 ## Observe a live session
 
 Pass `observe=events.append` to `run_council` to collect event dictionaries.

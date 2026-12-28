@@ -40,12 +40,26 @@ def _store_versions(members):
 
 
 def read_round_decision(
-    round_id: UUID, agents: list[Agent], *, expected_task: str, verify_history: bool = False
+    round_id: UUID,
+    agents: list[Agent],
+    *,
+    expected_task: str,
+    verify_history: bool = False,
+    history_rosters: Mapping[UUID, list[Agent]] | None = None,
 ) -> str | None:
-    """Optionally require every cited round to be current across the same roster."""
+    """Verify cited rounds with a fixed roster or explicit earlier participant lists."""
     if type(verify_history) is not bool:
         raise TypeError("verify_history must be a boolean")
-    return _read_verified(round_id, agents, expected_task, verify_history)
+    if history_rosters is not None:
+        if not isinstance(history_rosters, Mapping):
+            raise TypeError("history_rosters must map earlier rounds to their participants")
+        if not verify_history or round_id in history_rosters:
+            raise ValueError(
+                "Use history_rosters only for earlier rounds with verify_history=True"
+            )
+    return _read_verified(
+        round_id, agents, expected_task, verify_history, history_rosters=history_rosters
+    )
 
 
 def _utc(value: datetime) -> datetime:
@@ -103,7 +117,21 @@ def _covers_receipts(members, task, times):
     return True
 
 
-def _read_verified(round_id, agents, expected_task, verify_history, times=None):
+def _track_roster(roster, tracked, before):
+    """Snapshot a newly reached store before its first read. Names cannot switch stores."""
+    members = _members(roster)
+    for name, agent in members:
+        if name not in tracked:
+            before.extend(_store_versions([(name, agent)]))
+            tracked[name] = agent
+        elif tracked[name] is not agent:
+            return None
+    return members
+
+
+def _read_verified(
+    round_id, agents, expected_task, verify_history, times=None, *, history_rosters=None
+):
     task = _plain_text(expected_task, "expected task")
     members = _members(agents)
     before = _store_versions(members)
@@ -111,12 +139,14 @@ def _read_verified(round_id, agents, expected_task, verify_history, times=None):
         return None
     _round_key(round_id)
     pending = {round_id}
+    rosters = {round_id: members}
+    tracked = dict(members)
     graph = {}
     decision = None
     while pending:
         key = pending.pop()
-        parents = set() if verify_history else None
-        report, saved_task, synthesis = _inspect_round(key, members, parents)
+        parents = {} if verify_history else None
+        report, saved_task, synthesis = _inspect_round(key, rosters.get(key, members), parents)
         if saved_task is None or not synthesis or not synthesis.strip():
             return None
         if not all(row["status"] == "current" for row in report["participants"].values()):
@@ -131,15 +161,25 @@ def _read_verified(round_id, agents, expected_task, verify_history, times=None):
                 or any(p not in times or times[p] >= times[key] for p in parents)
             ):
                 return None
-            graph[key] = parents
-            pending.update(parents - graph.keys())
+            if history_rosters is not None:
+                for parent, citing_names in parents.items():
+                    if parent not in rosters:
+                        if parent not in history_rosters:
+                            return None
+                        rosters[parent] = _track_roster(
+                            history_rosters[parent], tracked, before
+                        )
+                    if not rosters[parent] or not citing_names.issubset(dict(rosters[parent])):
+                        return None
+            graph[key] = set(parents)
+            pending.update(parents.keys() - graph.keys())
     if graph:
         # Opposite local save orders can form a cycle across apartments.
         try:
             TopologicalSorter(graph).prepare()
         except CycleError:
             return None
-    return decision if before == _store_versions(members) else None
+    return decision if before == _store_versions(tracked.items()) else None
 
 
 def _inspect_round(round_id, members, parents=None):
@@ -182,7 +222,8 @@ def _inspect_round(round_id, members, parents=None):
             row["status"] = "current"
             if parents is not None:
                 try:
-                    parents.update(agent.brain._source_rounds(ids))
+                    for parent in agent.brain._source_rounds(ids):
+                        parents.setdefault(parent, set()).add(name)
                 except ValueError:
                     row["status"] = "invalid"
     complete = len(tasks) == len(members)

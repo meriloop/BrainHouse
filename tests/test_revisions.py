@@ -1346,6 +1346,104 @@ def _save_reference(agent, key, task, source):
     )
 
 
+def test_history_checks_original_participants_after_two_handoffs(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, middle, last, unrelated = (uuid4() for _ in range(4))
+
+    def reply(stage, prompt):
+        return "pilot"
+
+    def member(name):
+        return Agent(
+            house.apartment(name), respond=reply, encoder=lambda batch: [[1.0] for _ in batch]
+        )
+
+    with member("east") as a, member("west") as b, member("north") as c, member("south") as d:
+        fact = a.learn("pilot 12")
+        for agent in (b, c, d):
+            agent.learn("pilot")
+        for key, members in ((first, [a, b]), (middle, [b, c]), (last, [c, d])):
+            run_council(
+                "pilot", members, round_id=key, arbitrate=reply, require_current_sources=True
+            )
+        for agent, parent, child in ((b, first, middle), (c, middle, last)):
+            refs = agent.episode_sources(agent.episode_for_round(child))
+            assert agent.episode_for_round(parent) in [ref["id"] for ref in refs]
+
+    with member("east") as a, member("west") as b, member("north") as c, member("south") as d:
+        for agent in (a, b, c, d):
+            agent.brain.db.execute("PRAGMA query_only=ON")
+        with member("unused") as unused:
+            pass
+        history = {first: [a, b], middle: [b, c], unrelated: [unused, a]}
+
+        def read(rosters):
+            return read_round_decision(
+                last,
+                [c, d],
+                expected_task="pilot",
+                verify_history=True,
+                history_rosters=rosters,
+            )
+
+        assert read(None) is None
+        assert read({middle: [b, c]}) is None
+        assert read(history) == "pilot"
+        with Agent(a.home) as writer:
+            writer.correct_fact(fact, "pilot 3")
+        assert read_round_decision(last, [c, d], expected_task="pilot") == "pilot"
+        assert read(history) is None
+        with pytest.raises(ValueError, match="verify_history"):
+            read_round_decision(last, [c, d], expected_task="pilot", history_rosters=history)
+        with pytest.raises(ValueError, match="earlier"):
+            read({last: [c, d]})
+        with pytest.raises(TypeError, match="history_rosters"):
+            read([])
+
+
+def test_history_requires_every_citing_store_and_stable_receipts(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, last = uuid4(), uuid4()
+    with (
+        Agent(house.apartment("aa")) as a,
+        Agent(house.apartment("bb")) as b,
+        Agent(house.apartment("cc")) as c,
+        Agent(house.apartment("dd")) as d,
+        Agent(House(tmp_path / "alternate").apartment("aa")) as shadow,
+    ):
+        for agent in (a, b, c, d, shadow):
+            source = _save_reference(agent, first, "earlier", agent.learn("pilot"))
+            if agent in (a, b):
+                _save_reference(agent, last, "latest", source)
+
+        def read(prior):
+            return read_round_decision(
+                last,
+                [a, b],
+                expected_task="latest",
+                verify_history=True,
+                history_rosters={first: prior},
+            )
+
+        assert read([a, b, c, d]) == "latest decision"
+        assert read([a, c, d]) is None
+        assert read([shadow, b, c, d]) is None
+        original = d.read_episode
+
+        def race(nid):
+            episode = original(nid)
+            with Agent(c.home) as writer:
+                writer.retire_episode(writer.episode_for_round(first))
+            return episode
+
+        monkeypatch.setattr(d, "read_episode", race)
+        assert read([a, b, c, d]) is None
+
+
 def test_verify_history_follows_alternating_peer_dependencies(tmp_path):
     from uuid import uuid4
 
