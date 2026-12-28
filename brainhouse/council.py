@@ -2,7 +2,8 @@
 
 import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from graphlib import CycleError, TopologicalSorter
 from uuid import UUID
 
@@ -44,6 +45,40 @@ def read_round_decision(
     """Optionally require every cited round to be current across the same roster."""
     if type(verify_history) is not bool:
         raise TypeError("verify_history must be a boolean")
+    return _read_verified(round_id, agents, expected_task, verify_history)
+
+
+def _utc(value: datetime) -> datetime:
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise ValueError("Expected a timezone-aware datetime")
+    return value.astimezone(timezone.utc)
+
+
+def read_decision_at(
+    timeline: Mapping[UUID, datetime | None],
+    agents: list[Agent],
+    *,
+    expected_task: str,
+    cutoff: datetime,
+) -> tuple[UUID, str] | None:
+    """Read the latest currently supported decision in one task's event timeline."""
+    limit = _utc(cutoff)
+    times = {}
+    for key, stamp in timeline.items():
+        _round_key(key)
+        if stamp is None:
+            return None
+        times[key] = _utc(stamp)
+    latest = max((t for t in times.values() if t <= limit), default=None)
+    matches = [key for key, stamp in times.items() if stamp == latest]
+    if len(matches) != 1:
+        return None
+    selected = matches[0]
+    decision = _read_verified(selected, agents, expected_task, True, times)
+    return (selected, decision) if decision is not None else None
+
+
+def _read_verified(round_id, agents, expected_task, verify_history, times=None):
     task = _plain_text(expected_task, "expected task")
     members = _members(agents)
     before = _store_versions(members)
@@ -64,6 +99,11 @@ def read_round_decision(
                 return None
             decision = synthesis
         if parents is not None:
+            if times is not None and (
+                saved_task != task
+                or any(p not in times or times[p] >= times[key] for p in parents)
+            ):
+                return None
             graph[key] = parents
             pending.update(parents - graph.keys())
     if graph:

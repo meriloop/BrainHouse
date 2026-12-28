@@ -2,7 +2,13 @@
 
 from .agent import Agent, RecallPolicy
 from .brain import EvidenceUnavailable
-from .council import StaleProposal, inspect_round, read_round_decision, run_council
+from .council import (
+    StaleProposal,
+    inspect_round,
+    read_decision_at,
+    read_round_decision,
+    run_council,
+)
 from .house import House, IsolationError
 from .semantic import LocalEncoder
 
@@ -15,6 +21,7 @@ __all__ = [
     "RecallPolicy",
     "StaleProposal",
     "inspect_round",
+    "read_decision_at",
     "read_round_decision",
     "run_council",
 ]

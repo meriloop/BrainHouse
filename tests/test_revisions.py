@@ -4,6 +4,8 @@ import json
 import math
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from itertools import permutations
 
 import pytest
 
@@ -14,6 +16,7 @@ from brainhouse import (
     RecallPolicy,
     StaleProposal,
     inspect_round,
+    read_decision_at,
     read_round_decision,
     run_council,
 )
@@ -1414,3 +1417,87 @@ def test_unique_lookup_cannot_relax_threshold_or_agent_limits(tmp_path):
             agent.recall("limit", require_unique="yes")
         respond.assert_not_called()
         assert agent.brain.db.total_changes == before
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_event_time_independent_of_insertion_and_mapping_order(tmp_path, order):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    keys = [uuid4() for _ in order]
+    start = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    times = [start + timedelta(hours=i) for i in range(3)]
+    timeline = {keys[i]: times[i] for i in reversed(order)}
+    task = "Pilot capacity"
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+        members = [a, b]
+        for agent, sequence in ((a, order), (b, reversed(order))):
+            fact = agent.learn(task)
+            for i in sequence:
+                agent.learn(
+                    json.dumps(dict(task=task, synthesis=str(i))),
+                    "episode",
+                    round_id=keys[i],
+                    meta={"proposal_sources": [{"id": fact, "score": 1}]},
+                )
+
+        def read(events, when):
+            return read_decision_at(events, members, expected_task=task, cutoff=when)
+
+        before = [m.brain.db.total_changes for m in members]
+        assert read(timeline, start - timedelta(seconds=1)) is None
+        assert read({}, start) is None
+        for i in range(3):
+            assert read(timeline, times[i]) == (keys[i], str(i))
+            assert read(timeline, times[i] + timedelta(minutes=59)) == (keys[i], str(i))
+        offset = timezone(timedelta(hours=-5))
+        assert read(timeline, times[1].astimezone(offset)) == (keys[1], "1")
+        assert read(timeline | {uuid4(): None}, times[2]) is None
+        assert read(timeline | {keys[1]: times[2].astimezone(offset)}, times[2]) is None
+        assert read(timeline | {keys[0]: times[1]}, times[2]) == (keys[2], "2")
+        assert (
+            read(
+                timeline | {uuid4(): times[2] + timedelta(hours=1)},
+                times[2] + timedelta(days=1),
+            )
+            is None
+        )
+        assert (
+            read_decision_at(timeline, members, expected_task="other", cutoff=times[2]) is None
+        )
+        with pytest.raises(ValueError, match="timezone"):
+            read(timeline, start.replace(tzinfo=None))
+        with pytest.raises(ValueError, match="timezone"):
+            read(timeline | {keys[0]: start.replace(tzinfo=None)}, times[2])
+        assert [m.brain.db.total_changes for m in members] == before
+        b.retire_episode(b.episode_for_round(keys[2]))
+        assert read(timeline, times[2]) is None
+        assert read(timeline, times[1]) == (keys[1], "1")
+
+
+def test_event_time_rejects_future_or_undated_dependencies(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, second = uuid4(), uuid4()
+    start = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    later = start + timedelta(hours=1)
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+        for agent in (a, b):
+            source = agent.learn("pilot")
+            for key, answer in ((first, "one"), (second, "two")):
+                source = agent.learn(
+                    json.dumps(dict(task="pilot", synthesis=answer)),
+                    "episode",
+                    round_id=key,
+                    meta={"proposal_sources": [{"id": source, "score": 1}]},
+                )
+
+        def read(events):
+            return read_decision_at(events, [a, b], expected_task="pilot", cutoff=later)
+
+        assert read({first: start, second: later}) == (second, "two")
+        assert read({second: later}) is None
+        assert read({first: later + timedelta(hours=1), second: later}) is None
+        a.correct_fact(1, "updated pilot")
+        assert read({first: start, second: later}) is None

@@ -578,9 +578,10 @@ as the pending round. Looking up the previous key could return an older
 decision that still has valid local evidence.
 
 ```python
+from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
 from uuid import uuid4
-from brainhouse import Agent, House, read_round_decision, run_council
+from brainhouse import Agent, House, read_decision_at, read_round_decision, run_council
 from brainhouse.pilot import Reviewer, decide
 
 with TemporaryDirectory() as root:
@@ -596,8 +597,14 @@ with TemporaryDirectory() as root:
         servers.learn("Pilot capacity: 25")
         run_council(task, members, arbitrate=decide, round_id=key)
         assert read_round_decision(key, members, expected_task=task) == "Invite 12 users."
+        when = datetime(2030, 1, 1, 12, tzinfo=timezone.utc)
+        events = {key: when}
+        assert read_decision_at(events, members, expected_task=task, cutoff=when) == (
+            key, "Invite 12 users."
+        )
         support.correct_fact(fact, "Pilot capacity: 3")
         assert read_round_decision(key, members, expected_task=task) is None
+        assert read_decision_at(events, members, expected_task=task, cutoff=when) is None
 ```
 
 The function returns only the agreed, nonblank synthesis. All copies must
@@ -612,6 +619,29 @@ The reader compares SQLite change counters on each connection before and
 after inspecting the copies. A detected write, even to an unrelated record,
 can cause a conservative refusal. The check gives no lock across stores.
 Serialize decisions with writes if the result must remain valid during use.
+
+### Find the decision at an event time
+
+Use `read_decision_at` when the question specifies a time instead of a
+round. Supply a trusted, complete mapping from round UUIDs to event times
+for one task and roster. Include pending rounds. The application maintains
+this timeline outside the stores. BrainHouse cannot detect omitted events.
+Record an unknown time as `None`. All timestamps and the inclusive cutoff
+must be timezone-aware. Comparisons use UTC.
+
+The result is a pair of the selected round UUID and its agreed synthesis.
+The reader selects the latest event at or before the cutoff, regardless of
+insertion order. An unknown time anywhere, no eligible event, or a tie for
+the latest eligible time returns `None`. A missing or withdrawn copy of
+the selected round also returns `None`, with no fallback to earlier votes.
+Every cited round must belong to the same task and roster, appear in the
+timeline and precede its dependent round.
+
+Evidence is checked **now**. A correction made today can invalidate a
+decision from yesterday even if the cutoff is yesterday. To inspect the
+original text of a withdrawn decision, use `read_episode()` with the local
+receipt. For mixed-task dependencies, use the known-round reader with
+history verification and check event ordering in the application.
 
 ### Check the history behind a decision
 
