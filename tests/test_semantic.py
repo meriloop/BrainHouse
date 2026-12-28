@@ -1293,6 +1293,7 @@ def test_multilingual_pairings_hold_question_targets_and_record_order_fixed(
     probe.main(["--multilingual", "--words"])
     factory.assert_not_called()
     report = json.loads(capsys.readouterr().out)
+    assert "han_control" in report
     stores = report["stores"]
     assert set(stores) == {"en", "es", "zh-CN"}
     labels = list(stores["en"])
@@ -1389,3 +1390,34 @@ def test_han_mode_reads_existing_revisions_without_rewriting_vectors(tmp_path, f
         assert reader.recall("14", reinforce=False) == []
         assert reader.recall("014", reinforce=False)[0]["text"] == "编号014"
         assert reader.brain.db.execute("SELECT * FROM nodes ORDER BY id").fetchall() == original
+
+
+def test_library_control_counts_both_orders_and_unsupported_questions():
+    from brainhouse.retrieval_probe import _library_control
+
+    report = _library_control()
+    summary = report["summary"]
+    assert (
+        summary["direct"]["ranked"]
+        == summary["direct"]["checked"]
+        == dict(lookups=8, correct=8, abstentions=0, order_changes=0)
+    )
+    assert summary["paraphrase"]["ranked"] == dict(
+        lookups=8, correct=4, abstentions=0, order_changes=4
+    )
+    assert summary["paraphrase"]["checked"] == summary["direct"]["checked"]
+    assert summary["outside_template"]["ranked"]["correct"] == 4
+    assert summary["outside_template"]["checked"] == dict(
+        lookups=4, correct=0, abstentions=4, order_changes=0
+    )
+    for group, count in (("missing", 4), ("conflict", 2)):
+        assert summary[group]["ranked"]["correct"] == 0
+        assert summary[group]["checked"] == dict(
+            lookups=count, correct=count, abstentions=count, order_changes=0
+        )
+    for row in report["cases"]:
+        if row["group"] == "conflict":
+            assert row["ranked"] == ["east_open", "alternate"]
+        if row["group"] == "paraphrase":
+            assert row["ranked"][0] != row["ranked"][1]
+            assert row["checked"] == [row["expected"]] * 2

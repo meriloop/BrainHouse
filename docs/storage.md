@@ -348,6 +348,37 @@ To compare a locally configured encoder on the same inputs, omit
 semantic scores. The table above contains lexical results only. These
 handwritten translations are too few to estimate language proficiency.
 
+### Can similar library schedules change the first result?
+
+The `han_control` section of the same command uses a separate Chinese
+schedule. East and West each have opening and closing records. Every
+question runs twice, with the record order reversed the second time.
+Both methods use `han_bigrams`, one slot and read-only SQLite lookups.
+The arrays in `cases` list the original order first. No encoder is used
+for this control, even if the main language comparison uses one.
+
+- `ranked` takes the first hit. Ties favor the earlier record.
+- `checked` recognizes two question patterns and maps 开放 to 开馆 and
+  关门 to 闭馆. It filters by branch and field before ranking, then
+  requires one eligible record. It has access to this extra vocabulary
+  but no timetable or target ID. An unsupported question or a missing
+  or conflicting record returns `null`.
+
+| Questions | Correct ranked | Correct checked | Ranked result changed on reversal |
+| --- | ---: | ---: | ---: |
+| Direct | 8/8 | 8/8 | 0/4 |
+| Recognized paraphrases | 4/8 | 8/8 | 4/4 |
+| Outside the template | 4/4 | 0/4 | 0/2 |
+| Missing branch or field | 0/4 | 4/4 | 2/2 |
+| Conflicting opening times | 0/2 | 2/2 | 1/1 |
+
+Correctness counts lookups. Order changes count distinct questions.
+For missing or conflicting evidence only abstention is correct. With
+conflicting entries the first hit switched between 08:00 and 10:00.
+The filter abstained both times. It also rejected all four answerable
+lookups outside its templates. This tradeoff is specific to the example.
+The library rules apply only to this probe.
+
 ### Retrieving both sources
 
 Run `python -m brainhouse.retrieval_probe --history` offline. Four synthetic

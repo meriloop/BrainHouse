@@ -493,6 +493,83 @@ _TRANSLATIONS = (
 )
 
 
+def _library_lookup(question):
+    """Recognize a narrow synthetic schedule vocabulary without seeing any times."""
+    match = re.fullmatch(r"(.区图书馆)(?:几点|什么时候)(开馆|闭馆|开放|关门|午休)？", question)
+    if not match:
+        raise EvidenceUnavailable("Unsupported library question")
+    branch, field = match.groups()
+    field = {"开放": "开馆", "关门": "闭馆"}.get(field, field)
+    prefix = branch + field + "时间为"
+    return lambda kind, text: text.startswith(prefix)
+
+
+def _library_control():
+    """Measure top-one stability and abstention with similar Han records."""
+    facts = {
+        "east_open": "东区图书馆开馆时间为08:00。",
+        "east_close": "东区图书馆闭馆时间为18:00。",
+        "west_open": "西区图书馆开馆时间为09:00。",
+        "west_close": "西区图书馆闭馆时间为19:00。",
+    }
+    questions = [
+        ("direct", "东区图书馆几点开馆？", "east_open"),
+        ("direct", "东区图书馆几点闭馆？", "east_close"),
+        ("direct", "西区图书馆几点开馆？", "west_open"),
+        ("direct", "西区图书馆几点闭馆？", "west_close"),
+        ("paraphrase", "东区图书馆什么时候开放？", "east_open"),
+        ("paraphrase", "东区图书馆什么时候关门？", "east_close"),
+        ("paraphrase", "西区图书馆什么时候开放？", "west_open"),
+        ("paraphrase", "西区图书馆什么时候关门？", "west_close"),
+        ("outside_template", "东区图书馆开馆时间是几点？", "east_open"),
+        ("outside_template", "西区图书馆闭馆时间是几点？", "west_close"),
+        ("missing", "南区图书馆几点开馆？", None),
+        ("missing", "东区图书馆几点午休？", None),
+    ]
+    conflict = {"alternate": "东区图书馆开馆时间为10:00。"}
+    cases = []
+    for extra, tasks in (({}, questions), (conflict, [("conflict", questions[0][1], None)])):
+        records = list((facts | extra).items())
+        rows = [
+            dict(group=group, query=query, expected=target, ranked=[], checked=[])
+            for group, query, target in tasks
+        ]
+        for order in (records, records[::-1]):
+            with closing(Brain(Path(":memory:"), lexical_mode="han_bigrams")) as brain:
+                labels = {brain.add(text, "fact"): label for label, text in order}
+                brain.db.execute("PRAGMA query_only=ON")
+                for row in rows:
+                    query = row["query"]
+                    hits = brain.recall(query, k=1, reinforce=False)
+                    row["ranked"].append(labels[hits[0]["id"]] if hits else None)
+                    try:
+                        (hit,) = brain.recall(
+                            query,
+                            k=1,
+                            reinforce=False,
+                            accept=_library_lookup(query),
+                            require_unique=True,
+                        )
+                    except EvidenceUnavailable:
+                        row["checked"].append(None)
+                    else:
+                        row["checked"].append(labels[hit["id"]])
+        cases.extend(rows)
+    summary = {}
+    for group in dict.fromkeys(row["group"] for row in cases):
+        subset = [row for row in cases if row["group"] == group]
+        summary[group] = {
+            mode: dict(
+                lookups=2 * len(subset),
+                abstentions=sum(label is None for row in subset for label in row[mode]),
+                correct=sum(label == row["expected"] for row in subset for label in row[mode]),
+                order_changes=sum(row[mode][0] != row[mode][1] for row in subset),
+            )
+            for mode in ("ranked", "checked")
+        }
+    return {"facts": facts, "conflict_only": conflict, "cases": cases, "summary": summary}
+
+
 def multilingual_probe(encoder: Encoder | None = None):
     """Keep the same record order and target labels across language pairs."""
     stores = {
@@ -520,7 +597,7 @@ def multilingual_probe(encoder: Encoder | None = None):
                 candidate = search(encoder)
                 row.update(candidate=candidate, comparison=_paired_scores(baseline, candidate))
             results.append(row)
-    return {"stores": stores, "pairs": results}
+    return {"stores": stores, "pairs": results, "han_control": _library_control()}
 
 
 def _route_query(task: str) -> str:
