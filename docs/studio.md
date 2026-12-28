@@ -204,7 +204,8 @@ A failed import leaves the previous timeline available for playback and export.
 
 For an offline run the browser sends the two limits and event count to the
 loopback reference endpoint. For a model run it also
-sends the mode label and up to seven recorded numbers. No prompt, file path,
+sends the mode label, up to seven recorded numbers and a `handoff` flag
+when the file includes the final request measurements. No prompt, file path,
 provider configuration or arbitrary reply text is sent. Opening an export never
 calls a model.
 
@@ -213,6 +214,14 @@ When a model replay specifies a length, the server requires exactly the
 counts through that event. Both a ten-event decision and an eleven-event
 saved timeline use seven counts. Older clients can omit the length to
 reconstruct through the first missing reply.
+
+New model runs include an optional `arbiter_measurements` object at event
+10 with the Support and Servers limits supplied to the arbiter. The browser
+and command-line reader check both integers against the task and regenerated
+session. Studio labels the decision accordingly. Older schema 1 recordings
+remain readable and show “Arbiter inputs not recorded.” Re-exporting one
+preserves that uncertainty. Older readers with strict field checks may
+reject the added field. Use the updated reader for new exports.
 
 Reconstruction stops at the last recorded event. A recording ending at the
 decision can reopen without repeating the final episode writes. Reconstruction

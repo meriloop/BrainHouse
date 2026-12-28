@@ -252,6 +252,36 @@ def test_unanimous_replies_can_be_less_accurate_than_split_replies(endpoint):
     assert len(endpoint.calls) == 4
 
 
+def test_live_arbiter_handoff(endpoint, tmp_path):
+    endpoint.replies = ['{"count":999}'] * 7
+    frames = []
+    model = PilotModel("local", endpoint.origin, "fixture")
+    session(0, 999, frames.append, model=model)
+    assert len(endpoint.calls) == 7
+    prompt = endpoint.calls[-1][2]["messages"][-1]["content"]
+    assert prompt.endswith("support: 0\nservers: 999")
+    assert [e["seq"] for e in frames if "arbiter_measurements" in e] == [10]
+    assert frames[9]["arbiter_measurements"] == {"support": 0, "servers": 999}
+    file = tmp_path / "example.json"
+    file.write_text(json.dumps(frames))
+    report = compare_arbiters(file)
+    assert report["recorded_arbiter_measurements"] == report["limits"] == frames[0]["limits"]
+    assert report["recorded_answer"] == 999
+    assert report["model_requests"] == 0
+    for bad in (
+        None,
+        {},
+        {"support": False, "servers": 999},
+        {"support": 1, "servers": 999},
+        {"support": 0, "servers": 999, "extra": 1},
+    ):
+        frames[9]["arbiter_measurements"] = bad
+        file.write_text(json.dumps(frames))
+        with pytest.raises(ValueError, match="complete, matching"):
+            compare_arbiters(file, model)
+    assert len(endpoint.calls) == 7
+
+
 def test_recording_inspection_is_offline(endpoint, monkeypatch):
     monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
     monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")

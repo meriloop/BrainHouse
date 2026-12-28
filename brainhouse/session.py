@@ -84,11 +84,14 @@ class SourceMismatch(ValueError):
 class RecordedModel:
     """Reconstruct only numeric handoffs. This class has no provider connection."""
 
-    def __init__(self, mode: str, counts: list[int]):
+    def __init__(self, mode: str, counts: list[int], *, handoff: bool = False):
         if mode not in ("local", "cloud") or not isinstance(counts, list) or len(counts) > 7:
             raise ValueError("Invalid recording")
         if any(type(n) is not int or not 0 <= n <= 999 for n in counts):
             raise ValueError("Invalid recorded decision")
+        if type(handoff) is not bool or (handoff and len(counts) != 7):
+            raise ValueError("Invalid decision handoff")
+        self.handoff = handoff
         self.mode = mode
         self._counts = iter(tuple(counts))
         self.revisions_prompt = None
@@ -204,6 +207,7 @@ def session(
         revisions = {}
         reviews = {name: [] for name in limits}
         decision = None
+        handoff = None
 
         def observe(event):
             nonlocal decision
@@ -216,6 +220,8 @@ def session(
                 revisions[event["agent"]] = event["text"]
             elif stage == "synthesize":
                 decision = event["text"]
+                if handoff is not None:
+                    event["arbiter_measurements"] = handoff.copy()
             if stage == "task":
                 event.update(
                     schema=1,
@@ -262,6 +268,7 @@ def session(
             publish(event)
 
         def arbitrate(stage, prompt):
+            nonlocal handoff
             if model is None:
                 return _decision(stage, prompt)
             measurements = {
@@ -269,9 +276,12 @@ def session(
                 for name, reviewer in reviewers.items()
                 if reviewer.measurement is not None
             }
+            if measurements != limits:
+                raise SourceMismatch("Unexpected arbitration measurements")
+            if not isinstance(model, RecordedModel) or model.handoff:
+                handoff = measurements.copy()
             if isinstance(model, RecordedModel):
-                # Keep the regenerated handoff for an optional paired experiment.
-                # It is never included in a Studio event.
+                # Older recordings reconstruct the prompt without claiming it was sent.
                 model.revisions_prompt = prompt
                 model.measurements = measurements
             count = model.count(stage, decision_prompt(prompt, measurements))

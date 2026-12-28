@@ -1162,11 +1162,14 @@ and compares every field before calling a provider. This checks consistency
 with the pilot, without establishing who created the file. Partial recordings
 and offline rule runs cannot be used for this comparison.
 
-The recording stores public replies and limits. Schema 1 does not record
-the original arbiter input, so `recorded_arbiter_measurements` is always
-`null`. For the bundled example, the earlier handoff is known from the
-run history alone. The top-level `measurements` are reconstructed by the
-current Studio code.
+The bundled example predates recording the arbiter handoff, so
+`recorded_arbiter_measurements` is `null`. This means unknown. The top-level
+`measurements` are reconstructed by the current Studio code. New Studio
+model runs also record which two limits went into the final request.
+When present, `recorded_arbiter_measurements` reports those values after
+checking them against the reconstructed readings. A match establishes
+internal consistency only. The file cannot prove receipt by the model or
+show whether the model used those numbers.
 
 Read `plan` before sending requests. Each entry identifies the first
 revision, the measurement lines to include and the total character count

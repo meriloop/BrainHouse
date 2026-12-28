@@ -1062,6 +1062,15 @@ def _check_recording_fields(log):
     if not isinstance(log, list) or len(log) != len(stages):
         raise ValueError
     for seq, (event, stage) in enumerate(zip(log, stages, strict=True), 1):
+        if (
+            stage == "synthesize"
+            and isinstance(event, dict)
+            and "arbiter_measurements" in event
+        ):
+            fields[stage]["arbiter_measurements"] = dict
+            check(event["arbiter_measurements"], support=int, servers=int)
+            if event["arbiter_measurements"] != log[0]["limits"]:
+                raise ValueError
         check(event, seq=int, stage=str, **fields[stage])
         if event["stage"] != stage or event["seq"] != seq:
             raise ValueError
@@ -1101,8 +1110,8 @@ def _check_recording_fields(log):
 class _PromptReplay(RecordedModel):
     """Capture only regenerated revision requests, never arbitrary recording text."""
 
-    def __init__(self, mode, counts):
-        super().__init__(mode, counts)
+    def __init__(self, mode, counts, *, handoff=False):
+        super().__init__(mode, counts, handoff=handoff)
         self.revision_inputs = []
 
     def count(self, stage, prompt):
@@ -1137,7 +1146,7 @@ def _reconstruct(path: Path):
             if not match:
                 raise ValueError
             counts.append(int(match[1]))
-        replay = _PromptReplay(log[0]["mode"], counts)
+        replay = _PromptReplay(log[0]["mode"], counts, handoff="arbiter_measurements" in log[9])
         events = []
         session(support, servers, events.append, model=replay)
         if not _same_recording(log, json.loads(json.dumps(events))):
@@ -1453,8 +1462,8 @@ def compare_arbiters(
         "mode": "local" if model is not None else "offline",
         "limits": limits,
         "measurements": replay.measurements,
-        # Schema 1 stores public replies but no historical arbitration prompt.
-        "recorded_arbiter_measurements": None,
+        # A regenerated input alone says nothing about the historical request.
+        "recorded_arbiter_measurements": replay.measurements.copy() if replay.handoff else None,
         "plan": [info for info, _ in plan],
         "recorded_trace": trace,
         "first_team_excess_step": first_excess,

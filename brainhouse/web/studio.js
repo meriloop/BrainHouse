@@ -304,6 +304,10 @@ function render(n) {
       row.append(document.createElement("br"), "Measured limits ",
         sourceButton("support",1,"Support "+limits.support),
         sourceButton("servers",1,"Servers "+limits.servers));
+      if (frames[0].mode !== "offline") {
+        row.append(document.createElement("br"), e.arbiter_measurements ?
+          "Both limits included in the arbiter request." : "Arbiter inputs not recorded.");
+      }
     }
     if (e.stage==="saved") {
       row.append(document.createElement("br"),
@@ -581,6 +585,13 @@ function checkRecordingFields(log) {
   for (const [i,event] of log.entries()) {
     const stage = stages[i];
     if (event?.stage !== stage || event.seq !== i+1) throw Error();
+    if (stage === "synthesize" && Object.hasOwn(event,"arbiter_measurements")) {
+      const values = event.arbiter_measurements;
+      check(values,pair);
+      if (log[0].mode === "offline" || values.support !== log[0].limits.support ||
+          values.servers !== log[0].limits.servers) throw Error();
+      fields.synthesize.arbiter_measurements = record;
+    }
     check(event,{seq:integer, stage:string, ...fields[stage]});
     if (stage === "task") {
       check(event.limits,pair);
@@ -691,6 +702,7 @@ $("file").onchange = async () => {
     if (recorded) {
       payload.mode = log[0].mode;
       payload.counts = recordedCounts(log);
+      if (log[9]?.arbiter_measurements) payload.handoff = true;
     }
     failure = "Cannot verify this run. Check the local studio and retry.";
     const reference = await reconstruct(payload, signal);

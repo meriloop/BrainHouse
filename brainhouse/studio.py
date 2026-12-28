@@ -148,6 +148,12 @@ class Handler(BaseHTTPRequestHandler):
                 length = body.pop("length", 11)
                 if type(length) is not int or not 1 <= length <= 11:
                     raise ValueError
+            if self.path == "/reference" and "handoff" in body:
+                if body.pop("handoff") is not True or "counts" not in body:
+                    raise ValueError
+                handoff = True
+            else:
+                handoff = False
             if self.path == "/reference" and set(body) == {
                 "support",
                 "servers",
@@ -155,7 +161,7 @@ class Handler(BaseHTTPRequestHandler):
                 "counts",
             }:
                 counts = body.pop("counts")
-                recording = RecordedModel(body.pop("mode"), counts)
+                recording = RecordedModel(body.pop("mode"), counts, handoff=handoff)
                 # Schema 1 has public replies at events 3 and 5 through 10.
                 # Older clients omit length and stop at the first missing reply.
                 if explicit_length and len(counts) != sum(

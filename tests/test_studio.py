@@ -356,6 +356,13 @@ def test_studio_loopback():
             assert status == 200
             original = json.loads(full)
             assert len(original) == 11
+            for bad in (
+                dict(support=12, servers=25, handoff=True),
+                dict(base, counts=counts, handoff=1),
+                dict(base, counts=counts[:6], handoff=True),
+                dict(base, counts=counts, handoff={"support": 4}),
+            ):
+                assert request("/reference", json.dumps(bad), **headers)[0] == 400
             for length, n in enumerate((0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 7), start=1):
                 for size in range(max(0, n - 1), min(7, n + 1) + 1):
                     payload = json.dumps(dict(base, length=length, counts=counts[:size]))

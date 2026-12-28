@@ -306,6 +306,54 @@ def test_unverified_sources_keep_only_the_discussion(studio_page, monkeypatch):
     expect(page.locator("#status")).to_have_text("Verified · partial")
 
 
+def test_decision_handoff_replay(endpoint):
+    from playwright.sync_api import expect
+
+    model = PilotModel("local", endpoint.origin, "fixture")
+    endpoint.replies = ['{"count":999}'] * 7
+    with open_studio(model) as page:
+        page.fill("#support", "999")
+        page.fill("#servers", "999")
+        page.click("#run")
+        status = page.locator("#status")
+        expect(status).to_have_text("Complete")
+        expect(page.locator("#feed")).to_contain_text("Both limits included")
+        with page.expect_download() as export:
+            page.click("#save")
+        frames = json.loads(export.value.path().read_bytes())
+        assert frames[9]["arbiter_measurements"] == {"support": 999, "servers": 999}
+        posts = []
+        page.on("request", lambda r: posts.append(r.post_data) if r.method == "POST" else None)
+
+        def load(events):
+            page.set_input_files(
+                "#file",
+                {
+                    "name": "example.json",
+                    "mimeType": "application/json",
+                    "buffer": json.dumps(events).encode(),
+                },
+            )
+
+        for length in (10, 11):
+            load(frames[:length])
+            expect(status).to_have_text(
+                "Reconstructed" if length == 11 else "Reconstructed · partial"
+            )
+            expect(page.locator("#feed")).to_contain_text("Both limits included")
+            assert json.loads(posts[-1])["handoff"] is True
+        frames[9]["arbiter_measurements"]["servers"] = 998
+        load(frames)
+        expect(status).to_have_text("Import failed")
+        assert len(posts) == 2
+        del frames[9]["arbiter_measurements"]
+        load(frames)
+        expect(status).to_have_text("Reconstructed")
+        expect(page.locator("#feed")).to_contain_text("Arbiter inputs not recorded")
+        assert "handoff" not in json.loads(posts[-1])
+        assert len(endpoint.calls) == 7
+
+
 def test_cloud_confirmation_is_per_run_and_never_used_for_replay(monkeypatch):
     transport = Mock()
     monkeypatch.setattr("brainhouse.model.HTTPSConnection", transport)
