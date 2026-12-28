@@ -758,6 +758,26 @@ class Brain:
                 "The selected episode was not retrieved or is no longer current"
             )
 
+    def _candidate_rows(self, kinds, receipt, *, identities_only=False):
+        if kinds == ():
+            return []
+        columns = "id, kind, text" if identities_only else "id, kind, text, vec, energy"
+        sql = f"""SELECT {columns} FROM nodes
+                 WHERE NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)"""
+        args = ()
+        if kinds:
+            sql += f" AND kind IN ({','.join('?' * len(kinds))})"
+            args = tuple(kinds)
+        if receipt is not None:
+            sql += """ AND (kind != 'episode' OR id IN
+                       (SELECT episode_id FROM council_rounds WHERE round_id=?))"""
+            args += (receipt,)
+        records = self.db.execute(sql + " ORDER BY id", args).fetchall()
+        if any(row[1] == "episode" for row in records):
+            outdated = self._outdated_episodes()
+            records = [row for row in records if row[0] not in outdated]
+        return records
+
     def recall(
         self,
         query: str,
@@ -801,16 +821,6 @@ class Brain:
             if require_unique or require_episode:
                 raise EvidenceUnavailable("Lookup disabled or empty")
             return []
-        sql = """SELECT id, kind, text, vec, energy FROM nodes
-                 WHERE NOT EXISTS (SELECT 1 FROM fact_revisions WHERE previous_id=nodes.id)"""
-        args = ()
-        if kinds:
-            sql += f" AND kind IN ({','.join('?' * len(kinds))})"
-            args = tuple(kinds)
-        if receipt is not None:
-            sql += """ AND (kind != 'episode' OR id IN
-                       (SELECT episode_id FROM council_rounds WHERE round_id=?))"""
-            args += (receipt,)
         private = self.db.in_transaction
         version = self._memory_version()
         cursors = (
@@ -819,19 +829,14 @@ class Brain:
             else None
         )
 
-        def candidates():
-            records = self.db.execute(sql + " ORDER BY id", args).fetchall()
-            if any(row[1] == "episode" for row in records):
-                outdated = self._outdated_episodes()
-                records = [row for row in records if row[0] not in outdated]
-            return records
-
-        snapshot = candidates()
+        snapshot = self._candidate_rows(kinds, receipt)
 
         def lost_snapshot():
             # ROLLBACK TO can remove private rows without changing either
             # SQLite counter or closing the caller's transaction.
-            if not private or (self.db.in_transaction and candidates() == snapshot):
+            if not private or (
+                self.db.in_transaction and self._candidate_rows(kinds, receipt) == snapshot
+            ):
                 return False
             if require_unique or require_episode:
                 raise EvidenceUnavailable("Memory changed during lookup")

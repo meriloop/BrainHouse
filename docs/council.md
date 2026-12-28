@@ -344,9 +344,19 @@ a candidate or invoke that agent's skills or responder.
 Pass `require_unique=True` directly to `agent.recall` for the same check.
 Without a predicate, every eligible record counts. The predicate defines
 what can conflict, so a narrow pattern may overlook alternative formats.
-The check applies to a single lookup. It cannot undo earlier participants'
-actions or detect new alternatives added after the lookup returns. Serialize
-writes with the council if this guarantee must last through the decision.
+By default this check covers a single lookup. To catch new alternatives
+during deliberation, combine this policy with `require_current_sources=True`
+on `run_council`. This combination requires Agent and Brain storage.
+Before each proposal, the council captures the IDs, kinds and texts of
+active candidates in that agent's permitted kinds and selected round.
+It compares them at each source checkpoint and raises `StaleProposal`
+on a change. It ignores the episode it just saved and changes in energy.
+
+This extra scan avoids calling the predicate again. Even a new record
+that the predicate would reject can therefore stop the council. Use
+narrow kinds for a busy store. A checkpoint cannot undo prior actions,
+including partial saves, or exclude writes between checks. Serialize
+writes with the council if continuous exclusion is necessary.
 
 ## Repeated decisions
 

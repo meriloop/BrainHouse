@@ -170,6 +170,12 @@ class Agent:
             raise TypeError("Expected a callable skill")
         self.skills[name] = fn
 
+    def _proposal_kinds(self, policy):
+        allowed = self.recall_kinds
+        if policy is None or policy.kinds is None:
+            return allowed
+        return tuple(t for t in policy.kinds if allowed is None or t in allowed)
+
     def propose(
         self,
         task: str,
@@ -187,18 +193,16 @@ class Agent:
             raise TypeError("before_skill must be callable")
         if before_respond is not None and not callable(before_respond):
             raise TypeError("before_respond must be callable")
-        kinds, k, minimum = self.recall_kinds, self.recall_k, self.recall_min_facts
+        k, minimum = self.recall_k, self.recall_min_facts
         if recall_policy is not None:
             if not isinstance(recall_policy, RecallPolicy):
                 raise TypeError("Expected a RecallPolicy")
             reinforce = reinforce and recall_policy.reinforce
-            if recall_policy.kinds is not None:
-                allowed = self.recall_kinds
-                kinds = tuple(t for t in recall_policy.kinds if allowed is None or t in allowed)
             if recall_policy.k is not None:
                 k = recall_policy.k if k is None else min(k, recall_policy.k)
             if recall_policy.min_facts is not None:
                 minimum = recall_policy.min_facts
+        kinds = self._proposal_kinds(recall_policy)
         task = _plain_text(task, "proposal task")
         query = task if self.recall_query is None else self.recall_query(task)
         if not isinstance(query, str):

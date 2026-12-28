@@ -386,6 +386,15 @@ def run_council(
         selected_round = recall_policy.episode_round
         if (
             require_current_sources
+            and recall_policy.require_unique
+            and any(
+                not isinstance(agent, Agent) or not isinstance(agent.brain, Brain)
+                for _, agent in members
+            )
+        ):
+            raise TypeError("Checking unique candidates requires Agent and Brain storage")
+        if (
+            require_current_sources
             and selected_round is not None
             and any(not isinstance(agent.brain, Brain) for _, agent in members)
         ):
@@ -413,6 +422,18 @@ def run_council(
     lookups = {}
     history_cache = {}
     selected_receipts = {}
+    unique_candidates = {}
+    saved = {}
+
+    def candidate_set(name, agent):
+        # Do not repeat application predicates. Even a new same-kind record
+        # that the predicate might reject invalidates this conservative check.
+        rows = agent.brain._candidate_rows(
+            agent._proposal_kinds(recall_policy),
+            _round_key(selected_round) if selected_round is not None else None,
+            identities_only=True,
+        )
+        return [row for row in rows if not (row[1] == "episode" and row[0] == saved.get(name))]
 
     def check_sources():
         # Proposals arrive one at a time. Only previously reported IDs can
@@ -426,6 +447,12 @@ def run_council(
                 ids = tuple(ref["id"] for ref in sources[name])
                 if agent.brain.sources_current(ids) is not True:
                     raise StaleProposal("Proposal sources could not be confirmed")
+                if name in unique_candidates and (
+                    len(ids) != 1
+                    or not any(row[0] == ids[0] for row in unique_candidates[name])
+                    or candidate_set(name, agent) != unique_candidates[name]
+                ):
+                    raise StaleProposal("Unique proposal candidates changed")
                 if history_rosters is not None or selected_round is not None:
                     try:
                         rounds = agent.brain._source_rounds(ids)
@@ -523,6 +550,12 @@ def run_council(
             active = False
 
     for name, agent in members:
+        if (
+            require_current_sources
+            and recall_policy is not None
+            and recall_policy.require_unique
+        ):
+            unique_candidates[name] = candidate_set(name, agent)
         proposals[name] = _plain_text(collect_proposal(name, agent), "council propose")
         if require_current_sources and name not in sources:
             raise StaleProposal("Missing proposal recall report")
@@ -555,7 +588,6 @@ def run_council(
     synthesis = _plain_text(decision, "council synthesize")
     check_sources()
     emit("synthesize", text=synthesis)
-    saved = {}
     for name, agent in members:
         check_sources()
         episode = {

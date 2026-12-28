@@ -2296,6 +2296,135 @@ def test_verify_history_rejects_unconfirmed_dependencies(tmp_path, defect):
         )
 
 
+@pytest.mark.parametrize("stage", ["skill", "propose", "critique", "revise", "synthesize"])
+def test_current_unique_insert(tmp_path, stage):
+    from brainhouse.pilot import Reviewer, decide
+
+    house = House(tmp_path)
+    events = []
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as a,
+        Agent(house.apartment("servers"), respond=Reviewer()) as b,
+        Agent(house.apartment("support")) as writer,
+    ):
+        a.learn("Pilot capacity: 12")
+        b.learn("Pilot capacity: 25")
+
+        def insert(*args):
+            writer.learn("Pilot capacity: 7")
+            return "ok"
+
+        def observe(event):
+            events.append(event["stage"])
+            if event["stage"] == stage:
+                insert()
+
+        if stage == "skill":
+            a.add_skill("refresh", insert)
+        with pytest.raises(StaleProposal, match="candidate"):
+            run_council(
+                "Pilot capacity",
+                [a, b],
+                arbitrate=decide,
+                observe=observe,
+                recall_policy=RecallPolicy(kinds=("fact",), require_unique=True),
+                require_current_sources=True,
+            )
+        assert events[-1] == ("recall" if stage == "skill" else stage)
+        for agent in (a, b):
+            assert not agent.brain.db.execute(
+                "SELECT 1 FROM nodes WHERE kind='episode'"
+            ).fetchone()
+
+
+def test_current_unique_partial_save(tmp_path):
+    from brainhouse.pilot import Reviewer, decide
+
+    house = House(tmp_path)
+    saved = []
+
+    with (
+        Agent(house.apartment("support"), respond=Reviewer()) as a,
+        Agent(house.apartment("servers"), respond=Reviewer()) as b,
+    ):
+        a.learn("Pilot capacity: 12")
+        b.learn("Pilot capacity: 25")
+
+        def after_save(name, episode_id):
+            saved.append(name)
+            a.learn("Pilot capacity: 4")
+
+        with pytest.raises(StaleProposal, match="candidate"):
+            run_council(
+                "Pilot capacity",
+                [a, b],
+                arbitrate=decide,
+                recall_policy=RecallPolicy(require_unique=True),
+                require_current_sources=True,
+                on_episode=after_save,
+            )
+        assert saved == ["support"]
+        assert not b.brain.db.execute("SELECT 1 FROM nodes WHERE kind='episode'").fetchone()
+
+
+def test_current_unique_round(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    key = uuid4()
+
+    def reply(stage, prompt):
+        return "Pilot capacity"
+
+    with (
+        Agent(house.apartment("support"), respond=reply) as a,
+        Agent(house.apartment("servers"), respond=reply) as b,
+    ):
+        run_council("Pilot capacity", [a, b], arbitrate=reply, round_id=key)
+        result = run_council(
+            "Pilot capacity",
+            [a, b],
+            arbitrate=reply,
+            recall_policy=RecallPolicy(
+                kinds=("episode",),
+                episode_round=key,
+                require_episode=True,
+                require_unique=True,
+            ),
+            require_current_sources=True,
+            round_id=uuid4(),
+        )
+        assert result["synthesis"] == "Pilot capacity"
+
+
+def test_current_unique_scope(tmp_path):
+    from brainhouse.pilot import Reviewer, decide
+
+    calls = []
+
+    def accept(kind, text):
+        calls.append(text)
+        return text.startswith("Pilot capacity:")
+
+    house = House(tmp_path)
+    with (
+        Agent(house.apartment("support"), respond=Reviewer(), recall_kinds=("fact",)) as a,
+        Agent(house.apartment("servers"), respond=Reviewer()) as b,
+    ):
+        a.learn("Pilot capacity: 12")
+        b.learn("Pilot capacity: 25")
+        a.add_skill("refresh", lambda task: str(a.learn("Pilot capacity: 7", "note")))
+        result = run_council(
+            "Pilot capacity",
+            [a, b],
+            arbitrate=decide,
+            recall_policy=RecallPolicy(require_unique=True, accept=accept),
+            require_current_sources=True,
+        )
+        assert result["synthesis"] == "Invite 12 users."
+        assert calls == ["Pilot capacity: 12", "Pilot capacity: 25"]
+
+
 @pytest.mark.parametrize("limits", [(14, 5), (5, 14)])
 @pytest.mark.parametrize("fallback", [False, True])
 def test_pilot_requires_one_visible_measurement_before_saving(tmp_path, limits, fallback):
