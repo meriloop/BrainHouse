@@ -148,6 +148,31 @@ seven statistically independent observations. Matching calls leaves the
 amount of text, distribution of evidence, setup time and aggregation rule
 different. This comparison cannot isolate the causal effect of debate.
 
+### Does the running order affect the winner?
+
+Alternating the starting method across cases leaves each case in one
+order. Repeat the comparison with the starting method swapped for every
+case. The inputs and case order stay fixed.
+
+```sh
+python -m brainhouse.experiment --matched-calls
+python -m brainhouse.experiment --matched-calls --reverse-order
+```
+
+Match the two reports by `limits`. Check that `first` changes for each
+pair. Compare the two answers for each method and check `complete` in
+both runs. The rule-based controls returned the same answers in both
+orders. Each command runs once. Adding `--local` to both commands costs
+up to 112 requests each, **224 in total**.
+
+A synthetic test alternates 20 and 999 regardless of the prompt. The
+first method gets 20 because it receives four odd-numbered votes or
+finishes arbitration on the seventh request. The second method gets 999.
+With the default schedule only voting wins two cases. Reversing the
+schedule gives both wins to the council. Neither has an advantage across
+the two runs. A changed result with a real provider could also reflect
+variation between requests. Early failures can shift subsequent calls.
+
 ### Did six more votes help?
 
 Read `first_vs_vote` to compare the first scheduled planner response with

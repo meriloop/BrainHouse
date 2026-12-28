@@ -349,6 +349,43 @@ def test_matched_calls_use_seven_responses_per_case(capsys):
             assert run["answer"] == min(limits)
 
 
+def test_matched_calls_reverse_order_exposes_alternating_response_bias(monkeypatch, capsys):
+    provider = Mock(mode="local")
+    provider.count.side_effect = [20, 999] * (14 * len(CASES))
+    monkeypatch.setattr(PilotModel, "configured", Mock(return_value=provider))
+    reports = []
+    for reverse in (False, True):
+        provider.count.reset_mock()
+        main(["--local", "--matched-calls", *(["--reverse-order"] if reverse else [])])
+        report = json.loads(capsys.readouterr().out)
+        assert report["reverse_order"] is reverse
+        assert provider.count.call_count == 14 * len(CASES)
+        assert report["complete_pairs"]["included"] == len(CASES)
+        reports.append(report)
+    normal, swapped = reports
+    assert (normal["only_vote_correct"], normal["only_council_correct"]) == (2, 0)
+    assert (swapped["only_vote_correct"], swapped["only_council_correct"]) == (0, 2)
+    for limits, a, b in zip(CASES, normal["pairs"], swapped["pairs"], strict=True):
+        assert a["limits"] == b["limits"] == list(limits)
+        assert {a["first"], b["first"]} == {"vote", "council"}
+        for pair in (a, b):
+            assert pair[pair["first"]]["answer"] == 20
+            assert sorted(pair[k]["answer"] for k in ("vote", "council")) == [20, 999]
+
+
+def test_reverse_order_rejected_before_configuring_provider(monkeypatch):
+    provider = Mock(mode="local")
+    with pytest.raises(TypeError, match="reverse_order"):
+        matched_calls(provider, reverse_order="false")
+    provider.count.assert_not_called()
+    configured = Mock()
+    monkeypatch.setattr(PilotModel, "configured", configured)
+    with pytest.raises(SystemExit) as error:
+        main(["--local", "--reverse-order"])
+    assert error.value.code == 2
+    configured.assert_not_called()
+
+
 def test_matched_call_sizes_match_local_http_messages(monkeypatch, endpoint):
     monkeypatch.setattr("brainhouse.experiment.CASES", ((12, 25),))
     counts = [12] * 7 + [12, 20, 14, 16, 14, 17, 14]

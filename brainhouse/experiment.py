@@ -547,11 +547,15 @@ def _first_vs_vote(pairs):
     }
 
 
-def matched_calls(model: PilotModel | None = None) -> dict:
+def matched_calls(model: PilotModel | None = None, *, reverse_order: bool = False) -> dict:
     """Compare seven fresh planner responses with one two-member council."""
+    if type(reverse_order) is not bool:
+        raise TypeError("reverse_order must be a boolean")
     pairs = []
     for index, limits in enumerate(CASES):
         order = ("vote", "council") if index % 2 == 0 else ("council", "vote")
+        if reverse_order:
+            order = order[::-1]
         pair = {"limits": list(limits), "first": order[0], "expected": min(limits)}
         for name in order:
             arm, attempts = ("single-memory", 7) if name == "vote" else ("council-memory", 1)
@@ -608,6 +612,7 @@ def matched_calls(model: PilotModel | None = None) -> dict:
         }
     return {
         "mode": "local" if model else "rules",
+        "reverse_order": reverse_order,
         "summary": summary,
         **_paired_wins(pairs),
         "first_vs_vote": _first_vs_vote(pairs),
@@ -1215,7 +1220,7 @@ def _report(args):
         return repeated_council(vary_wording=args.vary_wording)
     provider = PilotModel.configured("local" if args.local else "offline")
     if args.matched_calls:
-        return matched_calls(provider)
+        return matched_calls(provider, reverse_order=args.reverse_order)
     if args.omit_limit:
         return omission_probe(provider, allow_abstention=args.allow_abstention)
     if args.compare_arbiters:
@@ -1275,6 +1280,11 @@ def main(argv=None):
         help="Reconstruct a Studio recording offline. Add --local for two new decisions",
     )
     parser.add_argument(
+        "--reverse-order",
+        action="store_true",
+        help="With --matched-calls, swap which method starts each case",
+    )
+    parser.add_argument(
         "--allow-abstention",
         action="store_true",
         help="With --omit-limit, permit the planner to report insufficient evidence",
@@ -1300,6 +1310,8 @@ def main(argv=None):
         help="With --repeat-council, vary decision wording and reserve fact slots",
     )
     args = parser.parse_args(argv)
+    if args.reverse_order and not args.matched_calls:
+        parser.diagnostic("--reverse-order requires --matched-calls")
     if args.allow_abstention and not args.omit_limit:
         parser.diagnostic("--allow-abstention requires --omit-limit. See --help.")
     if args.without_review_limits and (
