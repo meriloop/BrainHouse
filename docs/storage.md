@@ -66,7 +66,9 @@ It splits each run of Han ideographs into overlapping pairs. For example,
 “博物馆” yields “博物” and “物馆”. An isolated ideograph stays a single
 term, so a one-character query cannot match the interior of a longer run.
 Pairs never cross punctuation, spaces, digits or a change to a different
-script. Other text still uses whole words. This option needs no downloads
+script. For matching, a variation selector following a Han ideograph
+does not break a pair or count as a separate term. Returned sources keep
+the original glyph variants. Other text still uses whole words. This option needs no downloads
 or migration. It changes retrieval only. Stored hashes and links stay intact.
 
 ```python

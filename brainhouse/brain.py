@@ -131,12 +131,20 @@ def _is_han(char: str) -> bool:
     )
 
 
+_VARIATION_SELECTORS = re.compile(r"[\ufe00-\ufe0f\U000e0100-\U000e01ef]+")
+
+
 def _han_terms(text: str):
     """Split Han runs into overlapping pairs without joining across token boundaries."""
     for token in _tokens(text):
         if token.isascii():
             yield token
             continue
+        # A glyph variant must neither split a Han pair nor score as a word.
+        token = _VARIATION_SELECTORS.sub(
+            lambda m: "" if m.start() and _is_han(m.string[m.start() - 1]) else m[0],
+            token,
+        )
         for han, chars in groupby(token, key=_is_han):
             run = "".join(chars)
             if han and len(run) > 1:

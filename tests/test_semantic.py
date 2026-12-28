@@ -1367,6 +1367,25 @@ def test_han_bigram_boundaries_and_mixed_scripts():
     assert list(_han_terms("𠀀森林 École U\u0308ber")) == ["𠀀森", "森林", "école", "über"]
 
 
+@pytest.mark.parametrize("selector", ["\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef"])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_han_variant_recall(tmp_path, selector, fallback):
+    home = House(tmp_path).apartment("reader")
+    marked = f"北{selector}桥"
+    with Agent(
+        home, lexical_mode="han_bigrams", encoder=(lambda batch: []) if fallback else None
+    ) as reader:
+        reader.learn(marked)
+        reader.learn("南门")
+        for query, expected in [
+            ("北桥", marked),
+            (f"南{selector}门", "南门"),
+            (f"西{selector}区", None),
+        ]:
+            hits = reader.recall(query, reinforce=False)
+            assert [hit["text"] for hit in hits] == ([expected] if expected else [])
+
+
 @pytest.mark.parametrize("fallback", [False, True])
 def test_han_mode_reads_existing_revisions_without_rewriting_vectors(tmp_path, fallback):
     home = House(tmp_path).apartment("reader")
