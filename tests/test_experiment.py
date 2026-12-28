@@ -367,6 +367,26 @@ def test_planner_depth_measures_actual_search_and_insertion_order():
     words = report["two_slot_words"]
     assert sum(row["copy_visible_correct"] for row in two if row["query"] == "task") == 30
     assert sum(row["copy_visible_correct"] for row in two if row["query"] == "objective") == 1
+    checks = [c for r in two if r["query"] == "task" for c in r["hidden_limit_checks"]]
+    assert len(checks) == 48
+    assert sum(c["outcome"] == "same_input" for c in checks) == 43
+    assert (
+        sum(c["outcome"] == "same_input" and c["visible"] == c["expected"] for c in checks)
+        == 26
+    )
+    assert sum(c["outcome"] == "fixed_zero" for c in checks) == 3
+    for row in two:
+        assert len(row["hidden_limit_checks"]) == row["one_visible"]
+        for check in row["hidden_limit_checks"]:
+            if check["visible"] == 0:
+                assert check["outcome"] == "fixed_zero" and "alternate_limits" not in check
+                continue
+            pair, other = check["limits"], check["alternate_limits"]
+            assert sum(x != y for x, y in zip(pair, other, strict=True)) == 1
+            assert any(x == y == check["visible"] for x, y in zip(pair, other, strict=True))
+            assert check["expected"] == min(pair) != min(other) == check["alternate_expected"]
+            assert check["outcome"] in {"same_input", "changed_input"}
+    assert all(not row["hidden_limit_checks"] for row in words)
     for hashed, word in zip(two, words, strict=True):
         for key in ("suite", "reverse", "query", "k", "trials"):
             assert hashed[key] == word[key]

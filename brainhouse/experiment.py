@@ -831,14 +831,39 @@ def omission_probe(model: PilotModel | None = None, *, allow_abstention=False) -
 
 def _depth_cell(suite, cases, reverse, query, k, mode):
     transform = None if query == "task" else lambda _: OBJECTIVE
-    rows = []
-    for pair in cases:
+
+    def measure(pair):
         trial = Trial("single-memory", None, allow_abstention=True, lexical_mode=mode)
         row = trial.run(*pair, recall_k=k, recall_query=transform, reverse=reverse)
-        if row["cleanup_failed"] or row["error"] in ("storage", "storage_setup"):
-            raise OSError("Planner storage unavailable")
+        if row["cleanup_failed"] or row["error"] is not None:
+            raise OSError("Planner trial unavailable")
         row["copy_visible"] = _only_visible_limit(trial._planner_input)
+        return row, trial._planner_input
+
+    rows = []
+    checks = []
+    for pair in cases:
+        row, prompt = measure(pair)
         rows.append(row)
+        visible = row["copy_visible"]
+        if k != 2 or visible is None:
+            continue
+        # A single visible zero fixes the minimum across all nonnegative limits.
+        # Otherwise change only the unseen team's value and rerun real retrieval.
+        check = {"limits": row["limits"], "visible": visible, "expected": row["expected"]}
+        checks.append(check)
+        if visible == 0:
+            check["outcome"] = "fixed_zero"
+            continue
+        visible_team, _ = CURRENT.findall(prompt)[0]
+        alternate = list(pair)
+        alternate[1 if visible_team == "support" else 0] = 0 if row["expected"] else 999
+        other, other_prompt = measure(alternate)
+        check.update(
+            alternate_limits=alternate,
+            alternate_expected=other["expected"],
+            outcome="same_input" if other_prompt == prompt else "changed_input",
+        )
     return {
         "suite": suite,
         "reverse": reverse,
@@ -850,6 +875,7 @@ def _depth_cell(suite, cases, reverse, query, k, mode):
         "abstentions": sum(row["abstained"] for row in rows),
         "current_seen": sum(row["current_seen"] for row in rows),
         "archives_seen": sum(row["facts_seen"] - row["current_seen"] for row in rows),
+        **({"hidden_limit_checks": checks} if k == 2 else {}),
         "one_visible": sum(row["copy_visible"] is not None for row in rows),
         "copy_visible_correct": sum(row["copy_visible"] == row["expected"] for row in rows),
         "misses": [

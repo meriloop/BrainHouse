@@ -535,6 +535,34 @@ target. The planner never receives this diagnostic. For example, when
 Support 25 is missing and Servers 12 is visible, guessing 12 happens to
 work. The prompt cannot rule out a lower Support limit.
 
+### Would the same input justify a different answer?
+
+The [Sufficient Context study](https://arxiv.org/abs/2411.06037) asks
+whether retrieved information suffices to answer a question. Here we can
+test that distinction directly because both limits are nonnegative integers
+and the target is their minimum.
+
+Each two-slot cell includes `hidden_limit_checks` for prompts with exactly
+one current reading. If the visible reading is zero, the minimum is fixed
+(`fixed_zero`). Otherwise we change only the hidden reading to zero, or to
+999 when the original target was zero. We rebuild the store, rerun the
+same search and compare the full planner inputs, including any archives.
+These additional runs do not enter the original trial totals. The report
+contains numeric pairs and outcomes. It omits the prompt text.
+
+| Full task, hashed search | Trials | Copying the visible limit was exact |
+| --- | ---: | ---: |
+| Identical input, different target (`same_input`) | 43 | 26 |
+| Search changed the input (`changed_input`) | 2 | 1 |
+| Visible zero (`fixed_zero`) | 3 | 3 |
+
+In 26 of 30 exact copies, the same text also occurred with a different
+correct answer. A deterministic planner using that text alone cannot get
+both right. A changed input leaves the test inconclusive. Another hidden
+value might preserve the original input. The planner still abstains in
+all 48 trials because its policy requires both readings even when zero
+determines the minimum.
+
 These are repeated observations on synthetic data with fixed distractors.
 They do not establish an optimal depth for other tasks or semantic encoders.
 If an old fact has actually been superseded, use
