@@ -549,6 +549,33 @@ def test_history_probe_requires_both_sources_after_reopening(monkeypatch):
     assert reverse["summary"] == summary
 
 
+def _check_partial_updates(partial):
+    assert partial["retirement_scope"] == "changed_topics_only"
+    assert len(partial["cases"]) == 6 * 6 * 5 * 2 * 2
+    assert len({tuple(row["swapped"]) for row in partial["cases"]}) == 6
+    for row in partial["cases"]:
+        assert row["changes"] == sum(name in row["query"] for name in row["swapped"])
+        if row["retired"] and row["policy"] == "latest_copy":
+            assert not set(row["ranked"]).intersection(row["superseded"])
+    assert len(partial["summary"]) == 3 * 5 * 2 * 2
+    for cell in partial["summary"]:
+        n = 24 if cell["changes"] == 1 else 6
+        assert cell["questions"] == n == sum(cell[k] for k in ("correct", "wrong", "unknown"))
+        if cell["policy"] not in ("episodes", "latest_copy"):
+            continue
+        latest = cell["policy"] == "latest_copy"
+        if cell["retired"]:
+            assert cell["correct"] == n
+            assert cell["correct_with_both"] == (n if latest or cell["changes"] == 2 else 0)
+        elif cell["changes"] == 1:
+            if cell["budget"] == 2:
+                assert (cell["correct"], cell["wrong"], cell["unknown"]) == (8, 4, 12)
+                assert cell["correct_with_both"] == (8 if latest else 0)
+            else:
+                assert cell["unknown"] == n
+                assert cell["both_current"] == (n if latest else 0)
+
+
 def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     from brainhouse import retrieval_probe
 
@@ -571,6 +598,7 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     assert len(keys) == 96 + 16
     assert all(str(key) not in raw and key.hex not in raw for key in keys)
     report = json.loads(raw)
+    _check_partial_updates(report["partial"])
     stable = report["unchanged"]
     assert stable["receipts"]["summary"] == {
         "latest": {"correct": 8},

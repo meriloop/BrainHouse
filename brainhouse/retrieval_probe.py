@@ -737,7 +737,9 @@ def _receipt_checks(house, jobs, current, retired, wording):
                     }
 
 
-def _decision_history(first, current, wording, templates, *, compare_copies=False):
+def _decision_history(
+    first, current, wording, templates, *, compare_copies=False, partial=False
+):
     # Hold measurement retrieval constant while varying stored task text.
     def measurement_query(_):
         return "Pilot capacity"
@@ -780,16 +782,21 @@ def _decision_history(first, current, wording, templates, *, compare_copies=Fals
         for retired in (False, True):
             if retired:
                 with Agent(home) as member:
-                    for key in old.values():
-                        member.retire_episode(key)
+                    for name, key in old.items():
+                        if not partial or first[name] != current[name]:
+                            member.retire_episode(key)
             yield (
                 list(
                     _decision_cases(
                         home, current, ids, old, retired, wording, compare_copies=compare_copies
                     )
                 ),
-                list(_mixed_cases(home, current, ids, old, retired, wording)),
-                list(_receipt_checks(house, jobs, current, retired, wording)),
+                []
+                if partial
+                else list(_mixed_cases(home, current, ids, old, retired, wording)),
+                []
+                if partial
+                else list(_receipt_checks(house, jobs, current, retired, wording)),
             )
 
 
@@ -828,22 +835,44 @@ def history_answers() -> dict:
         "templates": templates,
         **report,
         "unchanged": _history_results(stable, measurements, checks),
+        "partial": _partial_updates(limits, templates["same"]),
     }
 
 
-def _history_results(cases, mixed, receipts):
+def _partial_updates(limits, templates):
+    """Balance the changed topics across all positions in the insertion order."""
+    cases = []
+    for left, right in combinations(limits, 2):
+        current = limits.copy()
+        current[left], current[right] = limits[right], limits[left]
+        for rows, _, _ in _decision_history(
+            limits, current, "same", templates, compare_copies=True, partial=True
+        ):
+            for row in rows:
+                terms = _history_terms(row["query"])
+                row["swapped"] = [left, right]
+                row["changes"] = len(set(terms) & {left, right})
+                cases.append(row)
+    return {
+        "retirement_scope": "changed_topics_only",
+        "summary": _decision_summary(cases, "changes"),
+        "cases": cases,
+    }
+
+
+def _decision_summary(cases, group_by):
     groups = {}
     for row in cases:
-        key = (row["wording"], row["retired"], row["policy"], row["budget"])
+        key = (row[group_by], row["retired"], row["policy"], row["budget"])
         groups.setdefault(key, []).append(row)
     summary = []
-    for (wording, retired, policy, budget), rows in groups.items():
+    for (group, retired, policy, budget), rows in groups.items():
         totals = Counter()
         for row in rows:
             _count_answer(totals, row)
         summary.append(
             {
-                "wording": wording,
+                group_by: group,
                 "retired": retired,
                 "policy": policy,
                 "budget": budget,
@@ -854,8 +883,12 @@ def _history_results(cases, mixed, receipts):
                 **{key: totals[key] for key in ("correct", "wrong", "unknown")},
             }
         )
+    return summary
+
+
+def _history_results(cases, mixed, receipts):
     return {
-        "summary": summary,
+        "summary": _decision_summary(cases, "wording"),
         "cases": cases,
         "mixed": {"summary": _mixed_summary(mixed), "cases": mixed},
         "receipts": {

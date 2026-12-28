@@ -379,6 +379,31 @@ keeps the ranked topics and selects the newer ID for each identical text.
 It retrieves both current copies on all six questions at both budgets.
 This control assumes insertion order follows event order.
 
+The `partial` control swaps the limits of two pilots while the other two
+confirm their previous limits. Each of the six possible swaps gets all six
+pair questions with identical wording. The summary groups questions by
+how many requested limits changed. In this section alone, `retired` means
+Support explicitly withdrew only the two older decisions whose limits
+changed. The experiment supplies that knowledge to the writer. The reader
+sees only the retrieved text.
+
+For the 24 questions with exactly one changed limit, the deterministic
+reader produced these results with two episode slots.
+
+| Policy | Older changed decisions withdrawn | Correct | Wrong | Unknown | Correct with both latest IDs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Episodes | No | 8 | 4 | 12 | 0 |
+| Latest copy per text | No | 8 | 4 | 12 | 8 |
+| Episodes | Yes | 24 | 0 | 0 | 0 |
+| Latest copy per text | Yes | 24 | 0 | 0 | 24 |
+
+With five slots before withdrawal, latest-copy retrieval found both
+current IDs in all 24 cases. Conflicting older values were also visible,
+so the reader abstained on all 24. Copy selection helps trace a confirmed
+value. Resolving a changed value still requires a reliable update signal.
+These are repeated synthetic comparisons over four topics with no model
+calls. They measure retrieval and the fixed reader's conflict rule.
+
 In each summary, `correct_with_both` counts correct answers with both
 required IDs among the hits. `correct_without_both` counts the other
 correct answers. Their sum is `correct`. The independent `both_current`
