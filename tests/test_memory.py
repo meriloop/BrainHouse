@@ -208,6 +208,14 @@ def test_decomposed_legacy_vector_is_read_without_rewriting(house, original, que
         ).fetchone() == (original, stored, 1.0)
 
 
+def test_sparse_and_full_scores_keep_small_terms_after_cancellation():
+    from brainhouse.brain import cos, _compare_hashes
+
+    query = [0.5, 0.0, 0.5, 0.5]
+    candidate = [0.5, 0.0, 2.0**-56, -0.5]
+    assert cos(query, candidate) == _compare_hashes(query)(candidate) == 2.0**-57
+
+
 def test_graph_and_retrieval_match_full_dot_products(house, monkeypatch):
     import brainhouse.brain as storage
 

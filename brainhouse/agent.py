@@ -29,9 +29,12 @@ class RecallPolicy:
     require_unique: bool = False
     prefer_latest_episode: bool = False
     prefer_latest_copy: bool = False
+    reinforce: bool = True
 
     def __post_init__(self):
         object.__setattr__(self, "kinds", normalize_kinds(self.kinds))
+        if type(self.reinforce) is not bool:
+            raise TypeError("reinforce must be a boolean")
         if type(self.prefer_latest_copy) is not bool:
             raise TypeError("prefer_latest_copy must be a boolean")
         if type(self.prefer_latest_episode) is not bool:
@@ -173,6 +176,7 @@ class Agent:
         if recall_policy is not None:
             if not isinstance(recall_policy, RecallPolicy):
                 raise TypeError("Expected a RecallPolicy")
+            reinforce = reinforce and recall_policy.reinforce
             if recall_policy.kinds is not None:
                 allowed = self.recall_kinds
                 kinds = tuple(t for t in recall_policy.kinds if allowed is None or t in allowed)

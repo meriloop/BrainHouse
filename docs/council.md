@@ -239,6 +239,13 @@ memory retrieval. It cannot filter the task, skill results or peer messages.
 ### Choose memory for one task
 
 Use `RecallPolicy` when the same participants handle different questions.
+Pass `RecallPolicy(reinforce=False)` to `run_council` to leave retrieval
+weights unchanged during proposals. The council still saves episodes
+and their sources. Skills can still write records. If either the policy
+or a direct `Agent.propose` call disables reinforcement, it stays off for
+that proposal. Subsequent rounds keep their usual defaults.
+See the [paired comparison](experiment.md#changing-limits).
+
 An application can request current facts for a planning round and then
 inspect past decisions using the same connections.
 

@@ -72,7 +72,8 @@ def _stored_hash(text: str, raw: str) -> list[float]:
 
 
 def cos(a: list[float], b: list[float]) -> float:
-    return sum(x * y for x, y in zip(a, b))
+    # Match sparse scoring across Python versions, including near ties.
+    return math.fsum(x * y for x, y in zip(a, b))
 
 
 def _compare_hashes(vector: list[float]) -> Callable[[list[float]], float]:
@@ -82,7 +83,7 @@ def _compare_hashes(vector: list[float]) -> Callable[[list[float]], float]:
     def compare(other: list[float]) -> float:
         if len(other) != len(vector):
             return cos(vector, other)
-        return sum((value * other[i] for i, value in active), 0.0)
+        return math.fsum(value * other[i] for i, value in active)
 
     return compare
 

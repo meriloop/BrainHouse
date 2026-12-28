@@ -52,6 +52,45 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
             1,
         )
     ]
+    for policy, expected in (
+        ("distinct", 30),
+        ("four_facts", 15),
+        ("numeric_fact", 48),
+        ("recent_numeric", 56),
+    ):
+        paired = report["reinforcement"][policy]
+        disabled = paired["without_reinforcement"]
+        assert disabled["previous_round_seen"] == expected
+        assert paired["correct_only_with"] == paired["correct_only_without"] == 0
+        counts = paired["history_by_age"]
+        assert len(counts) == 7
+        for cell in counts:
+            assert sum(
+                cell[k] for k in ("both", "reinforced_only", "unreinforced_only", "neither")
+            ) == 8 * (8 - cell["age"])
+        assert counts[0]["both"] + counts[0]["unreinforced_only"] == expected
+        assert (
+            counts[0]["both"] + counts[0]["reinforced_only"]
+            == policies[policy]["previous_round_seen"]
+        )
+        for baseline_run, control in zip(
+            policies[policy]["runs"], disabled["runs"], strict=True
+        ):
+            assert baseline_run["changed_team"] == control["changed_team"]
+            for a, b in zip(baseline_run["rounds"], control["rounds"], strict=True):
+                assert a["limits"] == b["limits"] and a["answer"] == b["answer"]
+                if a["round"] == 1:
+                    assert a == b
+    numeric = report["reinforcement"]["numeric_fact"]["history_by_age"]
+    assert [(c["reinforced_only"], c["unreinforced_only"]) for c in numeric] == [
+        (0, 13),
+        (2, 6),
+        (2, 0),
+        (7, 0),
+        (6, 0),
+        (2, 0),
+        (0, 0),
+    ]
     baseline = policies["fresh"]["runs"]
     assert len(baseline) == 8
     for name, arm in policies.items():

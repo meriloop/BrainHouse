@@ -687,6 +687,29 @@ UUID and use `episode_for_round()` followed by `read_episode()` in the
 same store. This retrieves the historical record outside the search
 budget. Check its retirement and source status before reusing it.
 
+The same command repeats four policies in separate stores with
+`RecallPolicy(reinforce=False)`. The `reinforcement` section pairs each
+of those runs with its normal counterpart. The search budget, starting
+weights, corrections, episode writes and reviewer logic stay the same.
+Each arm builds its own history over all eight rounds.
+
+| Policy | Previous round seen with reinforcement | Without reinforcement | Correct with either setting |
+| --- | ---: | ---: | ---: |
+| Distinct episodes | 30/56 | 30/56 | 30/64 |
+| Reserve four fact slots | 8/56 | 15/56 | 64/64 |
+| Reserve one numeric fact slot | 35/56 | 48/56 | 64/64 |
+| Numeric fact and latest episode first | 56/56 | 56/56 | 64/64 |
+
+For `numeric_fact`, disabling reinforcement surfaced 13 extra decisions
+one round back. At age two, six were visible only without reinforcement
+and two only with it. At ages three through six, 17 decisions appeared
+only with reinforcement. The total number of episode hits stayed the
+same. Inspect `reinforcement.numeric_fact.history_by_age` for the paired
+counts. No scheduled answer changed in these controls, including missing
+answers. The reviewer reads current measurements and ignores past votes.
+This tests which records reach the reviewer. It cannot establish which
+setting helps a model answer questions about those records.
+
 The numeric filter allows episodes and facts matching the full line
 `Pilot capacity: [0-9]+`. It reserves one fact slot and leaves up to four
 for history. It uses knowledge of the input format and never sees the

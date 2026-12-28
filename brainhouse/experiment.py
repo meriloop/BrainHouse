@@ -5,7 +5,7 @@ import re
 import sqlite3
 from collections import Counter
 from contextlib import ExitStack, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from statistics import median
@@ -1229,7 +1229,7 @@ _WORDINGS = (
 )
 
 
-def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
+def _repeat_case(schedule, policy, vary_wording=False, *, changing=False, reinforce=True):
     teams = ("support", "servers")
     previous = {}
     previous_round = None
@@ -1250,6 +1250,8 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
         "one_fact": RecallPolicy(min_facts=1),
         "four_facts": RecallPolicy(min_facts=4),
     }.get(policy)
+    if not reinforce:
+        selection = replace(selection or RecallPolicy(), reinforce=False)
     rows = []
     with TemporaryDirectory() as root:
         targets = {}
@@ -1350,26 +1352,62 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
     return rows
 
 
-def _paired_history_by_age(baseline, recent):
+def _paired_history_by_age(
+    baseline, recent, *, left_only="numeric_only", right_only="recent_only"
+):
     """Compare visibility of the same earlier round in matched schedules."""
     counts = {}
     for left, right in zip(baseline, recent, strict=True):
+        if left["changed_team"] != right["changed_team"]:
+            raise ValueError("Changed teams must match")
         for a, b in zip(left["rounds"], right["rounds"], strict=True):
+            if a["round"] != b["round"] or a["limits"] != b["limits"]:
+                raise ValueError("Round schedules must match")
             visible = [
                 {t for hit in row["recalls"].values() for t in hit["prior_rounds"]}
                 for row in (a, b)
             ]
             for age in range(1, a["round"]):
                 bucket = counts.setdefault(
-                    age, dict(age=age, both=0, numeric_only=0, recent_only=0, neither=0)
+                    age, {"age": age, "both": 0, left_only: 0, right_only: 0, "neither": 0}
                 )
                 target = a["round"] - age
                 if target in visible[0]:
-                    key = "both" if target in visible[1] else "numeric_only"
+                    key = "both" if target in visible[1] else left_only
                 else:
-                    key = "recent_only" if target in visible[1] else "neither"
+                    key = right_only if target in visible[1] else "neither"
                 bucket[key] += 1
     return list(counts.values())
+
+
+def _changing_arm(policy, *, reinforce):
+    runs = []
+    for fixed, values in (
+        (5, (0, 1, 2, 3, 4, 5, 8, 12)),
+        (25, (0, 4, 8, 12, 20, 25, 32, 40)),
+    ):
+        for order in (values, values[::-1]):
+            for team in ("support", "servers"):
+                schedule = [(v, fixed) if team == "support" else (fixed, v) for v in order]
+                rows = _repeat_case(schedule, policy, changing=True, reinforce=reinforce)
+                runs.append({"changed_team": team, "rounds": rows})
+    rows = [row for run in runs for row in run["rounds"]]
+    return {
+        "scheduled": len(rows),
+        "correct": sum(row["correct"] for row in rows),
+        "missing_capacity": sum(row["answer"] is None for row in rows),
+        "previous_round_seen": sum(
+            any(row["round"] - 1 in h["prior_rounds"] for h in row["recalls"].values())
+            for row in rows
+        ),
+        "history_seen": sum(row["history_seen"] for row in rows),
+        "wrong_matches_history": sum(row["wrong_matches_history"] for row in rows),
+        "conflicting_history": sum(row["conflicting_history"] for row in rows),
+        "correct_with_conflict": sum(
+            row["correct"] and row["conflicting_history"] for row in rows
+        ),
+        "runs": runs,
+    }
 
 
 def changing_limits():
@@ -1385,32 +1423,27 @@ def changing_limits():
         "numeric_fact",
         "recent_numeric",
     ):
-        runs = []
-        for fixed, values in (
-            (5, (0, 1, 2, 3, 4, 5, 8, 12)),
-            (25, (0, 4, 8, 12, 20, 25, 32, 40)),
-        ):
-            for order in (values, values[::-1]):
-                for team in ("support", "servers"):
-                    schedule = [(v, fixed) if team == "support" else (fixed, v) for v in order]
-                    rows = _repeat_case(schedule, policy, changing=True)
-                    runs.append({"changed_team": team, "rounds": rows})
-        rows = [row for run in runs for row in run["rounds"]]
-        report["policies"][policy] = {
-            "scheduled": len(rows),
-            "correct": sum(row["correct"] for row in rows),
-            "missing_capacity": sum(row["answer"] is None for row in rows),
-            "previous_round_seen": sum(
-                any(row["round"] - 1 in h["prior_rounds"] for h in row["recalls"].values())
-                for row in rows
-            ),
-            "history_seen": sum(row["history_seen"] for row in rows),
-            "wrong_matches_history": sum(row["wrong_matches_history"] for row in rows),
-            "conflicting_history": sum(row["conflicting_history"] for row in rows),
-            "correct_with_conflict": sum(
-                row["correct"] and row["conflicting_history"] for row in rows
-            ),
-            "runs": runs,
+        report["policies"][policy] = _changing_arm(policy, reinforce=True)
+    report["reinforcement"] = {}
+    for policy in ("distinct", "four_facts", "numeric_fact", "recent_numeric"):
+        enabled = report["policies"][policy]
+        disabled = _changing_arm(policy, reinforce=False)
+        paired = _paired_history_by_age(
+            enabled["runs"],
+            disabled["runs"],
+            left_only="reinforced_only",
+            right_only="unreinforced_only",
+        )
+        answers = Counter(
+            (a["correct"], b["correct"])
+            for left, right in zip(enabled["runs"], disabled["runs"], strict=True)
+            for a, b in zip(left["rounds"], right["rounds"], strict=True)
+        )
+        report["reinforcement"][policy] = {
+            "without_reinforcement": disabled,
+            "history_by_age": paired,
+            "correct_only_with": answers[True, False],
+            "correct_only_without": answers[False, True],
         }
     report["history_by_age"] = _paired_history_by_age(
         report["policies"]["numeric_fact"]["runs"],

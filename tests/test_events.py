@@ -12,6 +12,50 @@ import pytest
 from brainhouse import Agent, House, RecallPolicy, run_council
 
 
+def test_round_can_skip_reinforcement_without_losing_saved_evidence(tmp_path):
+    house = House(tmp_path)
+
+    def reply(stage, prompt):
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=reply) as a,
+        Agent(house.apartment("west"), respond=reply) as b,
+    ):
+
+        def energies():
+            return [
+                agent.brain.db.execute("SELECT energy FROM nodes WHERE kind='fact'").fetchone()[
+                    0
+                ]
+                for agent in (a, b)
+            ]
+
+        for agent in (a, b):
+            agent.learn("pilot")
+        initial = energies()
+        with pytest.raises(TypeError, match="reinforce"):
+            RecallPolicy(reinforce=0)
+        a.propose("pilot", reinforce=False, recall_policy=RecallPolicy(reinforce=True))
+        key = uuid4()
+        run_council(
+            "pilot",
+            [a, b],
+            arbitrate=reply,
+            round_id=key,
+            recall_policy=RecallPolicy(reinforce=False),
+        )
+        assert energies() == initial
+        for agent in (a, b):
+            assert agent.episode_sources(agent.episode_for_round(key)) == [
+                {"id": 1, "score": 1.0}
+            ]
+        run_council(
+            "pilot", [a, b], arbitrate=reply, recall_policy=RecallPolicy(kinds=("fact",))
+        )
+        assert energies() == pytest.approx([v + 0.1 for v in initial])
+
+
 @pytest.mark.parametrize("record", [False, True])
 @pytest.mark.parametrize("failure", ["object", "exception", "missing"])
 def test_skill_failures_stop_before_response(tmp_path, record, failure):
