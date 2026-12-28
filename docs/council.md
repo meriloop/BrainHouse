@@ -607,10 +607,13 @@ as the pending round. Looking up the previous key could return an older
 decision that still has valid local evidence.
 
 ```python
+import json
 from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
 from uuid import uuid4
-from brainhouse import Agent, House, read_decision_at, read_round_decision, run_council
+from brainhouse import (
+    Agent, House, RecallPolicy, read_decision_at, read_round_decision, run_council,
+)
 from brainhouse.pilot import Reviewer, decide
 
 with TemporaryDirectory() as root:
@@ -634,6 +637,24 @@ with TemporaryDirectory() as root:
         support.correct_fact(fact, "Pilot capacity: 3")
         assert read_round_decision(key, members, expected_task=task) is None
         assert read_decision_at(events, members, expected_task=task, cutoff=when) is None
+
+        # This task only needs current limits. Keep the old vote out of proposals.
+        updated = uuid4()
+        run_council(
+            task, members, arbitrate=decide, round_id=updated,
+            recall_policy=RecallPolicy(kinds=("fact",)),
+            require_current_sources=True, history_rosters={key: members},
+        )
+        assert read_round_decision(
+            updated, members, expected_task=task, verify_history=True
+        ) == "Invite 3 users."
+
+        # The historical record still answers what the group decided earlier.
+        receipt = support.episode_for_round(key)
+        assert receipt is not None
+        original = support.read_episode(receipt)
+        assert original["has_replaced_source"]
+        assert json.loads(original["text"])["synthesis"] == "Invite 12 users."
 ```
 
 The function returns only the agreed, nonblank synthesis. All copies must

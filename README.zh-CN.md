@@ -36,6 +36,7 @@ python -m brainhouse.studio
 python -m brainhouse.experiment
 python -m brainhouse.experiment --studio-depth
 python -m brainhouse.experiment --changing-limits
+python -m brainhouse.experiment --round-lookup
 python -m brainhouse.retrieval_probe
 python -m brainhouse.retrieval_probe --history
 python -m brainhouse.retrieval_probe --history --words
@@ -47,6 +48,8 @@ python -m brainhouse.retrieval_probe --history --words
 python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
 python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
 ```
+
+用 [`--round-lookup`](docs/experiment.md#asking-about-a-specific-past-round) 检查答案是否来自指定轮次。[Python 示例](docs/council.md#read-a-decision-for-a-known-round) 展示了如何在更正事实后继续查阅原来的决策。
 
 用 `agent.recall(query, kinds=("episode",), reinforce=False)` 查看以往的决策。如果还需要当前事实，请省略 `kinds`。用上面的命令比较两种[历史检索方式](docs/storage.md#retrieving-both-sources)。`--words` 按词频检索，忽略词序。
 

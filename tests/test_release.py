@@ -107,6 +107,37 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
         },
     }
 
+    rounds = [
+        dict(
+            round=t,
+            limits=[t, 10],
+            answer=t,
+            confirmed_at_save=True,
+            history_confirmed_at_save=t == 1,
+            lookups=[
+                dict(
+                    target=n,
+                    receipt_answer=n if n < t else None,
+                    receipt_source=n if n < t else None,
+                    current_confirmed=False,
+                )
+                for n in range(1, t + 1)
+            ],
+        )
+        for t in range(1, 9)
+    ]
+    verification = {
+        policy: dict(history_confirmed_at_save=count, receipt_supported=224, correct=64)
+        for policy, count in (("mixed", 8), ("facts_only", 64))
+    }
+    lookup = dict(
+        model_requests=0,
+        arms={
+            name: dict(runs=[dict(rounds=rounds)] * 8, verification=verification)
+            for name in ("reinforced", "unreinforced")
+        },
+    )
+
     replay = dict(
         model_requests=0,
         attempts=[],
@@ -132,6 +163,8 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
             return json.dumps(replay)
         if "--compare-reviews" in command:
             return json.dumps(review)
+        if "--round-lookup" in command:
+            return json.dumps(lookup)
         if "--changing-limits" in command:
             return json.dumps(changes)
         return json.dumps(
@@ -155,6 +188,16 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
         )
         assert sorted(calls) == sorted(commands)
     for source, key, invalid, reason in (
+        (lookup, "model_requests", 1, "round lookup conditions"),
+        (rounds[1], "history_confirmed_at_save", True, "round lookup decision"),
+        (rounds[1]["lookups"][0], "receipt_source", 2, "round lookup receipt"),
+        (rounds[1]["lookups"][1], "receipt_answer", 1, "round lookup receipt"),
+        (
+            verification["facts_only"],
+            "history_confirmed_at_save",
+            8,
+            "round lookup verification",
+        ),
         (replay, "recorded_answer", 12, "recorded decision"),
         (review, "model_requests", 1, "offline review"),
         (review["plan"][1], "input_chars", 522, "offline review"),

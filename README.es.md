@@ -37,6 +37,7 @@ Pulsa **Play example** para ver cómo un modelo local recomendó 14 invitaciones
 python -m brainhouse.experiment
 python -m brainhouse.experiment --studio-depth
 python -m brainhouse.experiment --changing-limits
+python -m brainhouse.experiment --round-lookup
 python -m brainhouse.retrieval_probe
 python -m brainhouse.retrieval_probe --history
 python -m brainhouse.retrieval_probe --history --words
@@ -48,6 +49,8 @@ Desde la raíz del proyecto, sigue el cambio de 12 a 14 invitaciones y consulta 
 python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
 python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
 ```
+
+Usa [`--round-lookup`](docs/experiment.md#asking-about-a-specific-past-round) para comprobar si la respuesta procede de la ronda solicitada. El [ejemplo en Python](docs/council.md#read-a-decision-for-a-known-round) muestra cómo conservar el acceso a la decisión original al corregir un dato.
 
 Para consultar decisiones anteriores, usa `agent.recall(query, kinds=("episode",), reinforce=False)`. Omite `kinds` si también necesitas datos actuales. Compara las dos [búsquedas en el historial](docs/storage.md#retrieving-both-sources) con los comandos anteriores. `--words` usa la frecuencia de las palabras e ignora su orden.
 

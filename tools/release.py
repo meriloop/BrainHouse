@@ -296,6 +296,45 @@ assert "sentence_transformers" not in sys.modules
         check_readme_commands(python, folder)
 
 
+def check_round_lookup(report):
+    """Check historical answers against prior rounds in the installed CLI report."""
+    if report["model_requests"] != 0 or set(report["arms"]) != {"reinforced", "unreinforced"}:
+        raise ValueError("Unexpected round lookup conditions")
+    for arm in report["arms"].values():
+        if len(arm["runs"]) != 8:
+            raise ValueError("Incomplete round lookup schedules")
+        for run in arm["runs"]:
+            answers = {}
+            if len(run["rounds"]) != 8:
+                raise ValueError("Incomplete round lookup sequence")
+            for turn, row in enumerate(run["rounds"], 1):
+                if (
+                    row["round"] != turn
+                    or row["answer"] != min(row["limits"])
+                    or not row["confirmed_at_save"]
+                    or row["history_confirmed_at_save"] != (turn == 1)
+                    or len(row["lookups"]) != turn
+                ):
+                    raise ValueError("Unexpected round lookup decision")
+                for target, q in enumerate(row["lookups"], 1):
+                    if (
+                        q["target"] != target
+                        or q["receipt_answer"] != answers.get(target)
+                        or q["receipt_source"] != (target if target < turn else None)
+                        or q["current_confirmed"]
+                    ):
+                        raise ValueError("Unexpected round lookup receipt")
+                answers[turn] = row["answer"]
+        for policy, count in (("mixed", 8), ("facts_only", 64)):
+            scores = arm["verification"][policy]
+            if (
+                scores["history_confirmed_at_save"] != count
+                or scores["receipt_supported"] != 224
+                or scores["correct"] != 64
+            ):
+                raise ValueError("Unexpected round lookup verification")
+
+
 def check_readme_commands(python, folder):
     """Exercise the offline CLI from the installed wheel, outside the source tree."""
     env = build_environment()
@@ -355,6 +394,7 @@ def check_readme_commands(python, folder):
             arm["wrong_matches_history"],
         ):
             raise ValueError("Inconsistent changing-limit scores")
+    check_round_lookup(report("experiment", "--round-lookup"))
     sample = "docs/pilot-over-capacity.json"
     replay = report("experiment", "--compare-arbiters", sample)
     if (
