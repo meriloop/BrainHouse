@@ -461,6 +461,25 @@ def test_shared_word_control_preserves_paired_questions_and_rank_order():
     from brainhouse.retrieval_probe import word_overlap
 
     report = word_overlap()
+    feedback = report["feedback"]
+    facts = feedback["facts"]
+    hashed, frozen, words = (feedback[key] for key in ("hashed", "frozen", "words"))
+    assert hashed["initial"] == frozen["initial"] == frozen["after"]
+    assert hashed["initial"][0]["record"] == "museum"
+    assert hashed["after"][0]["record"] == "batteries"
+    assert hashed["history"] == frozen["history"]
+    assert len(hashed["history"]) == len(feedback["questions"]) == 5
+    for question, step in zip(feedback["questions"], hashed["history"], strict=True):
+        assert not set(question.lower().rstrip("?").split()).intersection(
+            facts["batteries"].lower().rstrip(".").split()
+        )
+        assert step["sources"] == {"first": ["batteries"], "second": ["batteries"]}
+    assert words["initial"] == words["after"]
+    assert all(step["sources"] == {"first": [], "second": []} for step in words["history"])
+    for arm, record in ((hashed, "batteries"), (frozen, "museum"), (words, "museum")):
+        assert arm["final"]["decision"] == facts[record]
+        assert arm["final"]["sources"] == {"first": [record], "second": [record]}
+
     groups = report["groups"]
     assert groups["original"]["successes"] == {"baseline": 4, "overlap": 3}
     assert groups["original_missing"]["successes"] == {"baseline": 0, "overlap": 0}

@@ -1181,6 +1181,37 @@ On the original set it lost the library record for the borrowing question.
 This small English comparison leaves the default search unchanged. The JSON
 includes both rankings for every question so individual changes are visible.
 
+### Can unrelated questions change a later decision?
+
+The `feedback` section of `--word-overlap` runs a separate, deliberately
+selected counterexample. Two agents have separate stores with identical
+facts about museum admission and spare batteries. They discuss five
+questions about coffee, chess, a departure gate, seedlings and the coast,
+then receive the same task, “Look up costs”. Only facts compete for the
+single proposal slot. Episodes are saved after every council and excluded
+from subsequent searches to isolate changes in fact weights.
+
+| Earlier lookups | First agent's battery score for the final task, before → after | Both agents' final source |
+| --- | --- | --- |
+| Hashes with reinforcement | 0.124 → 0.155 | Batteries |
+| Hashes with reinforcement disabled | 0.124 → 0.124 | Museum |
+| Word frequencies with reinforcement | No hit → no hit | Museum |
+
+The museum score stayed at 0.149 in both hashed runs. Each earlier question
+retrieved the battery record despite sharing no words with it. Five boosts
+of 0.1 raised its energy from 1 to 1.5. The score multiplier rose from 1 to
+1.25. With word frequencies all five earlier lookups returned nothing.
+The initial and final measurements and the last council never reinforce.
+
+Each responder quotes its first record or reports no record, asks its peer
+to check the quote and retains its proposal. The arbiter accepts matching
+quotes and otherwise reports disagreement. The report reads each agent's
+sources back from its saved episode. Both agents can agree on an irrelevant
+record even when source freshness checks pass. This fixture demonstrates
+a failure mechanism. It cannot estimate its frequency or how a language
+model would handle the same evidence. Use `RecallPolicy(reinforce=False)`
+for exploratory councils when a lookup alone should carry no extra weight.
+
 ## Control for explicit corrections
 
 Run `python -m brainhouse.retrieval_probe --corrections` to compare the original

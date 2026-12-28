@@ -136,6 +136,92 @@ def _compare_overlap(facts, queries):
     }
 
 
+def _feedback_control():
+    """Replay a selected ranking reversal, using the same facts and questions in each arm."""
+    facts = {"museum": OVERLAP_CASES[3][0], "batteries": OVERLAP_CASES[5][0]}
+    questions = [
+        QUERIES[6][0],
+        QUERIES[7][0],
+        RELATED_MISSING[0][0],
+        RELATED_MISSING[2][0],
+        OVERLAP_CASES[1][-1],
+    ]
+    task = "Look up costs"
+
+    def quote(stage, prompt):
+        lines = prompt.splitlines()
+        if stage == "propose":
+            return lines[3] if len(lines) > 3 else "No record"
+        if stage == "critique":
+            return "Check the quoted record."
+        if stage == "revise":
+            return lines[3]
+        votes = set(json.loads(lines[-1]).values())
+        return votes.pop() if len(votes) == 1 else "Disagreement"
+
+    def run(mode, reinforce):
+        with TemporaryDirectory() as root:
+            house = House(root)
+
+            def reader(name):
+                return Agent(
+                    house.apartment(name),
+                    respond=quote,
+                    lexical_mode=mode,
+                    recall_kinds=("fact",),
+                    recall_k=1,
+                )
+
+            with reader("first") as first, reader("second") as second:
+                members = [first, second]
+                labels = {
+                    a.name: {a.learn(text): key for key, text in facts.items()} for a in members
+                }
+
+                def ranking():
+                    return [
+                        {"record": labels[first.name][hit["id"]], "score": hit["score"]}
+                        for hit in first.recall(task, k=2, kinds=("fact",), reinforce=False)
+                    ]
+
+                def council(query, strengthen):
+                    result = run_council(
+                        query,
+                        members,
+                        arbitrate=quote,
+                        recall_policy=RecallPolicy(reinforce=strengthen),
+                        require_current_sources=True,
+                    )
+                    return {
+                        "decision": result["synthesis"],
+                        "sources": {
+                            a.name: [
+                                labels[a.name][ref["id"]]
+                                for ref in a.brain.episode_sources(result["episodes"][a.name])
+                            ]
+                            for a in members
+                        },
+                    }
+
+                initial = ranking()
+                history = [council(question, reinforce) for question in questions]
+                return {
+                    "initial": initial,
+                    "history": history,
+                    "after": ranking(),
+                    "final": council(task, False),
+                }
+
+    return {
+        "facts": facts,
+        "questions": questions,
+        "task": task,
+        "hashed": run("hashed", True),
+        "frozen": run("hashed", False),
+        "words": run("words", True),
+    }
+
+
 def word_overlap() -> dict:
     """Paired top-three retrieval or empty-list counts, without running an encoder."""
     facts = {str(i): row[0] for i, row in enumerate(OVERLAP_CASES)}
@@ -151,7 +237,12 @@ def word_overlap() -> dict:
             for i, row in enumerate(OVERLAP_CASES)
         ]
         groups[name] = _compare_overlap(facts, queries)
-    return {"facts": facts, "original_facts": FACTS, "groups": groups}
+    return {
+        "facts": facts,
+        "original_facts": FACTS,
+        "groups": groups,
+        "feedback": _feedback_control(),
+    }
 
 
 def _outcomes(case):
