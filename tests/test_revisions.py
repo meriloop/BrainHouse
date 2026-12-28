@@ -1758,3 +1758,67 @@ def test_time_lookup_decodes_only_selected_and_unlisted_episode_text(tmp_path):
         assert (
             read_decision_at(times, [a, b], expected_task="pilot", cutoff=times[latest]) is None
         )
+
+
+@pytest.mark.parametrize("latest", [False, True])
+def test_council_tracks_exact_copy_after_restart(tmp_path, latest):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, second, third = uuid4(), uuid4(), uuid4()
+
+    def reply(stage, prompt):
+        return "pilot"
+
+    def member(name):
+        return Agent(
+            house.apartment(name), respond=reply, encoder=lambda batch: [[1.0] for _ in batch]
+        )
+
+    with member("east") as a, member("west") as b:
+        b.learn("unrelated", "note")
+        for agent in (a, b):
+            agent.learn("pilot")
+        for key in (first, second):
+            run_council(
+                "pilot",
+                [a, b],
+                round_id=key,
+                arbitrate=reply,
+                recall_policy=RecallPolicy(kinds=("fact",)),
+                require_current_sources=True,
+            )
+            if key == first:
+                for agent in (a, b):
+                    agent.recall("pilot", 1, kinds=("episode",))
+
+    with member("east") as a, member("west") as b:
+        events = []
+        chosen, other = (second, first) if latest else (first, second)
+        run_council(
+            "pilot",
+            [a, b],
+            round_id=third,
+            arbitrate=reply,
+            observe=events.append,
+            recall_policy=RecallPolicy(kinds=("episode",), k=1, prefer_latest_copy=latest),
+            require_current_sources=True,
+        )
+        recalls = {e["agent"]: e["hits"] for e in events if e["stage"] == "recall"}
+        for name, agent in (("east", a), ("west", b)):
+            refs = agent.episode_sources(agent.episode_for_round(third))
+            assert refs == recalls[name]
+            assert [ref["id"] for ref in refs] == [agent.episode_for_round(chosen)]
+        b.retire_episode(b.episode_for_round(other))
+        assert (
+            read_round_decision(third, [a, b], expected_task="pilot", verify_history=True)
+            == "pilot"
+        )
+        a.retire_episode(a.episode_for_round(chosen))
+        assert (
+            read_round_decision(third, [a, b], expected_task="pilot", verify_history=True)
+            is None
+        )
+        assert a.read_episode(a.episode_for_round(third))["has_replaced_source"] is True
+        assert b.read_episode(b.episode_for_round(third))["has_replaced_source"] is False
+        assert a.episode_sources(a.episode_for_round(third)) == recalls["east"]
