@@ -14,7 +14,7 @@ dependencies = []
 
 [project.optional-dependencies]
 semantic = ["sentence-transformers>=5.2,<6"]
-dev = ["pytest>=8", "ruff>=0.9", "build>=1.2", "packaging>=24", "setuptools>=77"]
+dev = ["pytest>=8", "ruff==0.15.9", "build>=1.2", "packaging>=24", "setuptools>=77"]
 
 [tool.setuptools]
 packages = ["brainhouse"]
