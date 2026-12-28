@@ -12,6 +12,11 @@ import pytest
 from brainhouse.model import PilotModel
 from brainhouse.studio import Studio
 
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("BRAINHOUSE_BROWSER"),
+    reason="set BRAINHOUSE_BROWSER to run browser tests",
+)
+
 
 @pytest.fixture
 def studio_page():
@@ -21,9 +26,7 @@ def studio_page():
 
 @contextmanager
 def open_studio(model=None):
-    channel = os.environ.get("BRAINHOUSE_BROWSER")
-    if not channel:
-        pytest.skip("set BRAINHOUSE_BROWSER to run browser tests")
+    channel = os.environ["BRAINHOUSE_BROWSER"]
     from playwright.sync_api import sync_playwright
 
     with Studio(0, interval=0.12, model=model) as server, sync_playwright() as playwright:
