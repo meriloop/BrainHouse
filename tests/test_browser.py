@@ -1139,6 +1139,9 @@ def test_reopen_shorter_recordings_without_retaining_later_events(studio_page, m
         with page.expect_download() as download:
             page.click("#save")
         assert json.loads(download.value.path().read_bytes()) == prefix
+        # Pace consecutive exports so Chromium sees individual user downloads.
+        if length > 1:
+            page.wait_for_timeout(250)
         expected = dict(frames[0]["limits"], length=length)
         if mode != "offline":
             n = sum(
