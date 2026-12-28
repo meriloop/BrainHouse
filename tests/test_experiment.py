@@ -36,17 +36,30 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
     report = json.loads(capsys.readouterr().out)
     assert report["model_requests"] == 0
     policies = report["policies"]
-    assert "short_query" in policies
+    assert {"short_query", "numeric_fact"} <= policies.keys()
     baseline = policies["fresh"]["runs"]
     assert len(baseline) == 8
     for name, arm in policies.items():
+        assert arm["previous_round_seen"] == {
+            "distinct": 30,
+            "four_facts": 8,
+            "numeric_fact": 35,
+        }.get(name, 0)
         assert arm["scheduled"] == 64
-        assert arm["history_seen"] == (56 if name in ("distinct", "four_facts") else 0)
+        assert arm["history_seen"] == (
+            56 if name in ("distinct", "four_facts", "numeric_fact") else 0
+        )
         assert arm["wrong_matches_history"] == 0
         assert arm["correct"] == (30 if name == "distinct" else 64)
         assert arm["missing_capacity"] == (34 if name == "distinct" else 0)
-        assert arm["conflicting_history"] == (48 if name in ("distinct", "four_facts") else 0)
-        assert arm["correct_with_conflict"] == {"distinct": 15, "four_facts": 48}.get(name, 0)
+        assert arm["conflicting_history"] == (
+            48 if name in ("distinct", "four_facts", "numeric_fact") else 0
+        )
+        assert arm["correct_with_conflict"] == {
+            "distinct": 15,
+            "four_facts": 48,
+            "numeric_fact": 48,
+        }.get(name, 0)
         for run, control in zip(arm["runs"], baseline, strict=True):
             team = run["changed_team"]
             index = ("support", "servers").index(team)
@@ -63,6 +76,9 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
                 assert not row["wrong_matches_history"]
                 for agent, hit in row["recalls"].items():
                     assert set(hit["prior_answers"]) <= history
+                    for t, n in zip(hit["prior_rounds"], hit["prior_answers"], strict=True):
+                        assert 1 <= t < row["round"]
+                        assert run["rounds"][t - 1]["answer"] == n
                     if agent == team or name in ("retire_peer", "fresh", "facts"):
                         assert not hit["prior_answers"]
                     if hit["rank"] is None:
@@ -71,7 +87,12 @@ def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeyp
                     history.add(row["answer"])
     missed = policies["distinct"]["runs"][1]["rounds"][2]
     assert missed["recalls"] == {
-        "support": {"rank": None, "episodes": 2, "prior_answers": [0, 1]}
+        "support": {
+            "rank": None,
+            "episodes": 2,
+            "prior_answers": [0, 1],
+            "prior_rounds": [1, 2],
+        }
     }
     assert policies["four_facts"]["runs"][1]["rounds"][2]["answer"] == 2
 

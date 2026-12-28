@@ -962,6 +962,15 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
     query = (lambda _: "Pilot capacity") if policy == "short_query" else None
     selection = {
         "facts": RecallPolicy(kinds=("fact",)),
+        "numeric_fact": RecallPolicy(
+            min_facts=1,
+            accept=lambda kind, text: (
+                kind == "episode"
+                or (
+                    kind == "fact" and re.fullmatch(r"Pilot capacity: [0-9]+", text) is not None
+                )
+            ),
+        ),
         "one_fact": RecallPolicy(min_facts=1),
         "four_facts": RecallPolicy(min_facts=4),
     }.get(policy)
@@ -1037,12 +1046,13 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
                             "episodes": len(prior),
                         }
                         if changing:
-                            recalls[name]["prior_answers"] = prior
+                            recalls[name]["prior_answers"] = [n for _, n in prior]
+                            recalls[name]["prior_rounds"] = [t for t, _ in prior]
                 answer = None
                 if result is not None:
                     answer = int(result["synthesis"].split()[1])
                     for name, nid in result["episodes"].items():
-                        saved[name][nid] = answer
+                        saved[name][nid] = (turn, answer)
                 rows.append(
                     {
                         "round": turn,
@@ -1067,7 +1077,15 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False):
 def changing_limits():
     """Change one team at a time. Score exposure separately from the final decision."""
     report = {"mode": "rules", "model_requests": 0, "policies": {}}
-    for policy in ("fresh", "distinct", "four_facts", "retire_peer", "facts", "short_query"):
+    for policy in (
+        "fresh",
+        "distinct",
+        "four_facts",
+        "retire_peer",
+        "facts",
+        "short_query",
+        "numeric_fact",
+    ):
         runs = []
         for fixed, values in (
             (5, (0, 1, 2, 3, 4, 5, 8, 12)),
@@ -1083,6 +1101,10 @@ def changing_limits():
             "scheduled": len(rows),
             "correct": sum(row["correct"] for row in rows),
             "missing_capacity": sum(row["answer"] is None for row in rows),
+            "previous_round_seen": sum(
+                any(row["round"] - 1 in h["prior_rounds"] for h in row["recalls"].values())
+                for row in rows
+            ),
             "history_seen": sum(row["history_seen"] for row in rows),
             "wrong_matches_history": sum(row["wrong_matches_history"] for row in rows),
             "conflicting_history": sum(row["conflicting_history"] for row in rows),

@@ -312,7 +312,15 @@ def check_readme_commands(python, folder):
     if (
         changes["model_requests"] != 0
         or set(policies)
-        != {"fresh", "distinct", "four_facts", "retire_peer", "facts", "short_query"}
+        != {
+            "fresh",
+            "distinct",
+            "four_facts",
+            "retire_peer",
+            "facts",
+            "short_query",
+            "numeric_fact",
+        }
         or any(
             arm["scheduled"] != 64
             or len(arm["runs"]) != 8
@@ -323,17 +331,21 @@ def check_readme_commands(python, folder):
         raise ValueError("Incomplete changing-limit comparison")
     for arm in policies.values():
         rows = [row for run in arm["runs"] for row in run["rounds"]]
-        correct = seen = wrong_matches = 0
+        correct = seen = previous = wrong_matches = 0
         for row in rows:
             prior = {n for hit in row["recalls"].values() for n in hit["prior_answers"]}
             answer = row["answer"]
             target = min(row["limits"])
             correct += answer == target
             seen += bool(prior)
+            previous += any(
+                row["round"] - 1 in h["prior_rounds"] for h in row["recalls"].values()
+            )
             wrong_matches += answer != target and answer in prior
-        if (correct, seen, wrong_matches) != (
+        if (correct, seen, previous, wrong_matches) != (
             arm["correct"],
             arm["history_seen"],
+            arm["previous_round_seen"],
             arm["wrong_matches_history"],
         ):
             raise ValueError("Inconsistent changing-limit scores")

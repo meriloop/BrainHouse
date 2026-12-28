@@ -77,7 +77,12 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
     assert environment["BRAINHOUSE_BROWSER"] == "chromium"
     assert not any(k.upper() in {"BRAINHOUSE_MODEL", "BRAINHOUSE_ORIGIN"} for k in environment)
     calls = []
-    row = {"limits": [0, 1], "answer": 1, "recalls": {"support": {"prior_answers": [1]}}}
+    row = {
+        "round": 3,
+        "limits": [0, 1],
+        "answer": 1,
+        "recalls": {"support": {"prior_answers": [1], "prior_rounds": [1]}},
+    }
     changes = {
         "model_requests": 0,
         "policies": {
@@ -85,6 +90,7 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
                 "scheduled": 64,
                 "correct": 0,
                 "history_seen": 64,
+                "previous_round_seen": 0,
                 "wrong_matches_history": 64,
                 "runs": [{"rounds": [row] * 8}] * 8,
             }
@@ -95,6 +101,7 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
                 "retire_peer",
                 "facts",
                 "short_query",
+                "numeric_fact",
             )
         },
     }
@@ -130,7 +137,7 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="changing-limit"):
         release["check_readme_commands"]("python", tmp_path)
     changes["policies"]["short_query"] = short
-    for field in ("correct", "history_seen", "wrong_matches_history"):
+    for field in ("correct", "history_seen", "previous_round_seen", "wrong_matches_history"):
         short[field] += 1
         with pytest.raises(ValueError, match="Inconsistent changing-limit scores"):
             release["check_readme_commands"]("python", tmp_path)
