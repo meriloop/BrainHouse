@@ -1414,7 +1414,10 @@ def test_guard_blocks_partial_council_before_inference_after_restart(tmp_path):
         )
 
 
-def test_guard_follows_earlier_peer_changes_during_review(tmp_path):
+@pytest.mark.parametrize(
+    "change", ["external", "local", "roster", "transaction", "unrelated", "none"]
+)
+def test_guard_follows_earlier_peer_changes_during_review(tmp_path, monkeypatch, change):
     from uuid import uuid4
 
     house = House(tmp_path)
@@ -1437,14 +1440,32 @@ def test_guard_follows_earlier_peer_changes_during_review(tmp_path):
         d.learn("pilot")
         history = {first: [a, b], middle: [b, c]}
         events = []
+        reads = []
+        read = a.read_episode
+
+        def count_reads(nid):
+            reads.append(nid)
+            return read(nid)
+
+        monkeypatch.setattr(a, "read_episode", count_reads)
 
         def observe(event):
             events.append(event["stage"])
-            if event["stage"] == "critique":
+            if event["stage"] != "critique" or events.count("critique") > 1:
+                return
+            if change == "external":
                 with Agent(a.home) as writer:
                     writer.correct_fact(fact, "updated")
+            elif change == "local":
+                a.correct_fact(fact, "updated")
+            elif change == "roster":
+                history[first] = [b, c]
+            elif change == "transaction":
+                a.brain.db.execute("BEGIN")
+            elif change == "unrelated":
+                a.learn("unrelated")
 
-        with pytest.raises(StaleProposal, match="history"):
+        def run():
             run_council(
                 "pilot",
                 [c, d],
@@ -1454,6 +1475,30 @@ def test_guard_follows_earlier_peer_changes_during_review(tmp_path):
                 require_current_sources=True,
                 history_rosters=history,
             )
+
+        if change in ("unrelated", "none"):
+            run()
+            assert events[-1] == "saved"
+            assert len(reads) == (2 if change == "unrelated" else 1)
+            assert (
+                read_round_decision(
+                    last,
+                    [c, d],
+                    expected_task="pilot",
+                    verify_history=True,
+                    history_rosters=history,
+                )
+                == "pilot"
+            )
+            assert len(reads) == (3 if change == "unrelated" else 2)
+            return
+        if change == "transaction":
+            with pytest.raises(RuntimeError, match="open transaction"):
+                run()
+            a.brain.db.rollback()
+        else:
+            with pytest.raises(StaleProposal, match="history"):
+                run()
         assert events == ["task", "recall", "propose", "recall", "propose", "critique"]
         assert c.episode_for_round(last) is d.episode_for_round(last) is None
 

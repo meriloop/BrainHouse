@@ -32,10 +32,12 @@ def inspect_round(round_id: UUID, agents: list[Agent]) -> dict:
 def _store_versions(members):
     # data_version covers commits from other connections. total_changes covers
     # writes through this connection, including writes that later roll back.
-    versions = []
-    for _, agent in members:
+    versions = {}
+    for name, agent in members:
         db = agent.brain.db
-        versions.append((db, db.total_changes, db.execute("PRAGMA data_version").fetchone()[0]))
+        if db.in_transaction:
+            raise RuntimeError("Cannot inspect a round inside an open transaction")
+        versions[name] = (db, db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
     return versions
 
 
@@ -122,7 +124,7 @@ def _track_roster(roster, tracked, before):
     members = _members(roster)
     for name, agent in members:
         if name not in tracked:
-            before.extend(_store_versions([(name, agent)]))
+            before.update(_store_versions([(name, agent)]))
             tracked[name] = agent
         elif tracked[name] is not agent:
             return None
@@ -161,6 +163,7 @@ def _verify_graph(
     task=None,
     verify_history=True,
     times=None,
+    history_cache=None,
 ):
     """Validate one saved decision or all recalled rounds under one version check."""
     pending = set(citations)
@@ -178,20 +181,37 @@ def _verify_graph(
             if not roster:
                 return None
         rosters[key] = {name for name, _ in roster}
-        parents = {} if verify_history else None
-        report, saved_task, synthesis = _inspect_round(key, roster, parents)
-        if saved_task is None or not synthesis or not synthesis.strip():
-            return None
-        if not all(row["status"] == "current" for row in report["participants"].values()):
-            return None
-        if key == selected:
-            if saved_task != task:
+        # Only live checks reuse the direct links of a validated round.
+        # Walk all links again so a change in a distant peer is still seen.
+        reusable = (
+            history_cache is not None
+            and selected is None
+            and times is None
+            and verify_history
+            and all(type(agent) is Agent and type(agent.brain) is Brain for _, agent in roster)
+        )
+        signature = tuple((name, before[name]) for name, _ in roster) if reusable else None
+        cached = history_cache.get(key) if reusable else None
+        if cached is not None and cached[0] == signature:
+            parents = cached[1]
+        else:
+            parents = {} if verify_history else None
+            report, saved_task, synthesis = _inspect_round(key, roster, parents)
+            if saved_task is None or not synthesis or not synthesis.strip():
                 return None
-            decisions[key] = synthesis
+            if not all(row["status"] == "current" for row in report["participants"].values()):
+                return None
+            if key == selected:
+                if saved_task != task:
+                    return None
+                decisions[key] = synthesis
+            if times is not None and saved_task != task:
+                return None
+            if reusable:
+                history_cache[key] = (signature, parents)
         if parents is not None:
-            if times is not None and (
-                saved_task != task
-                or any(p not in times or times[p] >= times[key] for p in parents)
+            if times is not None and any(
+                p not in times or times[p] >= times[key] for p in parents
             ):
                 return None
             for parent, citing_names in parents.items():
@@ -362,6 +382,7 @@ def run_council(
     emit("task", text=task)
     proposals = {}
     sources = {}
+    history_cache = {}
 
     def check_sources():
         # Proposals arrive one at a time. Only previously reported IDs can
@@ -383,7 +404,10 @@ def run_council(
                         raise StaleProposal("Untracked source round") from None
             if (
                 history_rosters is not None
-                and _verify_graph(members, before, citations, history_rosters) is None
+                and _verify_graph(
+                    members, before, citations, history_rosters, history_cache=history_cache
+                )
+                is None
             ):
                 raise StaleProposal("Proposal history could not be confirmed")
 

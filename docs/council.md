@@ -745,9 +745,17 @@ reports recall before calling its responder, so an incomplete past
 decision can stop the proposal before it reaches a model. Earlier agents
 may already have responded and recall may have reinforced the record.
 
-The guard checks the reachable history again at each source checkpoint.
-This costs extra reads on long histories. It does not retire any episode,
-substitute an older decision or silently retry. If the application can
+The guard follows every reachable dependency again at each checkpoint.
+Within a single live council, standard agents can reuse a round's direct
+links while its roster, connections and SQLite versions stay unchanged.
+A write in a distant participant's store triggers a fresh inspection of
+the affected round even when newer copies stay unchanged. An open
+transaction prevents verification. The temporary cache contains no
+decision text and is discarded after the run. A later decision lookup
+checks the records afresh.
+
+The guard does not retire any episode, substitute an older decision or
+silently retry. If the application can
 answer from facts alone, it can explicitly start a fresh round with
 `RecallPolicy(kinds=("fact",))`. A job coordinator still needs to retain
 the current key, roster and any partial receipts for recovery.
