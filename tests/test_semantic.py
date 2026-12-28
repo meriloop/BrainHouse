@@ -10,6 +10,40 @@ from brainhouse import Agent, House, LocalEncoder, RecallPolicy
 from brainhouse.semantic import SemanticIndex
 
 
+@pytest.mark.parametrize("mode, backend", [("hashed", "lexical"), ("words", "words")])
+def test_fallback_guard_only_freezes_failed_batches(tmp_path, mode, backend):
+    home = House(tmp_path).apartment("reader")
+    encode = Mock(side_effect=[RuntimeError(), [], [[1], [1]], [[1]], RuntimeError()])
+    with Agent(home, encoder=encode, lexical_mode=mode) as agent:
+        agent.learn("museum")
+        db = agent.brain.db
+        before = db.total_changes
+        db.execute("PRAGMA query_only=ON")
+        for _ in range(2):
+            assert agent.recall("museum", reinforce_fallback=False)[0]["score"] == 1
+            assert agent.brain.last_retrieval == backend + "-fallback"
+        assert db.total_changes == before
+        db.execute("PRAGMA query_only=OFF")
+        assert agent.recall("museum", reinforce_fallback=False)[0]["score"] == 1
+        assert agent.brain.last_retrieval == "semantic"
+        assert (
+            agent.recall("museum", reinforce=False, reinforce_fallback=False)[0]["score"]
+            == 1.05
+        )
+        assert agent.recall("museum")[0]["score"] == 1.05
+        assert agent.brain.last_retrieval == backend + "-fallback"
+        assert encode.call_count == 5
+
+    with Agent(home, lexical_mode=mode) as agent:
+        assert agent.recall("museum", reinforce_fallback=False)[0]["score"] == 1.1
+        assert agent.brain.last_retrieval == backend
+        assert agent.recall("museum", reinforce=False)[0]["score"] == 1.15
+        with pytest.raises(TypeError, match="reinforce_fallback"):
+            agent.recall("museum", reinforce_fallback=0)
+        with pytest.raises(TypeError, match="reinforce_fallback"):
+            RecallPolicy(reinforce_fallback=1)
+
+
 def test_existing_store_and_cache(tmp_path):
     home = House(tmp_path).apartment("planner")
     with Agent(home) as agent:
@@ -464,6 +498,15 @@ def test_shared_word_control_preserves_paired_questions_and_rank_order():
     feedback = report["feedback"]
     facts = feedback["facts"]
     hashed, frozen, words = (feedback[key] for key in ("hashed", "frozen", "words"))
+    outage = feedback["simulated_outage"]
+    guarded = feedback["simulated_outage_guarded"]
+    assert outage["history"] == guarded["history"]
+    for step in outage["history"]:
+        assert set(step["backends"].values()) == {"lexical-fallback"}
+    assert outage["after"] == hashed["after"]
+    assert guarded["after"] == frozen["initial"]
+    assert outage["final"]["sources"] == hashed["final"]["sources"]
+    assert guarded["final"]["sources"] == frozen["final"]["sources"]
     assert hashed["initial"] == frozen["initial"] == frozen["after"]
     assert hashed["initial"][0]["record"] == "museum"
     assert hashed["after"][0]["record"] == "batteries"

@@ -1212,6 +1212,15 @@ a failure mechanism. It cannot estimate its frequency or how a language
 model would handle the same evidence. Use `RecallPolicy(reinforce=False)`
 for exploratory councils when a lookup alone should carry no extra weight.
 
+Two further runs simulate an encoder exception on every batch.
+Compare `simulated_outage` and `simulated_outage_guarded`. The five earlier
+decisions and saved sources match, and both agents report `lexical-fallback`
+throughout. With the default settings, the battery record again displaces
+the museum record. With `RecallPolicy(reinforce_fallback=False)` its score
+stays at 0.124 and both final proposals cite the museum. This comparison
+uses the real fallback search and a deliberately failing encoder. It
+measures no model accuracy.
+
 ## Control for explicit corrections
 
 Run `python -m brainhouse.retrieval_probe --corrections` to compare the original

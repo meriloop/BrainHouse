@@ -159,7 +159,10 @@ def _feedback_control():
         votes = set(json.loads(lines[-1]).values())
         return votes.pop() if len(votes) == 1 else "Disagreement"
 
-    def run(mode, reinforce):
+    def unavailable(batch):
+        raise RuntimeError("Simulated encoder outage")
+
+    def run(mode, reinforce, *, encoder=None, reinforce_fallback=True):
         with TemporaryDirectory() as root:
             house = House(root)
 
@@ -167,6 +170,7 @@ def _feedback_control():
                 return Agent(
                     house.apartment(name),
                     respond=quote,
+                    encoder=encoder,
                     lexical_mode=mode,
                     recall_kinds=("fact",),
                     recall_k=1,
@@ -189,10 +193,13 @@ def _feedback_control():
                         query,
                         members,
                         arbitrate=quote,
-                        recall_policy=RecallPolicy(reinforce=strengthen),
+                        recall_policy=RecallPolicy(
+                            reinforce=strengthen, reinforce_fallback=reinforce_fallback
+                        ),
                         require_current_sources=True,
                     )
                     return {
+                        "backends": {a.name: a.brain.last_retrieval for a in members},
                         "decision": result["synthesis"],
                         "sources": {
                             a.name: [
@@ -219,6 +226,10 @@ def _feedback_control():
         "hashed": run("hashed", True),
         "frozen": run("hashed", False),
         "words": run("words", True),
+        "simulated_outage": run("hashed", True, encoder=unavailable),
+        "simulated_outage_guarded": run(
+            "hashed", True, encoder=unavailable, reinforce_fallback=False
+        ),
     }
 
 

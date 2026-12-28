@@ -698,6 +698,7 @@ class Brain:
         kinds: tuple[str, ...] | list[str] | None = None,
         *,
         reinforce: bool = True,
+        reinforce_fallback: bool = True,
         distinct_episodes: bool = False,
         min_facts: int = 0,
         accept: Callable[[str, str], bool] | None = None,
@@ -717,6 +718,8 @@ class Brain:
             raise TypeError("require_unique must be a boolean")
         if accept is not None and not callable(accept):
             raise TypeError("accept must be callable")
+        if type(reinforce_fallback) is not bool:
+            raise TypeError("reinforce_fallback must be a boolean")
         if type(reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
         if type(distinct_episodes) is not bool:
@@ -800,6 +803,7 @@ class Brain:
                 # A failed batch must never mix scores from different spaces.
                 self._index.clear()
                 self.last_retrieval = "lexical-fallback"
+                reinforce = reinforce and reinforce_fallback
             if lost_snapshot():
                 return []
         else:

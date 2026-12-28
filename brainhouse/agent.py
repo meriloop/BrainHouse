@@ -32,10 +32,13 @@ class RecallPolicy:
     reinforce: bool = True
     episode_round: UUID | None = None
     require_episode: bool = False
+    reinforce_fallback: bool = True
 
     def __post_init__(self):
         _episode_filter(self.episode_round, self.require_episode)
         object.__setattr__(self, "kinds", normalize_kinds(self.kinds))
+        if type(self.reinforce_fallback) is not bool:
+            raise TypeError("reinforce_fallback must be a boolean")
         if type(self.reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
         if type(self.prefer_latest_copy) is not bool:
@@ -134,6 +137,7 @@ class Agent:
         *,
         kinds: tuple[str, ...] | list[str] | None = None,
         reinforce: bool = True,
+        reinforce_fallback: bool = True,
         min_facts: int = 0,
         accept: Callable[[str, str], bool] | None = None,
         require_unique: bool = False,
@@ -148,6 +152,7 @@ class Agent:
             k,
             kinds=kinds,
             reinforce=reinforce,
+            reinforce_fallback=reinforce_fallback,
             distinct_episodes=self.distinct_episodes,
             min_facts=min_facts,
             accept=accept,
@@ -212,6 +217,8 @@ class Agent:
             options["prefer_latest_episode"] = True
         if recall_policy is not None and recall_policy.prefer_latest_copy:
             options["prefer_latest_copy"] = True
+        if recall_policy is not None and not recall_policy.reinforce_fallback:
+            options["reinforce_fallback"] = False
         if not reinforce:
             options["reinforce"] = False
         if minimum:

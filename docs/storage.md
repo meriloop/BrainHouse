@@ -206,7 +206,17 @@ Inspect `agent.brain.last_retrieval` after each query.
 | `words-fallback` | Encoder unavailable or invalid batch, whole query reranked by word frequency |
 
 A failed batch clears the document cache. The next query retries the encoder.
-An empty result from a working encoder stays empty. Only returned hits gain energy.
+An empty result from a working encoder stays empty. By default, returned
+hits gain energy even if the encoder failed.
+
+Use `agent.recall(query, reinforce_fallback=False)` to receive the same
+fallback ranking without increasing the weights of those hits. For proposals
+and councils pass `recall_policy=RecallPolicy(reinforce_fallback=False)`.
+This applies to both `lexical-fallback` and `words-fallback`. Successful
+semantic lookups and agents configured without an encoder still reinforce.
+Setting `reinforce=False` disables reinforcement across all search modes.
+Council episodes and their source references are still saved. The option
+cannot prevent irrelevant records from appearing in the current prompt.
 
 ## Reproduce the retrieval probe
 
