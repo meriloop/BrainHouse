@@ -111,6 +111,22 @@ For example, a council that fails on its first request can lose to a
 planner that finishes all seven votes. That comparison measures reliability
 as well as decision quality.
 
+Check `win_breakdown` to separate these outcomes. Under each winning
+method, the three counts sum to its one-sided wins.
+
+- `incomplete_pair` means either method failed a completion check.
+  This takes priority even when both produced a number. For example,
+  four matching planner votes can win despite a failed fifth request.
+- `split_vote` means all calls completed but the planners lacked a
+  majority and the council gave the correct answer.
+- `wrong_number` means both methods completed and returned numbers,
+  with only the winner giving the correct one.
+
+A provider error alongside a plausible final count still costs a request.
+In that case the council records no answer, saves no episode and cannot
+contribute a numeric loss. Neither ties nor pairs with two incorrect
+answers contribute a one-sided win.
+
 Use `complete_pairs` to see the same win counts restricted to pairs where
 both methods completed seven calls without errors, including seven provider
 requests each in local mode. All seven planner trials and the council must

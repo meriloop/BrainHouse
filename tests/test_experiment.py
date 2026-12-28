@@ -406,6 +406,47 @@ def test_matched_call_sizes_match_local_http_messages(monkeypatch, endpoint):
         assert marker not in json.dumps(report)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_invalid_final_counts_as_attempt_without_numeric_win(
+    endpoint, monkeypatch, capsys, reverse
+):
+    monkeypatch.setattr("brainhouse.experiment.CASES", ((12, 25),))
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+
+    def respond(call):
+        reply = {"choices": [{"message": {"content": '{"count":12}'}}]}
+        if call == (7 if reverse else 14):
+            reply["error"] = {"message": "discard-me"}
+        endpoint.raw_reply = json.dumps(reply).encode()
+        return ()
+
+    endpoint.reply_headers = respond
+    main(["--local", "--matched-calls", *(["--reverse-order"] if reverse else [])])
+    raw = capsys.readouterr().out
+    assert all(marker not in raw for marker in ("discard-me", endpoint.origin, "fixture"))
+    report = json.loads(raw)
+    assert len(endpoint.calls) == 14
+    assert report["only_vote_correct"] == 1
+    assert report["complete_pairs"]["included"] == 0
+    assert report["win_breakdown"]["vote"] == {
+        "incomplete_pair": 1,
+        "split_vote": 0,
+        "wrong_number": 0,
+    }
+    arm = report["summary"]["council"]
+    assert arm["errors"] == {"provider": 1}
+    assert arm["calls"] == arm["model_requests"] == 7
+    assert arm["no_answer"] == 1
+    trial = report["pairs"][0]["council"]["trials"][0]
+    assert trial["episode_save"] == "not_reached" and not trial["saved_agents"]
+    assert trial["answer"] is trial["capacity_delta"] is trial["time_to_answer_ms"] is None
+    last = trial["model_trace"][-1]
+    assert (
+        last["stage"] == "synthesize" and last["error"] == "invalid" and last["count"] is None
+    )
+
+
 def test_first_vs_vote_distinguishes_changes_from_missing_replies(monkeypatch):
     votes = [
         [0, 0, 0, 1, 1, 2, 2],
@@ -477,6 +518,8 @@ def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
     assert second["vote"]["answer"] == 0 and second["council"]["answer"] == 1
     assert report["only_vote_correct"] == report["only_council_correct"] == 1
     assert not first["complete"] and second["complete"]
+    assert report["win_breakdown"]["vote"]["wrong_number"] == 1
+    assert report["win_breakdown"]["council"]["incomplete_pair"] == 1
     assert first["vote"]["valid_answers"] == 6
     assert first["vote"]["largest_group"] == first["vote"]["distinct_answers"] == 3
     assert report["first_vs_vote"]["excluded"] == 1
@@ -526,6 +569,10 @@ def test_complete_pairs_keep_splits_but_exclude_short_or_missing_inputs(monkeypa
     assert report["first_vs_vote"]["split_after_wrong"] == 1
     assert short["council"]["model_requests"] == 1 and not short["complete"]
     assert split["vote"]["answer"] is None and split["complete"]
+    assert report["win_breakdown"]["council"]["split_vote"] == 1
+    assert report["win_breakdown"]["vote"]["incomplete_pair"] == 2
+    for name, counts in report["win_breakdown"].items():
+        assert sum(counts.values()) == report[f"only_{name}_correct"]
     assert incomplete["vote"]["initial_readings"] == 12 and not incomplete["complete"]
     assert report["only_vote_correct"] == 2
     assert report["complete_pairs"] == {

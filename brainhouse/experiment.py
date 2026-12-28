@@ -518,6 +518,26 @@ def _paired_wins(pairs):
     }
 
 
+def _win_breakdown(pairs):
+    """Partition one-sided wins without dropping failures from the total."""
+    outcomes = {
+        name: {"wrong_number": 0, "split_vote": 0, "incomplete_pair": 0}
+        for name in ("vote", "council")
+    }
+    for pair in pairs:
+        if pair["vote"]["correct"] == pair["council"]["correct"]:
+            continue
+        winner = "vote" if pair["vote"]["correct"] else "council"
+        if not pair["complete"]:
+            reason = "incomplete_pair"
+        elif pair["vote"]["answer"] is None:
+            reason = "split_vote"
+        else:
+            reason = "wrong_number"
+        outcomes[winner][reason] += 1
+    return outcomes
+
+
 def _first_vs_vote(pairs):
     """Compare the first scheduled reply to voting, regardless of council failures."""
     votes = [pair["vote"] for pair in pairs if pair["vote"]["complete"]]
@@ -615,6 +635,7 @@ def matched_calls(model: PilotModel | None = None, *, reverse_order: bool = Fals
         "reverse_order": reverse_order,
         "summary": summary,
         **_paired_wins(pairs),
+        "win_breakdown": _win_breakdown(pairs),
         "first_vs_vote": _first_vs_vote(pairs),
         "complete_pairs": {
             "included": len(complete),
