@@ -281,6 +281,40 @@ queries and in the first three for 4 of 6. Mean reciprocal rank at three was
 0.50, counting misses as zero. Both missing-answer queries returned unrelated
 matches. A retrieved record alone is insufficient evidence for a decision.
 
+### Compare question and record languages
+
+Run the lexical comparison without loading an encoder.
+
+```sh
+python -m brainhouse.retrieval_probe --multilingual --words
+```
+
+The probe crosses three question languages with three record languages.
+Every pair uses the same six synthetic facts in the same order. Each of
+the eight questions starts with fresh weights. The last two ask for
+museum opening hours and bicycle repair prices, which no record supplies.
+There are 72 searches per backend. The JSON includes the translations
+in `stores`, plus rankings and matched changes under `pairs`.
+
+| Same language | Hash top one / six | Word top one / six | Hash empty / two missing | Word empty / two missing |
+| --- | ---: | ---: | ---: | ---: |
+| English | 5 | 6 | 0 | 1 |
+| Spanish | 6 | 6 | 0 | 0 |
+| Simplified Chinese | 0 | 0 | 2 | 2 |
+
+Both lexical modes treat each of these unspaced Chinese sentences as a
+single token. An empty list on both missing questions is therefore a poor
+indicator of quality on its own. For different languages, word search
+found no target among the first three on 36 answerable questions. Hashed
+search found two, both without shared tokens. Hash collisions can produce
+these hits. They do not demonstrate translation ability.
+
+To compare a locally configured encoder on the same inputs, omit
+`--words` and set `BRAINHOUSE_ENCODER_DIR`. Check each pair's
+`comparison.paired` and `candidate.fallbacks` before interpreting
+semantic scores. The table above contains lexical results only. These
+handwritten translations are too few to estimate language proficiency.
+
 ### Retrieving both sources
 
 Run `python -m brainhouse.retrieval_probe --history` offline. Four synthetic

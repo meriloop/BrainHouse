@@ -340,6 +340,7 @@ def probe(
     lexical_floor: float = 0.0,
     lexical_mode: str = "hashed",
     queries=QUERIES,
+    facts=FACTS,
 ) -> dict:
     """Report each actual backend separately so fallback cannot inflate semantic scores."""
     counts = Counter()
@@ -355,7 +356,7 @@ def probe(
                 lexical_mode=lexical_mode,
             ) as agent:
                 ids = {}
-                for label, text in FACTS.items():
+                for label, text in facts.items():
                     if corrections and label == "update":
                         ids[label] = agent.correct_fact(ids["launch"], text)
                     else:
@@ -388,6 +389,135 @@ def probe(
         "recall_ms_total": round(elapsed * 1000, 2),
         "cases": cases,
     }
+
+
+# Aligned translations. The two final questions ask for details absent in every store.
+_LANGUAGES = ("en", "es", "zh-CN")
+_TRANSLATIONS = (
+    (
+        "museum",
+        (
+            "Museum entry costs eight credits.",
+            "La entrada al museo cuesta ocho créditos.",
+            "博物馆门票为八个积分。",
+        ),
+        (
+            "How much does museum entry cost?",
+            "¿Cuánto cuesta la entrada al museo?",
+            "博物馆门票多少钱？",
+        ),
+    ),
+    (
+        "bridge",
+        (
+            "The north bridge reopens on Friday.",
+            "El puente norte reabre el viernes.",
+            "北桥星期五重新开放。",
+        ),
+        (
+            "When does the north bridge reopen?",
+            "¿Cuándo reabre el puente norte?",
+            "北桥什么时候重新开放？",
+        ),
+    ),
+    (
+        "towels",
+        (
+            "Fresh towels are in the blue cabinet.",
+            "Las toallas limpias están en el armario azul.",
+            "干净的毛巾放在蓝色柜子里。",
+        ),
+        (
+            "Where are the clean towels?",
+            "¿Dónde están las toallas limpias?",
+            "干净的毛巾在哪里？",
+        ),
+    ),
+    (
+        "garden",
+        (
+            "Water the seedlings every morning.",
+            "Riega las plantas jóvenes cada mañana.",
+            "每天早上给幼苗浇水。",
+        ),
+        (
+            "When should I water the seedlings?",
+            "¿Cuándo debo regar las plantas jóvenes?",
+            "应该什么时候给幼苗浇水？",
+        ),
+    ),
+    (
+        "bakery",
+        (
+            "The bakery sells rye bread on Sundays.",
+            "La panadería vende pan de centeno los domingos.",
+            "面包店每周日出售黑麦面包。",
+        ),
+        (
+            "When does the bakery sell rye bread?",
+            "¿Cuándo vende la panadería pan de centeno?",
+            "面包店什么时候出售黑麦面包？",
+        ),
+    ),
+    (
+        "repair",
+        (
+            "Bicycles are repaired at the workshop.",
+            "Las bicicletas se reparan en el taller.",
+            "自行车在维修站修理。",
+        ),
+        (
+            "Where can I get a bicycle repaired?",
+            "¿Dónde se reparan las bicicletas?",
+            "哪里可以修理自行车？",
+        ),
+    ),
+    (
+        None,
+        None,
+        (
+            "When does the museum open?",
+            "¿Cuándo abre el museo?",
+            "博物馆什么时候开门？",
+        ),
+    ),
+    (
+        None,
+        None,
+        (
+            "How much does a bicycle repair cost?",
+            "¿Cuánto cuesta reparar una bicicleta?",
+            "修理自行车需要多少钱？",
+        ),
+    ),
+)
+
+
+def multilingual_probe(encoder: Encoder | None = None):
+    """Keep the same record order and target labels across language pairs."""
+    stores = {
+        language: {key: facts[i] for key, facts, _ in _TRANSLATIONS if facts}
+        for i, language in enumerate(_LANGUAGES)
+    }
+    results = []
+    for language, facts in stores.items():
+        for index, question_language in enumerate(_LANGUAGES):
+            queries = [(texts[index], key) for key, _, texts in _TRANSLATIONS]
+            search = partial(probe, queries=queries, facts=facts)
+            baseline = search()
+            words = search(lexical_mode="words")
+            row = dict(
+                records=language,
+                questions=question_language,
+                baseline=baseline,
+                words=words,
+                words_changes=_changes(_matched_pairs(baseline, words, "words")),
+            )
+            if encoder is not None:
+                candidate = search(encoder)
+                row.update(candidate=candidate, comparison=_paired_scores(baseline, candidate))
+            results.append(row)
+    return {"stores": stores, "pairs": results}
 
 
 def _route_query(task: str) -> str:
@@ -1593,6 +1723,11 @@ def lexical_sweep(*, corrections: bool = False) -> list[dict]:
 def main(argv=None):
     parser = CommandParser("brainhouse.retrieval_probe", __doc__)
     parser.add_argument(
+        "--multilingual",
+        action="store_true",
+        help="Compare three record and question languages. Add --words to ignore encoder settings",
+    )
+    parser.add_argument(
         "--related-missing",
         action="store_true",
         help="Use six familiar topics with missing details instead of the original queries",
@@ -1629,6 +1764,18 @@ def main(argv=None):
         help="Answer paired and mixed questions after council updates offline",
     )
     args = parser.parse_args(argv)
+    if args.multilingual:
+        if any(
+            value for name, value in vars(args).items() if name not in ("multilingual", "words")
+        ):
+            parser.diagnostic("Use --multilingual alone or with --words")
+        directory = None if args.words else os.environ.get("BRAINHOUSE_ENCODER_DIR")
+        print(
+            json.dumps(
+                multilingual_probe(LocalEncoder(directory) if directory else None), indent=2
+            )
+        )
+        return
     if args.related_missing and (
         args.lexical_sweep
         or args.word_overlap

@@ -1278,3 +1278,62 @@ def test_word_report_preserves_original_question_numbers(capsys):
     assert report["words_changes"]["hit_at_1"]["lost"] == []
     assert report["words_changes_corrected"]["hit_at_1"]["lost"] == [2]
     assert report["baseline"]["cases"][2]["expected"] == "library"
+
+
+def test_multilingual_pairings_hold_question_targets_and_record_order_fixed(
+    monkeypatch, capsys
+):
+    from brainhouse import retrieval_probe as probe
+
+    monkeypatch.setenv("BRAINHOUSE_ENCODER_DIR", "unused")
+    factory = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(probe, "LocalEncoder", factory)
+    probe.main(["--multilingual", "--words"])
+    factory.assert_not_called()
+    report = json.loads(capsys.readouterr().out)
+    stores = report["stores"]
+    assert set(stores) == {"en", "es", "zh-CN"}
+    labels = list(stores["en"])
+    assert len(labels) == 6 and all(list(records) == labels for records in stores.values())
+    assert "博物馆" in stores["zh-CN"]["museum"]
+    assert "puente" in stores["es"]["bridge"]
+    pairs = {(item["records"], item["questions"]): item for item in report["pairs"]}
+    assert len(pairs) == len(report["pairs"]) == 9
+    for (language, questions), pair in pairs.items():
+        assert "candidate" not in pair
+        reference = pairs[questions, questions]["baseline"]["cases"]
+        for mode in ("baseline", "words"):
+            rows = pair[mode]["cases"]
+            assert [r["expected"] for r in rows] == labels + [None, None]
+            assert [r["query"] for r in rows] == [r["query"] for r in reference]
+            assert all(set(r["ranked"]) <= set(labels) and len(r["ranked"]) <= 3 for r in rows)
+        assert pair["words"]["scores"]["words"]["hit_at_1"] == int(
+            language == questions and questions != "zh-CN"
+        )
+    with pytest.raises(SystemExit):
+        probe.main(["--multilingual", "--corrections"])
+
+
+def test_multilingual_semantic_fallback_is_local_to_each_pair(monkeypatch, capsys):
+    from brainhouse import retrieval_probe as probe
+
+    def encode(batch):
+        if "museo" in batch[0]:
+            raise RuntimeError("fixture-only")
+        return [[1, len(text)] for text in batch]
+
+    monkeypatch.setenv("BRAINHOUSE_ENCODER_DIR", "unused")
+    factory = Mock(return_value=encode)
+    monkeypatch.setattr(probe, "LocalEncoder", factory)
+    probe.main(["--multilingual"])
+    factory.assert_called_once_with("unused")
+    raw = capsys.readouterr().out
+    assert "fixture-only" not in raw and "unused" not in raw
+    for pair in json.loads(raw)["pairs"]:
+        expected_failures = 2 if pair["questions"] == "es" else 0
+        assert pair["candidate"]["fallbacks"] == expected_failures
+        comparison = pair["comparison"]
+        assert comparison["total"] == 8 and comparison["paired"] == 8 - expected_failures
+        for side in ("lexical_on_paired", "semantic_on_paired"):
+            assert comparison[side]["answerable"] == 6 - expected_failures // 2
+            assert comparison[side]["unanswerable"] == 2 - expected_failures // 2
