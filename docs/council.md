@@ -138,6 +138,9 @@ the last check. Custom proposals must call `on_recall` even for an empty list.
 If they do work between recall and inference, accept the optional
 `before_respond` keyword and call it with no arguments immediately before
 inference when supplied. Propagate any exception to stop the round.
+With source checks enabled, catching a checkpoint failure inside a
+custom proposal and returning an answer still raises `StaleProposal`
+before publication. This cannot undo calls made inside custom code.
 The built-in check requires a connection outside an open transaction.
 
 ## Control what a skill shares
@@ -752,7 +755,21 @@ A write in a distant participant's store triggers a fresh inspection of
 the affected round even when newer copies stay unchanged. An open
 transaction prevents verification. The temporary cache contains no
 decision text and is discarded after the run. A later decision lookup
-checks the records afresh.
+checks the records afresh. A failed graph check contributes no new cache
+entries.
+
+To reproduce the read comparison from the source tree, run
+
+```sh
+python -m pytest -q -s tests/test_revisions.py -k live_history_read_budget
+```
+
+This test counts calls to `read_episode` on two synthetic chains at
+depths 1, 8, 32 and 64. It compares standard agents with a subclass
+that uses the full check every time. Both must visit every distinct
+episode and produce identical public events and decisions. The counts
+measure historical reads only, excluding retrieval, writes and model
+latency.
 
 The guard does not retire any episode, substitute an older decision or
 silently retry. If the application can

@@ -167,6 +167,7 @@ def _verify_graph(
 ):
     """Validate one saved decision or all recalled rounds under one version check."""
     pending = set(citations)
+    validated = {}
     tracked = dict(members)
     rosters = {}
     graph = {}
@@ -208,7 +209,7 @@ def _verify_graph(
             if times is not None and saved_task != task:
                 return None
             if reusable:
-                history_cache[key] = (signature, parents)
+                validated[key] = (signature, parents)
         if parents is not None:
             if times is not None and any(
                 p not in times or times[p] >= times[key] for p in parents
@@ -226,7 +227,11 @@ def _verify_graph(
             TopologicalSorter(graph).prepare()
         except CycleError:
             return None
-    return decisions if before == _store_versions(tracked.items()) else None
+    if before != _store_versions(tracked.items()):
+        return None
+    if history_cache is not None:
+        history_cache.update(validated)
+    return decisions
 
 
 def _matches_roster(content, owner, names):
@@ -428,12 +433,32 @@ def run_council(
                 raise StaleProposal("Missing active proposal recall report")
             check_sources()
 
+        failed = False
+
+        def guarded(callback):
+            # A custom proposal may catch a callback exception and still return.
+            # Never publish its result after a failed source checkpoint.
+            def invoke(*args, **kwargs):
+                nonlocal failed
+                if failed:
+                    raise StaleProposal("A proposal checkpoint already failed")
+                try:
+                    return callback(*args, **kwargs)
+                except Exception:
+                    failed = True
+                    raise
+
+            return invoke if require_current_sources else callback
+
         options = proposal_options.copy()
         if require_current_sources and _accepts_keyword(agent.propose, "before_respond"):
-            options["before_respond"] = before_respond
+            options["before_respond"] = guarded(before_respond)
         active = True
         try:
-            return agent.propose(task, on_recall=record_recall, **options)
+            proposal = agent.propose(task, on_recall=guarded(record_recall), **options)
+            if failed:
+                raise StaleProposal("Proposal returned after a failed checkpoint")
+            return proposal
         finally:
             active = False
 

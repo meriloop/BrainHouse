@@ -1346,6 +1346,111 @@ def _save_reference(agent, key, task, source):
     )
 
 
+@pytest.mark.parametrize("depth", [1, 8, 32, 64])
+def test_live_history_read_budget(tmp_path, depth):
+    from uuid import uuid4
+
+    class UncachedAgent(Agent):
+        """Custom agents take the conservative path at every checkpoint."""
+
+    def measure(cls):
+        house = House(tmp_path / cls.__name__)
+        reads = []
+        events = []
+        history = {}
+
+        def reply(stage, prompt):
+            return "pilot"
+
+        def member(name):
+            agent = cls(
+                house.apartment(name),
+                respond=reply,
+                encoder=lambda batch: [[1.0] for _ in batch],
+            )
+            original = agent.read_episode
+
+            def read(nid):
+                reads.append((name, nid))
+                return original(nid)
+
+            agent.read_episode = read
+            return agent
+
+        with member("east") as a, member("west") as b:
+            refs = [a.learn("pilot"), b.learn("pilot")]
+            for index in range(depth):
+                key = uuid4()
+                history[key] = [a, b]
+                for j, agent in enumerate((a, b)):
+                    refs[j] = _save_reference(agent, key, f"pilot {index}", refs[j])
+            result = run_council(
+                "pilot",
+                [a, b],
+                arbitrate=reply,
+                observe=events.append,
+                require_current_sources=True,
+                history_rosters=history,
+                recall_policy=RecallPolicy(kinds=("episode",), prefer_latest_episode=True, k=1),
+            )
+            assert len(set(reads)) == 2 * depth
+            return result, events, len(reads)
+
+    baseline, original, full = measure(UncachedAgent)
+    result, events, cached = measure(Agent)
+    assert result == baseline and events == original
+    print(f"{depth} rounds: {full} full reads, {cached} with reuse")
+    assert cached < full
+    assert cached <= 8 * depth
+
+
+@pytest.mark.parametrize("checkpoint", ["recall", "before_respond"])
+def test_rolled_back_guard_failure_cannot_be_suppressed(tmp_path, monkeypatch, checkpoint):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    prior, current = uuid4(), uuid4()
+    events = []
+
+    def respond(stage, prompt):
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as a,
+        Agent(house.apartment("west"), respond=respond) as b,
+    ):
+        ref = _save_reference(a, prior, "pilot", a.learn("pilot"))
+        _save_reference(b, prior, "pilot", b.learn("pilot"))
+
+        def propose(task, *, on_recall, before_respond):
+            def report():
+                on_recall([{"id": ref, "score": 1.0}])
+
+            if checkpoint == "before_respond":
+                report()
+            b.brain.db.execute("BEGIN")
+            try:
+                with pytest.raises(RuntimeError, match="open transaction"):
+                    (report if checkpoint == "recall" else before_respond)()
+            finally:
+                b.brain.db.rollback()
+            return "unverified"
+
+        monkeypatch.setattr(a, "propose", propose)
+        with pytest.raises(StaleProposal):
+            run_council(
+                "pilot",
+                [a, b],
+                arbitrate=respond,
+                round_id=current,
+                observe=events.append,
+                require_current_sources=True,
+                history_rosters={prior: [a, b]},
+            )
+        assert [event["stage"] for event in events] == ["task", "recall"]
+        assert a.episode_for_round(current) is b.episode_for_round(current) is None
+
+
 def test_guard_blocks_partial_council_before_inference_after_restart(tmp_path):
     from uuid import uuid4
 
@@ -1415,7 +1520,7 @@ def test_guard_blocks_partial_council_before_inference_after_restart(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "change", ["external", "local", "roster", "transaction", "unrelated", "none"]
+    "change", ["external", "local", "roster", "transaction", "rollback", "unrelated", "none"]
 )
 def test_guard_follows_earlier_peer_changes_during_review(tmp_path, monkeypatch, change):
     from uuid import uuid4
@@ -1462,6 +1567,13 @@ def test_guard_follows_earlier_peer_changes_during_review(tmp_path, monkeypatch,
                 history[first] = [b, c]
             elif change == "transaction":
                 a.brain.db.execute("BEGIN")
+            elif change == "rollback":
+                db = a.brain.db
+                db.execute("BEGIN")
+                db.execute(
+                    "UPDATE nodes SET text='draft' WHERE id=?", (a.episode_for_round(first),)
+                )
+                db.rollback()
             elif change == "unrelated":
                 a.learn("unrelated")
 
@@ -1476,10 +1588,10 @@ def test_guard_follows_earlier_peer_changes_during_review(tmp_path, monkeypatch,
                 history_rosters=history,
             )
 
-        if change in ("unrelated", "none"):
+        if change in ("unrelated", "rollback", "none"):
             run()
             assert events[-1] == "saved"
-            assert len(reads) == (2 if change == "unrelated" else 1)
+            assert len(reads) == (1 if change == "none" else 2)
             assert (
                 read_round_decision(
                     last,
@@ -1490,7 +1602,7 @@ def test_guard_follows_earlier_peer_changes_during_review(tmp_path, monkeypatch,
                 )
                 == "pilot"
             )
-            assert len(reads) == (3 if change == "unrelated" else 2)
+            assert len(reads) == (2 if change == "none" else 3)
             return
         if change == "transaction":
             with pytest.raises(RuntimeError, match="open transaction"):
