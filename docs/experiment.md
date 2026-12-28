@@ -899,6 +899,40 @@ requiring that reply is null. Removing the line also changes prompt
 length. A single recording cannot separate the value of the advice from
 length effects or model variability. This tests revision behavior only.
 
+### Change only the recommended number
+
+Use `--vary-review` to keep the peer's sentence in every request.
+Inspect the eight planned inputs offline with this command.
+
+```sh
+python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```
+
+Adding `--local` makes **eight revision requests** in total. Each team
+gets two copies of the original recommendation and two copies of a
+modified one. Only the last digit changes. Digits 0 through 4 increase
+by five and digits 5 through 9 decrease by five. This keeps even 0 and
+999 within range. Equal character lengths need not mean equal token counts.
+
+| Recipient | First pair | Second pair |
+| --- | --- | --- |
+| Support | 11 then 16 | 16 then 11 |
+| Servers | 14 then 19 | 19 then 14 |
+
+Here 16 and 14 are the recorded recommendations. The other two are
+synthetic interventions. `--reverse-order` swaps the two requests within
+each pair. All replies in local mode are fresh, including those marked
+`recorded`, which refers to the input.
+
+Within each team in `sensitivity`, `shifted_minus_recorded` gives two signed
+differences in replies, always subtracting the original-input result
+regardless of call order. Compare them with `repeat_change`, the second
+reply minus the first for each identical input. A failure leaves only
+differences that require the missing reply null. Offline mode reports
+the planned `recommendation_change` but leaves all reply differences null.
+A response to a different number can help or hurt. These two repeats
+alone cannot establish that the advice improves decisions.
+
 ## Compare two decisions on one discussion
 
 From the source checkout, inspect the saved example offline first.

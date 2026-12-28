@@ -115,6 +115,91 @@ def test_review_control_changes_only_peer_line(endpoint, monkeypatch, capsys, re
         assert b[1]["content"].replace(line, "") == base and b[1]["content"].count(line) == 1
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_review_number_changes_only_one_digit_and_repeats_each_input(
+    endpoint, monkeypatch, capsys, reverse
+):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    # Support varies across repeats, Servers stays constant.
+    replies = [12, 11, 10, 14] if reverse else [11, 12, 14, 10]
+    endpoint.replies = [json.dumps({"count": n}) for n in replies + [20] * 4]
+    main(
+        [
+            "--local",
+            "--compare-reviews",
+            str(SAMPLE),
+            "--vary-review",
+            *(["--reverse-order"] if reverse else []),
+        ]
+    )
+    raw = capsys.readouterr().out
+    assert all(x not in raw for x in ("fixture", "discard-me", endpoint.origin, "invitations"))
+    report = json.loads(raw)
+    assert report["model_requests"] == len(endpoint.calls) == 8
+    assert report["sensitivity"] == {
+        "support": dict(
+            recommendation_change=-5,
+            shifted_minus_recorded=[-1, -4],
+            repeat_change={"recorded": 2, "shifted": -1},
+        ),
+        "servers": dict(
+            recommendation_change=5,
+            shifted_minus_recorded=[0, 0],
+            repeat_change={"recorded": 0, "shifted": 0},
+        ),
+    }
+    for offset, original, shifted in ((0, 16, 11), (4, 14, 19)):
+        a, b, c, d = [call[2] for call in endpoint.calls[offset : offset + 4]]
+        assert a == d and b == c
+        first, second = json.dumps(a), json.dumps(b)
+        assert sum(x != y for x, y in zip(first, second, strict=True)) == 1
+        if (offset == 0) != reverse:
+            first, second = second, first
+        assert f"bound is {original} invitations." in first
+        assert first.replace(f"bound is {original}", f"bound is {shifted}") == second
+    for info, attempt, call in zip(
+        report["plan"], report["attempts"], endpoint.calls, strict=True
+    ):
+        assert (
+            info["input_chars"]
+            == attempt["input_chars"]
+            == sum(len(m["content"]) for m in call[2]["messages"])
+        )
+        assert all(info[key] == attempt[key] for key in ("variant", "actor", "repeat"))
+
+
+def test_review_shift_respects_boundaries_and_omits_only_failed_comparisons(endpoint, tmp_path):
+    frames = []
+    session(0, 999, frames.append, model=RecordedModel("local", [0, 999, 999, 0, 0, 999, 0]))
+    file = tmp_path / "pilot.json"
+    file.write_text(json.dumps(frames), encoding="utf8")
+    plan = compare_reviews(file, vary_review=True)
+    assert plan["model_requests"] == 0 and not plan["attempts"]
+    assert [row["peer_review"] for row in plan["plan"]] == [5, 0, 0, 5, 999, 994, 994, 999]
+    for actor in plan["sensitivity"].values():
+        assert actor["shifted_minus_recorded"] == [None, None]
+        assert set(actor["repeat_change"].values()) == {None}
+    endpoint.replies = ["invalid"] + ['{"count":0}'] * 7
+    report = compare_reviews(
+        file, PilotModel("local", endpoint.origin, "fixture"), vary_review=True
+    )
+    assert len(endpoint.calls) == 8
+    assert report["attempts"][0]["error"] == "invalid"
+    assert report["sensitivity"]["support"]["shifted_minus_recorded"] == [None, 0]
+    assert report["sensitivity"]["support"]["repeat_change"] == {"shifted": None, "recorded": 0}
+    assert report["sensitivity"]["servers"]["shifted_minus_recorded"] == [0, 0]
+
+
+def test_vary_review_requires_recording_before_provider_configuration(monkeypatch):
+    configured = Mock()
+    monkeypatch.setattr(PilotModel, "configured", configured)
+    with pytest.raises(SystemExit) as error:
+        main(["--local", "--vary-review"])
+    assert error.value.code == 2
+    configured.assert_not_called()
+
+
 def test_review_failure_has_no_single_speaker_minimum(endpoint, tmp_path):
     model = PilotModel("local", endpoint.origin, "fixture")
     frames = json.loads(SAMPLE.read_bytes())

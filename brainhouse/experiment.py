@@ -981,14 +981,72 @@ def _review_plan(replay, trace, reverse_order):
     return plan
 
 
-def compare_reviews(path: Path, model: PilotModel | None = None, *, reverse_order=False):
+def _vary_review_plan(plan):
+    """Repeat both inputs in opposite orders, preserving decimal width."""
+    varied = []
+    for start in (0, 2):
+        pair = plan[start : start + 2]
+        info, prompt = next(item for item in pair if item[0]["variant"] == "with_review")
+        original = info["peer_review"]
+        shifted = original + (5 if original % 10 < 5 else -5)
+        anchor = f"My recommended upper bound is {original} invitations."
+        replacement = f"My recommended upper bound is {shifted} invitations."
+        if prompt.count(anchor) != 1 or len(anchor) != len(replacement):
+            raise ValueError("Cannot isolate the recorded recommendation")
+        changed = prompt.replace(anchor, replacement)
+        for index, (item, _) in enumerate(pair + pair[::-1]):
+            baseline = item["variant"] == "with_review"
+            varied.append(
+                (
+                    dict(
+                        info,
+                        variant="recorded" if baseline else "shifted",
+                        repeat=index // 2 + 1,
+                        peer_review=original if baseline else shifted,
+                    ),
+                    prompt if baseline else changed,
+                )
+            )
+    return varied
+
+
+def _review_sensitivity(plan, attempts):
+    """Keep within-prompt variation separate from changes between recommendations."""
+    results = {}
+    for actor in ("support", "servers"):
+        inputs = {
+            info["variant"]: info["peer_review"] for info, _ in plan if info["actor"] == actor
+        }
+        values = {
+            (a["variant"], a["repeat"]): a["count"] for a in attempts if a["actor"] == actor
+        }
+
+        def delta(before, after):
+            a, b = values.get(before), values.get(after)
+            return None if a is None or b is None else b - a
+
+        results[actor] = {
+            "recommendation_change": inputs["shifted"] - inputs["recorded"],
+            "shifted_minus_recorded": [delta(("recorded", i), ("shifted", i)) for i in (1, 2)],
+            "repeat_change": {key: delta((key, 1), (key, 2)) for key in inputs},
+        }
+    return results
+
+
+def compare_reviews(
+    path: Path, model: PilotModel | None = None, *, reverse_order=False, vary_review=False
+):
     """Hold proposals and own limits fixed while varying access to the peer review."""
     if model is not None and model.mode != "local":
         raise ValueError("Only a local provider can compare reviews")
     if type(reverse_order) is not bool:
         raise TypeError("reverse_order must be a boolean")
+    if type(vary_review) is not bool:
+        raise TypeError("vary_review must be a boolean")
     replay, limits, trace = _reconstruct(path)
     plan = _review_plan(replay, trace, reverse_order)
+    if vary_review:
+        plan = _vary_review_plan(plan)
     attempts = []
     revisions = {"without_review": {}, "with_review": {}}
     if model is not None:
@@ -1003,8 +1061,23 @@ def compare_reviews(path: Path, model: PilotModel | None = None, *, reverse_orde
                 variant=variant,
                 own_limit_delta=None if value is None else value - limits[actor],
             )
-            revisions[variant][actor] = value
+            if vary_review:
+                attempts[-1]["repeat"] = info["repeat"]
+            else:
+                revisions[variant][actor] = value
     expected = min(limits.values())
+    report = {
+        "mode": "local" if model is not None else "offline",
+        "expected": expected,
+        "recorded_revision_min": min(e["count"] for e in trace if e["stage"] == "revise"),
+        "recorded_answer": trace[-1]["count"],
+        "plan": [info for info, _ in plan],
+        "attempts": attempts,
+        "model_requests": len(attempts),
+    }
+    if vary_review:
+        return {**report, "sensitivity": _review_sensitivity(plan, attempts)}
+
     minima = {
         key: min(values.values()) if len(values) == 2 and None not in values.values() else None
         for key, values in revisions.items()
@@ -1018,13 +1091,7 @@ def compare_reviews(path: Path, model: PilotModel | None = None, *, reverse_orde
         return None if value is None else abs(value - expected)
 
     return {
-        "mode": "local" if model is not None else "offline",
-        "expected": expected,
-        "recorded_revision_min": min(e["count"] for e in trace if e["stage"] == "revise"),
-        "recorded_answer": trace[-1]["count"],
-        "plan": [info for info, _ in plan],
-        "attempts": attempts,
-        "model_requests": len(attempts),
+        **report,
         "revision_min": minima,
         "with_minus_without": {
             actor: difference(
@@ -1398,7 +1465,12 @@ def _report(args):
     if args.omit_limit:
         return omission_probe(provider, allow_abstention=args.allow_abstention)
     if args.compare_reviews:
-        return compare_reviews(args.compare_reviews, provider, reverse_order=args.reverse_order)
+        return compare_reviews(
+            args.compare_reviews,
+            provider,
+            reverse_order=args.reverse_order,
+            vary_review=args.vary_review,
+        )
     if args.compare_arbiters:
         return compare_arbiters(
             args.compare_arbiters,
@@ -1462,6 +1534,11 @@ def main(argv=None):
         help="Plan paired revisions offline. Add --local for four revision requests",
     )
     parser.add_argument(
+        "--vary-review",
+        action="store_true",
+        help="With --compare-reviews, vary only the peer count and repeat both inputs (eight local requests)",
+    )
+    parser.add_argument(
         "--reverse-order",
         action="store_true",
         help="Swap the starting method in matched calls or review comparisons",
@@ -1492,6 +1569,8 @@ def main(argv=None):
         help="With --repeat-council, vary decision wording and reserve fact slots",
     )
     args = parser.parse_args(argv)
+    if args.vary_review and not args.compare_reviews:
+        parser.diagnostic("--vary-review requires --compare-reviews")
     if args.reverse_order and not (args.matched_calls or args.compare_reviews):
         parser.diagnostic("--reverse-order requires --matched-calls or --compare-reviews")
     if args.allow_abstention and not args.omit_limit:
