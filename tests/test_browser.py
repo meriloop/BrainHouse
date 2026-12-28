@@ -208,6 +208,41 @@ def test_partial_replay_does_not_repeat_failed_episode_write(studio_page, monkey
     assert attempts == ["support", "servers"]
 
 
+def test_changed_source_stops_stream_before_public_reply(studio_page, monkeypatch):
+    from playwright.sync_api import expect
+    from brainhouse import Agent
+
+    page = studio_page
+    ask = Agent.ask
+
+    def change(agent, stage, task, *notes):
+        reply = ask(agent, stage, task, *notes)
+        if stage == "critique":
+            agent.correct_fact(1, "Pilot capacity: 3")
+            return "withdrawn reply"
+        return reply
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Agent, "ask", change)
+        page.click("#run")
+        expect(page.locator("#status")).to_have_text("Source mismatch")
+        expect(page.locator("#notice")).to_contain_text("events received so far")
+        expect(page.locator("#decision")).to_have_text("—")
+        with page.expect_download() as export:
+            page.click("#save")
+        recording = export.value.path()
+        frames = json.loads(recording.read_bytes())
+        assert len(frames) == 5 and frames[-1]["stage"] == "propose"
+        assert (
+            "withdrawn reply" not in page.content()
+            and b"withdrawn reply" not in recording.read_bytes()
+        )
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Verified \u00b7 partial")
+    page.click("#run")
+    expect(page.locator("#status")).to_have_text("Complete")
+
+
 def test_unverified_sources_keep_only_the_discussion(studio_page, monkeypatch):
     from playwright.sync_api import expect
 

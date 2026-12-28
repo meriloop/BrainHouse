@@ -406,7 +406,7 @@ $("controls").onsubmit=async e=>{
           return state("Missing or ambiguous limit");
         }
         if(frame.code==="sources") {
-          $("notice").textContent="Saved decision or sources could not be verified. Export JSON keeps the discussion and decision."+warning;
+          $("notice").textContent="The sources or saved decision could not be verified. Export JSON keeps the events received so far."+warning;
           return state("Source mismatch");
         }
         if(frame.code==="provider") {

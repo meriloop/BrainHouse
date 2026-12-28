@@ -121,6 +121,11 @@ run or contacting a provider. Opening a valid file loads its limits.
 **Partial** means the captured sequence ends before the save event. Moving the slider
 back on a complete recording does not make it partial.
 
+Studio checks the recalled sources before publishing each reply. If a
+source was withdrawn while the agent was responding, **Source mismatch**
+ends the stream before that reply. Export retains only the events already
+received. The interrupted request may still have consumed a model call.
+
 Before confirming a save, Studio reads both episodes back from SQLite and
 compares the record IDs, order and scores with each agent's original recall.
 It also checks each saved task, received review, revision and shared

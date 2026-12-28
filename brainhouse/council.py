@@ -416,6 +416,14 @@ def run_council(
             ):
                 raise StaleProposal("Proposal history could not be confirmed")
 
+    def publish_reply(stage, **fields):
+        # Evidence may change while a model is responding or while the
+        # observer handles its reply. Check both boundaries when streaming.
+        check_sources()
+        if observe is not None:
+            emit(stage, **fields)
+            check_sources()
+
     def collect_proposal(name, agent):
         if not _accepts_keyword(agent.propose, "on_recall"):
             return agent.propose(task, **proposal_options)
@@ -466,8 +474,7 @@ def run_council(
         proposals[name] = _plain_text(collect_proposal(name, agent), "council propose")
         if require_current_sources and name not in sources:
             raise StaleProposal("Missing proposal recall report")
-        emit("propose", agent=name, text=proposals[name])
-        check_sources()
+        publish_reply("propose", agent=name, text=proposals[name])
     critiques: dict[str, list[str]] = {name: [] for name in proposals}
     for name, critic in members:
         for author, proposal in proposals.items():
@@ -477,8 +484,7 @@ def run_council(
                 )
                 review = _plain_text(review, "council critique")
                 critiques[author].append(f"{name}: {review}")
-                emit("critique", agent=name, target=author, text=review)
-                check_sources()
+                publish_reply("critique", agent=name, target=author, text=review)
 
     finals = {}
     for name, agent in members:
@@ -490,8 +496,7 @@ def run_council(
             *critiques[name],
         )
         finals[name] = _plain_text(revision, "council revise")
-        emit("revise", agent=name, text=finals[name])
-        check_sources()
+        publish_reply("revise", agent=name, text=finals[name])
     decision = arbitrate(
         "synthesize", f"{task}\nGive a decision and preserve dissent.\n" + json.dumps(finals)
     )

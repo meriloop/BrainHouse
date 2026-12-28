@@ -79,9 +79,13 @@ in later requests.
 
 When another writer can correct facts during a round, pass
 `require_current_sources=True`. The council checks each participant's
-reported local IDs after each recall, proposal, critique and revision.
-The built-in agent checks again after skills and before calling the proposal
-responder. Further checks run after arbitration, before each episode write
+reported local IDs after each recall. The built-in agent checks again
+after skills and before calling the proposal responder. When a proposal,
+critique, revision or final decision returns, the council checks its
+sources **before publishing the reply**. If a fact changed during the
+request, the observer never receives that reply. If the observer itself
+changes a source, the delivered event remains visible and the next
+check stops the round. Further checks run before each episode write
 and on both sides of the saved event. A missing record, a corrected fact or a
 retired episode stops the round with `StaleProposal`. This includes episodes
 that depend on withdrawn sources. Checks leave memory weights unchanged.

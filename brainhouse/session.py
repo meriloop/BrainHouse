@@ -5,7 +5,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 
-from . import Agent, House, run_council
+from . import Agent, House, StaleProposal, run_council
 from ._json import parse_wire_json
 from .brain import Brain
 from .model import ModelReviewer, PilotModel, decision_prompt
@@ -246,4 +246,9 @@ def session(
             count = model.count(stage, decision_prompt(prompt, measurements))
             return f"Invite {count} users."
 
-        return run_council(TASK, agents, arbitrate=arbitrate, observe=observe)
+        try:
+            return run_council(
+                TASK, agents, arbitrate=arbitrate, observe=observe, require_current_sources=True
+            )
+        except StaleProposal:
+            raise SourceMismatch("Proposal sources could not be verified") from None

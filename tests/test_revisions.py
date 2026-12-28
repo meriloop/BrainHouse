@@ -462,6 +462,53 @@ def test_guard_stops_before_next_callback_after_correction(tmp_path, change, exp
         assert calls == expected
 
 
+@pytest.mark.parametrize("stage", ["propose", "critique", "revise", "synthesize"])
+@pytest.mark.parametrize("source", ["direct", "earlier_peer"])
+def test_guard_checks_in_flight_reply_before_publishing(tmp_path, stage, source):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, last = uuid4(), uuid4()
+    events = []
+    calls = []
+
+    def respond(operation, prompt):
+        calls.append(operation)
+        if operation == stage:
+            with Agent(owner.home) as writer:
+                writer.correct_fact(old, "pilot capacity 3")
+            return "withdrawn answer"
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+        Agent(house.apartment("north")) as north,
+    ):
+        owner = north if source == "earlier_peer" else east
+        old = owner.learn("pilot capacity 12")
+        west.learn("pilot capacity 25")
+        history = None
+        if owner is north:
+            _save_reference(north, first, "pilot", old)
+            _save_reference(east, first, "pilot", east.learn("pilot"))
+            history = {first: [north, east]}
+        with pytest.raises(StaleProposal):
+            run_council(
+                "pilot",
+                [east, west],
+                arbitrate=respond,
+                round_id=last,
+                observe=events.append,
+                require_current_sources=True,
+                history_rosters=history,
+            )
+        assert calls[-1] == stage and calls.count(stage) == 1
+        assert stage not in [event["stage"] for event in events]
+        assert "withdrawn answer" not in json.dumps(events)
+        assert east.episode_for_round(last) is west.episode_for_round(last) is None
+
+
 def test_guard_checks_previous_participants_after_peer_skills(tmp_path):
     house = House(tmp_path)
     calls = []
