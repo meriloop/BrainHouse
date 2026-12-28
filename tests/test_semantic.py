@@ -338,6 +338,7 @@ def test_partial_fallback_compares_the_same_inputs(corrections):
         assert paired[key]["hit_at_1"] == 1
     assert paired["lexical_on_paired"]["empty_at_3"] == 0
     assert paired["semantic_on_paired"]["empty_at_3"] == 1
+    assert paired["changes"]["empty_at_3"] == {"gained": [7], "lost": []}
     combined = paired["candidate_with_fallback"]
     assert combined["hit_at_1"] == baseline["scores"]["lexical"]["hit_at_1"] < 1
     assert combined["empty_at_3"] == 0.5
@@ -398,6 +399,9 @@ def test_probe_reports_fallback_separately():
     assert "semantic" not in failed["scores"]
     paired = _paired_scores(baseline, failed)
     assert paired["paired"] == 0
+    assert all(
+        not indices for metric in paired["changes"].values() for indices in metric.values()
+    )
     assert paired["lexical_on_paired"]["hit_at_1"] is None
     assert paired["semantic_on_paired"]["empty_at_3"] is None
     assert paired["candidate_with_fallback"] == baseline["scores"]["lexical"]
@@ -1164,3 +1168,43 @@ def test_latest_copy_keeps_text_rank_and_uses_actual_source_score(tmp_path, dist
             agent.recall("query", prefer_latest_copy=1)
         with pytest.raises(TypeError, match="prefer_latest_copy"):
             RecallPolicy(prefer_latest_copy=1)
+
+
+def test_paired_changes_expose_offsetting_errors():
+    from brainhouse.retrieval_probe import _paired_scores
+
+    def result(backend, orders):
+        return dict(
+            corrections=False,
+            cases=[
+                dict(
+                    query=str(i),
+                    expected="a" if i < 3 else None,
+                    ranked=list(order),
+                    backend=backend,
+                )
+                for i, order in enumerate(orders)
+            ],
+        )
+
+    report = _paired_scores(
+        result("lexical", ["a", "b", "bca", ""]), result("semantic", ["b", "a", "ba", "b"])
+    )
+    assert report["lexical_on_paired"]["hit_at_1"] == report["semantic_on_paired"]["hit_at_1"]
+    assert report["changes"] == {
+        "hit_at_1": {"gained": [1], "lost": [0]},
+        "hit_at_3": {"gained": [1], "lost": [0]},
+        "mrr_at_3": {"gained": [1, 2], "lost": [0]},
+        "empty_at_3": {"gained": [], "lost": [3]},
+    }
+
+
+def test_word_report_preserves_original_question_numbers(capsys):
+    from brainhouse.retrieval_probe import main
+
+    main(["--words", "--corrections"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["words_changes"]["hit_at_3"]["lost"] == [2]
+    assert report["words_changes"]["hit_at_1"]["lost"] == []
+    assert report["words_changes_corrected"]["hit_at_1"]["lost"] == [2]
+    assert report["baseline"]["cases"][2]["expected"] == "library"

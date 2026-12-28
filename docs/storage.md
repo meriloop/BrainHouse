@@ -233,6 +233,26 @@ With `--corrections`, use `comparison_corrected` and
 `baseline_corrected.scores.lexical` for the revised store. These summaries
 reuse the recorded rankings and require no extra inference.
 
+### Check which questions changed
+
+Read `comparison.changes` or `comparison_corrected.changes` to see where
+semantic retrieval gained or lost ground against hashed retrieval. Each
+metric lists zero-based indices into the original `cases` arrays under
+`gained` and `lost`. Unchanged and fallback cases are omitted without
+renumbering the rest. A move from third to second improves `mrr_at_3`
+alone. For questions without an answer, returning no records improves
+`empty_at_3`. Check `paired` first because an empty list can also mean
+that no semantic searches completed.
+
+Try `python -m brainhouse.retrieval_probe --words --corrections` offline.
+The same breakdown appears in `words_changes` and `words_changes_corrected`,
+with word frequencies compared against hashes in each store. In case 2,
+“How long can I borrow a novel?”, word search misses the library rule.
+Hashed search ranks it second, then first after an unrelated release date
+is superseded. The question and rule share no words. Their vectors overlap
+in a single hash bucket by chance. The apparent advantage on this question
+therefore gives no evidence of paraphrase understanding.
+
 Run `python -m brainhouse.retrieval_probe --related-missing` to replace the
 eight questions with six that mention familiar topics but ask for absent
 details. This uses the same paired comparison when a local encoder is set.

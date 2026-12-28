@@ -154,40 +154,74 @@ def word_overlap() -> dict:
     return {"facts": facts, "original_facts": FACTS, "groups": groups}
 
 
+def _outcomes(case):
+    target, hits = case["expected"], case["ranked"]
+    if target is None:
+        return {"empty_at_3": not hits}
+    rank = hits.index(target) + 1 if target in hits else None
+    return {
+        "hit_at_1": rank == 1,
+        "hit_at_3": rank is not None,
+        "mrr_at_3": 1 / rank if rank else 0,
+    }
+
+
 def _scores(cases):
-    positive = [c for c in cases if c["expected"] is not None]
-    negative = [c for c in cases if c["expected"] is None]
-    ranks = [
-        c["ranked"].index(c["expected"]) + 1 for c in positive if c["expected"] in c["ranked"]
-    ]
+    rows = [_outcomes(case) for case in cases]
+    positive = [row for row in rows if "hit_at_1" in row]
+    negative = [row for row in rows if "empty_at_3" in row]
+
+    def mean(group, metric):
+        return sum(row[metric] for row in group) / len(group) if group else None
+
     return {
         "answerable": len(positive),
-        "hit_at_1": ranks.count(1) / len(positive) if positive else None,
-        "hit_at_3": len(ranks) / len(positive) if positive else None,
-        "mrr_at_3": sum(1 / rank for rank in ranks) / len(positive) if positive else None,
+        "hit_at_1": mean(positive, "hit_at_1"),
+        "hit_at_3": mean(positive, "hit_at_3"),
+        "mrr_at_3": mean(positive, "mrr_at_3"),
         "unanswerable": len(negative),
-        "empty_at_3": sum(not c["ranked"] for c in negative) / len(negative)
-        if negative
-        else None,
+        "empty_at_3": mean(negative, "empty_at_3"),
     }
+
+
+def _changes(pairs):
+    """Keep original case indices, including gaps from skipped fallback queries."""
+    changes = {
+        metric: {"gained": [], "lost": []}
+        for metric in ("hit_at_1", "hit_at_3", "mrr_at_3", "empty_at_3")
+    }
+
+    for index, left, right in pairs:
+        before, after = _outcomes(left), _outcomes(right)
+        for metric, value in before.items():
+            if value != after[metric]:
+                changes[metric]["gained" if after[metric] > value else "lost"].append(index)
+    return changes
+
+
+def _matched_pairs(baseline, candidate, backend):
+    if baseline["corrections"] != candidate["corrections"]:
+        raise ValueError("Mismatched revision settings")
+    pairs = []
+    for index, (left, right) in enumerate(
+        zip(baseline["cases"], candidate["cases"], strict=True)
+    ):
+        if (left["query"], left["expected"]) != (right["query"], right["expected"]):
+            raise ValueError("Mismatched retrieval cases")
+        if right["backend"] == backend:
+            pairs.append((index, left, right))
+    return pairs
 
 
 def _paired_scores(baseline, candidate):
     """Compare the same queries when a local encoder fails partway through a run."""
-    if baseline["corrections"] != candidate["corrections"]:
-        raise ValueError("Mismatched revision settings")
-    lexical, semantic = [], []
-    for left, right in zip(baseline["cases"], candidate["cases"], strict=True):
-        if (left["query"], left["expected"]) != (right["query"], right["expected"]):
-            raise ValueError("Mismatched retrieval cases")
-        if right["backend"] == "semantic":
-            lexical.append(left)
-            semantic.append(right)
+    pairs = _matched_pairs(baseline, candidate, "semantic")
     return {
         "total": len(candidate["cases"]),
-        "paired": len(semantic),
-        "lexical_on_paired": _scores(lexical),
-        "semantic_on_paired": _scores(semantic),
+        "paired": len(pairs),
+        "changes": _changes(pairs),
+        "lexical_on_paired": _scores([left for _, left, _ in pairs]),
+        "semantic_on_paired": _scores([right for _, _, right in pairs]),
         "candidate_with_fallback": _scores(candidate["cases"]),
     }
 
@@ -1539,6 +1573,11 @@ def main(argv=None):
         report["words"] = search(lexical_mode="words")
         if args.corrections:
             report["words_corrected"] = search(lexical_mode="words", corrections=True)
+        for suffix in ("", "_corrected") if args.corrections else ("",):
+            pairs = _matched_pairs(
+                report["baseline" + suffix], report["words" + suffix], "words"
+            )
+            report["words_changes" + suffix] = _changes(pairs)
         print(json.dumps(report, indent=2))
         return
     directory = os.environ.get("BRAINHOUSE_ENCODER_DIR")
