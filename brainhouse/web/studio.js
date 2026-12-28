@@ -523,6 +523,58 @@ function parseRecording(text) {
   return log;
 }
 
+// Check the public schema locally before even the numeric replay request.
+// Rebuilding the timeline still verifies the values and their provenance.
+function checkRecordingFields(log) {
+  const stages = ["task","recall","propose","recall","propose","critique","critique",
+                  "revise","revise","synthesize","saved"];
+  const fields = {
+    task:["text","schema","mode","sources","limits","memory"],
+    recall:["agent","hits","memory"], propose:["agent","text"],
+    critique:["agent","target","text"], revise:["agent","text"],
+    synthesize:["text"], saved:["episodes","memory"]
+  };
+  function check(record, keys, nested = []) {
+    if (!record || typeof record !== "object" || Array.isArray(record) ||
+        Object.keys(record).length !== keys.length ||
+        keys.some(k => !Object.hasOwn(record,k) ||
+          (!nested.includes(k) && typeof record[k] === "object"))) throw Error();
+  }
+  const teams = ["support","servers"];
+  for (const [i,event] of log.entries()) {
+    const stage = stages[i];
+    if (event?.stage !== stage || event.seq !== i+1) throw Error();
+    check(event,["seq","stage",...fields[stage]],["memory","limits","sources","hits","episodes"]);
+    if (stage === "task") {
+      check(event.limits,teams);
+      check(event.sources,teams,teams);
+      for (const team of teams) check(event.sources[team],["1","2","3","4","5","6"]);
+    }
+    if (stage === "recall") {
+      if (!Array.isArray(event.hits)) throw Error();
+      for (const hit of event.hits) check(hit,["id","score"]);
+    }
+    if (stage === "saved") check(event.episodes,teams);
+    if (!Object.hasOwn(event,"memory")) continue;
+    check(event.memory,teams,teams);
+    for (const team of teams) {
+      const graph = event.memory[team];
+      check(graph,["nodes","edges"],["nodes","edges"]);
+      if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw Error();
+      for (const edge of graph.edges) check(edge,["src","dst","confidence","shadow"]);
+      for (const node of graph.nodes) {
+        check(node,["id","kind","text","energy"]);
+        if (node.kind !== "episode") continue;
+        if (typeof node.text !== "string") throw Error();
+        const episode = parseRecording(node.text);
+        check(episode,["task","my_final","critiques_received","synthesis"],["critiques_received"]);
+        if (!Array.isArray(episode.critiques_received) ||
+            episode.critiques_received.some(text => typeof text !== "string")) throw Error();
+      }
+    }
+  }
+}
+
 function recordedCounts(log) {
   const counts = [];
   for (const index of [2,4,5,6,7,8,9]) {
@@ -593,6 +645,8 @@ $("file").onchange = async () => {
     failure = "Choose a BrainHouse pilot export using schema 1.";
     if (!Array.isArray(log) || log.length < 1 || log.length > 11 ||
         log[0]?.schema !== 1 || !["offline","local","cloud"].includes(log[0]?.mode)) throw Error();
+    failure = "Unexpected or missing recording fields. Previous view preserved.";
+    checkRecordingFields(log);
     const {support, servers} = log[0].limits;
     if (![support,servers].every(n => Number.isInteger(n) && n >= 0 && n <= 999)) throw Error();
     const payload = {support,servers,length:log.length};

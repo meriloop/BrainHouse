@@ -170,9 +170,10 @@ arrive. Scroll back to the bottom to follow new entries.
 the slider position. Stopped runs may contain only a prefix.
 
 **Open JSON** accepts schema 1 pilot exports up to and including 256 KiB.
-The browser rejects larger files, unsupported schemas and duplicate field
-names within an object before contacting the server. A failed import leaves
-the previous timeline available for playback and export.
+Before contacting the server, the browser checks the size, schema, stage
+order and field names. It rejects duplicate, missing or extra fields,
+including fields inside graph nodes and the saved episode text. A failed
+import leaves the previous timeline available for playback and export.
 
 For an offline run the browser sends the two limits and event count to the
 loopback reference endpoint. For a model run it also

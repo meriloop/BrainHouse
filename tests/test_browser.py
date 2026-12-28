@@ -863,6 +863,55 @@ def test_recorded_model_import_without_provider(studio_page):
         )
 
 
+def test_private_recording_fields_are_rejected_before_reconstruction(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    sample = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", sample)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    requests = []
+    page.on("request", lambda request: requests.append(request.method))
+    marker = "synthetic-private-marker"
+    for length, path in (
+        (1, (0, "limits")),
+        (1, (0, "sources", "servers")),
+        (2, (1, "hits", 0)),
+        (3, (2,)),
+        (4, (3, "memory", "support", "edges", 0)),
+        (11, (10, "episodes")),
+        (11, (10, "memory", "support", "nodes", -1)),
+        (11, (10, "memory", "servers", "nodes", -1, "text")),
+    ):
+        frames = json.loads(sample.read_bytes())[:length]
+        target = frames
+        for key in path[:-1]:
+            target = target[key]
+        field = path[-1]
+        if field == "text":
+            episode = json.loads(target[field])
+            episode["selected_receipt"] = marker
+            target[field] = json.dumps(episode)
+        else:
+            target[field]["selected_receipt"] = marker
+        page.set_input_files(
+            "#file",
+            {
+                "name": "private.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(frames).encode(),
+            },
+        )
+        expect(page.locator("#status")).to_have_text("Import failed")
+        expect(page.locator("#notice")).to_contain_text("fields")
+        expect(page.locator("body")).not_to_contain_text(marker)
+        assert requests == []
+        expect(page.locator("#decision")).to_have_text("14")
+    with page.expect_download() as download:
+        page.click("#save")
+    assert json.loads(download.value.path().read_bytes()) == json.loads(sample.read_bytes())
+
+
 def test_modified_decision_copies_preserve_verified_graph_and_export(studio_page):
     from playwright.sync_api import expect
 
@@ -910,12 +959,31 @@ def test_modified_decision_copies_preserve_verified_graph_and_export(studio_page
     assert json.loads(download.value.path().read_bytes()) == json.loads(sample.read_bytes())
 
 
-def test_reopen_shorter_recordings_without_retaining_later_events(studio_page):
+@pytest.mark.parametrize("mode", ["offline", "local", "cloud"])
+def test_reopen_shorter_recordings_without_retaining_later_events(studio_page, mode):
     from playwright.sync_api import expect
 
+    from brainhouse.session import RecordedModel, session
+
     page = studio_page
-    source = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
-    frames = json.loads(source.read_bytes())
+    if mode == "local":
+        source = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+        frames = json.loads(source.read_bytes())
+    else:
+        model = RecordedModel(mode, [0, 999, 0, 999, 0, 0, 0]) if mode == "cloud" else None
+        frames = []
+        session(0, 999, frames.append, model=model)
+        frames = json.loads(json.dumps(frames))
+    requests = []
+    page.on(
+        "request",
+        lambda r: (
+            requests.append((r.url.split("/")[-1], json.loads(r.post_data)))
+            if r.method == "POST"
+            else None
+        ),
+    )
+    status = "Verified" if mode == "offline" else "Reconstructed"
     for length in range(11, 0, -1):
         prefix = frames[:length]
         page.set_input_files(
@@ -927,11 +995,23 @@ def test_reopen_shorter_recordings_without_retaining_later_events(studio_page):
             },
         )
         expect(page.locator("#feed .entry")).to_have_count(length)
-        label = "Reconstructed" if length == 11 else "Reconstructed · partial"
+        label = status if length == 11 else status + " · partial"
         expect(page.locator("#status")).to_have_text(label)
         with page.expect_download() as download:
             page.click("#save")
         assert json.loads(download.value.path().read_bytes()) == prefix
+        expected = dict(frames[0]["limits"], length=length)
+        if mode != "offline":
+            n = sum(
+                event["stage"] in ("propose", "critique", "revise", "synthesize")
+                for event in prefix
+            )
+            counts = (
+                [0, 999, 0, 999, 0, 0, 0] if mode == "cloud" else [12, 20, 14, 16, 14, 17, 14]
+            )
+            expected.update(mode=mode, counts=counts[:n])
+        assert requests == [("reference", expected)]
+        requests.clear()
 
 
 def test_resume_from_seek_and_preserve_reading_position(studio_page):
