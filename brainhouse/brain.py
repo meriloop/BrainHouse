@@ -179,20 +179,24 @@ def _known_backend(value):
     return None
 
 
+def _proposal_lookup(metadata, refs):
+    """Limit historical lookup diagnostics to known labels and boolean outcomes."""
+    backend = _known_backend(metadata.get("proposal_backend")) if refs is not None else None
+    if backend == "none" and refs:
+        backend = None
+    reinforced = metadata.get("proposal_reinforced")
+    if backend is None or type(reinforced) is not bool or (reinforced and not refs):
+        reinforced = None
+    return backend, reinforced
+
+
 def _episode_metadata(raw, episode_id):
     metadata = parse_wire_json(raw or "{}")
     if not isinstance(metadata, dict):
         raise ValueError("Invalid episode metadata")
     sources = metadata.get("proposal_sources")
     refs = None if sources is None else proposal_references(sources, before=episode_id)
-    backend = _known_backend(metadata.get("proposal_backend")) if refs is not None else None
-    reinforced = metadata.get("proposal_reinforced")
-    if (
-        backend is None
-        or type(reinforced) is not bool
-        or (reinforced and (not refs or backend == "none"))
-    ):
-        reinforced = None
+    backend, reinforced = _proposal_lookup(metadata, refs)
     if "selected_receipt" not in metadata:
         return refs, None, backend, reinforced
     receipt = metadata["selected_receipt"]

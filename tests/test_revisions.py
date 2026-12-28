@@ -300,6 +300,97 @@ def test_inspect_round_after_delayed_peer_retirement(tmp_path, facts_only):
             assert text not in json.dumps(report)
 
 
+def test_inspect_round_reports_historical_lookup_without_content_or_writes(tmp_path):
+    from uuid import uuid4
+
+    def reply(stage, prompt):
+        return "fixture decision"
+
+    key = uuid4()
+    house = House(tmp_path)
+    with (
+        Agent(house.apartment("east"), respond=reply, encoder=lambda batch: []) as a,
+        Agent(house.apartment("west"), respond=reply, lexical_mode="words") as b,
+    ):
+        a.learn("pilot east fixture")
+        b.learn("pilot west fixture")
+        run_council(
+            "pilot",
+            [a, b],
+            arbitrate=reply,
+            round_id=key,
+            recall_policy=RecallPolicy(reinforce_fallback=False),
+        )
+        a.correct_fact(1, "revised pilot")
+        b.retire_episode(2)
+
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+        for member in (a, b):
+            member.brain.db.execute("PRAGMA query_only=ON")
+        default = inspect_round(key, [a, b])
+        assert default["participants"] == {
+            "east": {"episode": 2, "status": "outdated"},
+            "west": {"episode": 2, "status": "retired"},
+        }
+        report = inspect_round(key, [a, b], include_retrieval=True)
+        assert report == {
+            **default,
+            "participants": {
+                "east": dict(
+                    default["participants"]["east"],
+                    source_count=1,
+                    proposal_backend="lexical-fallback",
+                    proposal_reinforced=False,
+                ),
+                "west": dict(
+                    default["participants"]["west"],
+                    source_count=1,
+                    proposal_backend="words",
+                    proposal_reinforced=True,
+                ),
+            },
+        }
+        for text in (str(key), key.hex, "pilot", "fixture", "decision", "score"):
+            assert text not in json.dumps(report)
+        with pytest.raises(TypeError, match="include_retrieval"):
+            inspect_round(key, [a, b], include_retrieval=1)
+
+
+def test_round_lookup_details_distinguish_unknown_empty_and_invalid(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    key = uuid4()
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+        a.learn(
+            '{"task":"x","synthesis":"ok"}',
+            "episode",
+            round_id=key,
+            meta={
+                "proposal_sources": [],
+                "proposal_backend": "unexpected fixture",
+                "proposal_reinforced": True,
+            },
+        )
+        partial = inspect_round(key, [a, b], include_retrieval=True)["participants"]
+        unknown = dict(source_count=None, proposal_backend=None, proposal_reinforced=None)
+        assert partial["west"] == dict(unknown, episode=None, status="missing")
+        assert partial["east"] == dict(unknown, episode=1, status="no_sources", source_count=0)
+        b.learn(
+            "malformed",
+            "episode",
+            round_id=key,
+            meta={
+                "proposal_sources": [],
+                "proposal_backend": "semantic",
+                "proposal_reinforced": False,
+            },
+        )
+        report = inspect_round(key, [a, b], include_retrieval=True)
+        assert report["participants"]["west"] == dict(unknown, episode=1, status="invalid")
+        assert "fixture" not in json.dumps(report)
+
+
 def test_inspect_round_distinguishes_missing_conflicting_and_untracked_copies(tmp_path):
     from uuid import uuid4
 

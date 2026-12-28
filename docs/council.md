@@ -563,7 +563,11 @@ with TemporaryDirectory() as root:
 
     recovered = UUID(job.read_text(encoding="ascii"))
     with Agent(house.apartment("east")) as east, Agent(house.apartment("west")) as west:
-        report = inspect_round(recovered, [east, west])
+        report = inspect_round(recovered, [east, west], include_retrieval=True)
+        lookup = report["participants"]["east"]
+        assert lookup["source_count"] == 0
+        assert lookup["proposal_backend"] == "none"
+        assert lookup["proposal_reinforced"] is False
         assert report["same_task"] and report["same_synthesis"]
         assert report["participants"]["east"]["status"] == "no_sources"
     for name in ("east", "west"):
@@ -592,6 +596,16 @@ original participant list and open local stores. The function reads the
 episodes locally without running responders or changing weights. It returns
 participant names, local episode IDs, statuses and two comparisons. It omits
 the round key, task, messages, source texts and decision.
+
+For a local audit, pass `include_retrieval=True`. Each participant row
+then includes `source_count` (ranked references, including repeats),
+`proposal_backend` and `proposal_reinforced` from the
+[original lookup](#inspect-the-original-recall). This adds no record IDs,
+scores, queries or model settings. The count is zero for an empty list and
+`None` for an unavailable list. Missing or invalid copies have unknown
+values for all three fields. Older copies may still have a count even
+when the search mode is unknown. A withdrawn or outdated copy retains its
+historical lookup details. Always check its status before using it.
 
 | Status | Meaning |
 | --- | --- |

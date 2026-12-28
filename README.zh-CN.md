@@ -123,9 +123,12 @@ with TemporaryDirectory() as root:
         support.correct_fact(limit, "Pilot capacity: 3")
 
     with Agent(house.apartment("support")) as a, Agent(house.apartment("servers")) as b:
-        report = inspect_round(key, [a, b])
+        report = inspect_round(key, [a, b], include_retrieval=True)
         assert report["same_synthesis"]
         for name, copy in report["participants"].items():
+            assert copy["source_count"] == 1
+            assert copy["proposal_backend"] == "lexical"
+            assert copy["proposal_reinforced"] is True
             print(name, copy["status"])
 ```
 

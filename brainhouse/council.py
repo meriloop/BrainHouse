@@ -9,7 +9,7 @@ from uuid import UUID
 
 from ._json import parse_wire_json
 from .agent import Agent, RecallPolicy, Respond, _plain_text
-from .brain import Brain, _known_backend, _round_key, proposal_references
+from .brain import Brain, _known_backend, _proposal_lookup, _round_key, proposal_references
 
 
 class StaleProposal(RuntimeError):
@@ -23,9 +23,15 @@ def _members(agents):
     return members
 
 
-def inspect_round(round_id: UUID, agents: list[Agent]) -> dict:
+def inspect_round(
+    round_id: UUID, agents: list[Agent], *, include_retrieval: bool = False
+) -> dict:
     """Compare local receipts without returning text, changing memory or invoking agents."""
-    report, _, _ = _inspect_round(round_id, _members(agents))
+    if type(include_retrieval) is not bool:
+        raise TypeError("include_retrieval must be a boolean")
+    report, _, _ = _inspect_round(
+        round_id, _members(agents), include_retrieval=include_retrieval
+    )
     return report
 
 
@@ -253,7 +259,7 @@ def _matches_roster(content, owner, names):
     return not remaining
 
 
-def _inspect_round(round_id, members, parents=None):
+def _inspect_round(round_id, members, parents=None, *, include_retrieval=False):
     _round_key(round_id)
     participants = {}
     names = {name for name, _ in members}
@@ -263,6 +269,8 @@ def _inspect_round(round_id, members, parents=None):
             raise RuntimeError("Cannot inspect a round inside an open transaction")
         key = agent.episode_for_round(round_id)
         row = {"episode": key, "status": "missing"}
+        if include_retrieval:
+            row.update(source_count=None, proposal_backend=None, proposal_reinforced=None)
         participants[name] = row
         if key is None:
             continue
@@ -282,6 +290,13 @@ def _inspect_round(round_id, members, parents=None):
         tasks.append(task)
         decisions.append(decision)
         sources = episode["proposal_sources"]
+        if include_retrieval and sources is not None:
+            backend, reinforced = _proposal_lookup(episode, sources)
+            row.update(
+                source_count=len(sources),
+                proposal_backend=backend,
+                proposal_reinforced=reinforced,
+            )
         if episode["retired"]:
             row["status"] = "retired"
         elif sources is None:
