@@ -182,9 +182,29 @@ def _read_verified(
     return decision if before == _store_versions(tracked.items()) else None
 
 
+def _matches_roster(content, owner, names):
+    """Council episodes carry exactly one labelled critique from every other member."""
+    if "critiques_received" not in content and "my_final" not in content:
+        # Minimal custom receipts predate the roster check.
+        return True
+    reviews = content.get("critiques_received")
+    if not isinstance(reviews, list) or len(reviews) != len(names) - 1:
+        return False
+    remaining = names - {owner}
+    for review in reviews:
+        if not isinstance(review, str):
+            return False
+        author, separator, _ = review.partition(": ")
+        if not separator or author not in remaining:
+            return False
+        remaining.remove(author)
+    return not remaining
+
+
 def _inspect_round(round_id, members, parents=None):
     _round_key(round_id)
     participants = {}
+    names = {name for name, _ in members}
     tasks, decisions = [], []
     for name, agent in members:
         if agent.brain.db.in_transaction:
@@ -200,6 +220,8 @@ def _inspect_round(round_id, members, parents=None):
                 raise ValueError
             content = parse_wire_json(episode["text"])
             task, decision = content["task"], content["synthesis"]
+            if not _matches_roster(content, name, names):
+                raise ValueError
             if not isinstance(task, str) or not isinstance(decision, str):
                 raise ValueError
         except (KeyError, TypeError, ValueError, RecursionError):

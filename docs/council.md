@@ -556,7 +556,7 @@ the round key, task, messages, source texts and decision.
 | Status | Meaning |
 | --- | --- |
 | `missing` | This store has no receipt for the round. |
-| `invalid` | The episode or its comparison fields could not be read. |
+| `invalid` | The episode could not be read or its review labels conflict with the supplied roster. |
 | `retired` | This copy was explicitly withdrawn. |
 | `untracked` | No proposal source list was recorded. |
 | `no_sources` | The proposal reported an empty source list. |
@@ -566,8 +566,12 @@ the round key, task, messages, source texts and decision.
 `same_task` and `same_synthesis` compare the exact saved strings, even for
 withdrawn copies. Both return `None` if any copy is missing or invalid.
 Agreement alone cannot establish whether a decision is still usable. The
-caller supplies the roster. The check cannot detect an omitted participant,
-prove the recorded facts true or freeze all stores during inspection.
+caller supplies the roster. For standard council episodes, each copy must
+contain exactly one labelled review from every other participant. Order
+does not matter. An omitted reviewer, a duplicate author or a self-review
+makes the affected copy invalid. Inspection does not reveal the missing
+name or the review text. This checks consistency only. It cannot prove
+the recorded facts true or freeze all stores during inspection.
 
 Consider a delayed update. Support and Servers agreed to invite 12 users.
 Support corrected its limit to 3. The next vote correctly chose 3, but
@@ -683,8 +687,7 @@ recalled the old vote, the same correction does not block the new decision.
 Use this option with a known, stable roster and a round key for every cited
 episode. An unkeyed episode, missing copy, conflicting record or dependency
 cycle returns `None`. The check follows recorded references only. It cannot
-tell whether a recalled source changed the answer or identify participants
-omitted by the caller. It does not retire records or change future searches.
+tell whether a recalled source changed the answer. It does not retire records or change future searches.
 
 ### Follow a decision across changes in membership
 
@@ -740,9 +743,11 @@ The check reads the participating stores without invoking a model or
 changing weights. It checks for writes during inspection, including in
 stores used only by earlier rounds. A correction by East can invalidate
 the final result even though East left after the first round. The caller
-still has to supply complete, trustworthy rosters. The records cannot
-reveal an omitted participant who did not carry a citation into the next
-round. Event-time lookup with `read_decision_at` still uses a fixed roster.
+still has to supply complete, trustworthy rosters. Minimal custom records without
+either `my_final` or `critiques_received` have no reviewer evidence.
+Their original membership cannot be inferred. Even for standard episodes,
+the labels do not authenticate the author or protect against coordinated
+changes to all copies. Event-time lookup with `read_decision_at` still uses a fixed roster.
 
 ## Observe a live session
 

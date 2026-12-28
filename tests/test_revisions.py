@@ -1346,6 +1346,123 @@ def _save_reference(agent, key, task, source):
     )
 
 
+def test_shared_source_requires_the_non_citing_member_too(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, left, right, last = (uuid4() for _ in range(4))
+
+    def reply(stage, prompt):
+        return "pilot: keep the limit"
+
+    with ExitStack() as stack:
+        a, b, c, d, extra = [
+            stack.enter_context(
+                Agent(
+                    house.apartment(name),
+                    respond=reply,
+                    encoder=lambda batch: [[1.0] for _ in batch],
+                )
+            )
+            for name in ("east", "west", "north", "south", "reviewer")
+        ]
+        for agent in (a, b, c, d, extra):
+            agent.learn("pilot")
+        history = {first: [a, b, extra], left: [a, c], right: [b, d]}
+        for key, members in [*history.items(), (last, [c, d])]:
+            run_council(
+                "pilot", members, arbitrate=reply, round_id=key, require_current_sources=True
+            )
+        for agent, parent, child in (
+            (a, first, left),
+            (b, first, right),
+            (c, left, last),
+            (d, right, last),
+        ):
+            refs = agent.episode_sources(agent.episode_for_round(child))
+            assert agent.episode_for_round(parent) in [ref["id"] for ref in refs]
+
+        def read(rosters):
+            return read_round_decision(
+                last,
+                [c, d],
+                expected_task="pilot",
+                verify_history=True,
+                history_rosters=rosters,
+            )
+
+        omitted = {**history, first: [a, b]}
+        assert read_round_decision(first, [a, b], expected_task="pilot") is None
+        assert read(omitted) is None
+        partial = inspect_round(first, [a, b])
+        assert all(row["status"] == "invalid" for row in partial["participants"].values())
+        assert "reviewer" not in json.dumps(partial)
+        assert read_round_decision(first, [extra, b, a], expected_task="pilot") == reply(
+            None, None
+        )
+        original = extra.read_episode
+        visits = []
+
+        def observe(nid):
+            visits.append(nid)
+            return original(nid)
+
+        monkeypatch.setattr(extra, "read_episode", observe)
+        assert read(history) == reply(None, None)
+        assert visits == [extra.episode_for_round(first)]
+        extra.retire_episode(extra.episode_for_round(first))
+        assert read(history) is None
+        assert read(omitted) is None
+
+
+@pytest.mark.parametrize(
+    "reviews",
+    [
+        None,
+        "west: pilot",
+        [None, "north: pilot"],
+        ["west: one", "west: two"],
+        ["east: pilot", "north: pilot"],
+        ["west: pilot", "other: pilot"],
+        ["west", "north: pilot"],
+        ["west: pilot\nnorth: pilot"],
+    ],
+)
+def test_invalid_review_labels_cannot_establish_membership(tmp_path, reviews):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    key = uuid4()
+    with (
+        Agent(house.apartment("east")) as east,
+        Agent(house.apartment("west")) as west,
+        Agent(house.apartment("north")) as north,
+    ):
+        members = [east, west, north]
+        for agent in members:
+            fact = agent.learn("pilot")
+            data = {"task": "pilot", "synthesis": "approved", "my_final": "pilot"}
+            if agent is not east:
+                data["critiques_received"] = [
+                    other.name + ": pilot" for other in members if agent is not other
+                ]
+            elif reviews is not None:
+                data["critiques_received"] = reviews
+            agent.learn(
+                json.dumps(data),
+                "episode",
+                round_id=key,
+                meta={"proposal_sources": [{"id": fact, "score": 1}]},
+            )
+        report = inspect_round(key, members)
+        assert report["participants"]["east"]["status"] == "invalid"
+        assert report["same_task"] is report["same_synthesis"] is None
+        assert read_round_decision(key, members, expected_task="pilot") is None
+        now = datetime.now(timezone.utc)
+        assert read_decision_at({key: now}, members, expected_task="pilot", cutoff=now) is None
+
+
 def test_history_checks_original_participants_after_two_handoffs(tmp_path):
     from uuid import uuid4
 
