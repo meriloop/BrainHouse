@@ -625,9 +625,19 @@ Serialize decisions with writes if the result must remain valid during use.
 Use `read_decision_at` when the question specifies a time instead of a
 round. Supply a trusted, complete mapping from round UUIDs to event times
 for one task and roster. Include pending rounds. The application maintains
-this timeline outside the stores. BrainHouse cannot detect omitted events.
+this timeline outside the stores. Use a distinct task name for each
+independent series that shares an agent.
 Record an unknown time as `None`. All timestamps and the inclusive cutoff
 must be timezone-aware. Comparisons use UTC.
+
+The reader checks registered round receipts across all supplied stores.
+An unlisted receipt for this task blocks the lookup, even if only one
+agent saved it or it has since been retired. Without its timestamp the
+reader cannot place it before or after the cutoff. An unlisted receipt
+with an unreadable task also blocks the lookup. Receipts clearly belonging
+to other tasks do not. This scan cannot detect an omitted event that left
+no receipt in any supplied store. Run every council with a round UUID and
+record the event before starting it. The reader trusts the supplied times.
 
 The result is a pair of the selected round UUID and its agreed synthesis.
 The reader selects the latest event at or before the cutoff, regardless of

@@ -1501,3 +1501,91 @@ def test_event_time_rejects_future_or_undated_dependencies(tmp_path):
         assert read({first: later + timedelta(hours=1), second: later}) is None
         a.correct_fact(1, "updated pilot")
         assert read({first: start, second: later}) is None
+
+
+def test_event_time_checks_receipts_after_reopening_pilot_stores(tmp_path):
+    from uuid import uuid4
+
+    from brainhouse.pilot import Reviewer, decide
+
+    house = House(tmp_path)
+    task = "Pilot capacity"
+    times = {}
+    start = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    for i, limit in enumerate((12, 8, 4)):
+        with (
+            Agent(house.apartment("east"), respond=Reviewer()) as a,
+            Agent(house.apartment("west"), respond=Reviewer()) as b,
+        ):
+            a.learn(f"Pilot capacity: {limit}")
+            if not i:
+                b.learn("Pilot capacity: 25")
+            key = uuid4()
+            times[key] = start + timedelta(hours=i)
+            policy = RecallPolicy(
+                kinds=("fact",),
+                accept=lambda kind, text, n=limit: (
+                    text in {f"Pilot capacity: {n}", "Pilot capacity: 25"}
+                ),
+                require_unique=True,
+            )
+            run_council(task, [a, b], arbitrate=decide, round_id=key, recall_policy=policy)
+
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+
+        def read(events):
+            return read_decision_at(
+                events, [a, b], expected_task=task, cutoff=max(times.values())
+            )
+
+        before = [m.brain.db.total_changes for m in (a, b)]
+        assert read(times) == (key, "Invite 4 users.")
+        for omitted in times:
+            assert read({k: t for k, t in times.items() if k != omitted}) is None
+        assert [m.brain.db.total_changes for m in (a, b)] == before
+
+        for member in (a, b):
+            member.learn(json.dumps({"task": "Other pilot"}), "episode", round_id=uuid4())
+        assert read(times) == (key, "Invite 4 users.")
+        # Only the second member has a receipt from a partially saved vote.
+        b.learn(json.dumps({"task": task}), "episode", round_id=uuid4())
+        assert read(times) is None
+        assert read_round_decision(key, [a, b], expected_task=task) == "Invite 4 users."
+
+
+@pytest.mark.parametrize("extra", ["malformed", "retired", "concurrent"])
+def test_unlisted_receipt_blocks_event_lookup(tmp_path, monkeypatch, extra):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    vote = uuid4()
+    stamp = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    text = json.dumps({"task": "pilot", "synthesis": "confirmed"})
+    with (
+        Agent(house.apartment("east")) as a,
+        Agent(house.apartment("west")) as b,
+        Agent(a.home) as writer,
+    ):
+        for agent in (a, b):
+            fact = agent.learn("pilot")
+            agent.learn(
+                text,
+                "episode",
+                round_id=vote,
+                meta={"proposal_sources": [{"id": fact, "score": 1}]},
+            )
+        if extra == "concurrent":
+            read = b.read_episode
+
+            def save_during_read(episode_id):
+                writer.learn(text, "episode", round_id=uuid4())
+                return read(episode_id)
+
+            monkeypatch.setattr(b, "read_episode", save_during_read)
+        elif extra == "retired":
+            writer.retire_episode(writer.learn(text, "episode", round_id=uuid4()))
+        else:
+            writer.learn('{"task":"pilot","task":"other"}', "episode", round_id=uuid4())
+        assert (
+            read_decision_at({vote: stamp}, [a, b], expected_task="pilot", cutoff=stamp) is None
+        )

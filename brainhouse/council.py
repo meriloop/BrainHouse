@@ -78,10 +78,34 @@ def read_decision_at(
     return (selected, decision) if decision is not None else None
 
 
+def _covers_receipts(members, task, times):
+    """Reject omissions even if only one participant saved the missing round."""
+    expected = {key.bytes for key in times}
+    for _, agent in members:
+        db = agent.brain.db
+        if db.in_transaction:
+            raise RuntimeError("Cannot inspect a round inside an open transaction")
+        for raw, text in db.execute(
+            """SELECT r.round_id, n.text FROM council_rounds AS r
+               LEFT JOIN nodes AS n ON n.id=r.episode_id AND n.kind='episode'"""
+        ):
+            if raw in expected:
+                continue
+            try:
+                saved_task = parse_wire_json(text)["task"]
+            except (KeyError, TypeError, ValueError, RecursionError):
+                return False
+            if not isinstance(saved_task, str) or saved_task == task:
+                return False
+    return True
+
+
 def _read_verified(round_id, agents, expected_task, verify_history, times=None):
     task = _plain_text(expected_task, "expected task")
     members = _members(agents)
     before = _store_versions(members)
+    if times is not None and not _covers_receipts(members, task, times):
+        return None
     _round_key(round_id)
     pending = {round_id}
     graph = {}
