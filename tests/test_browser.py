@@ -1151,6 +1151,10 @@ def test_replay_preserves_over_capacity_decision(studio_page):
     expect(page.locator("#status")).to_have_text("Reconstructed")
     expect(page.locator("#decision")).to_have_text("14")
     gap = "Revised positions differ by 3."
+    check = page.locator("#revision-check")
+    warning = "Gap 8 → 3 · Lower count 12 → 14 (2 over the limit of 12)."
+    expect(check).to_have_text(warning)
+    expect(check).to_have_class("warning")
     expect(page.locator("#difference")).to_have_text(gap + " Decision matches Support.")
     expect(page.locator("#capacity")).to_have_text("Exceeds measured capacity by 2.")
     expect(page.locator("#capacity")).to_have_class("warning")
@@ -1183,7 +1187,11 @@ def test_replay_preserves_over_capacity_decision(studio_page):
     page.locator("#seek").press("ArrowLeft")
     page.locator("#seek").press("ArrowLeft")
     expect(page.locator("#difference")).to_have_text(gap)
+    expect(check).to_have_text(warning)
     expect(page.locator("#capacity")).to_be_empty()
+    page.locator("#seek").press("ArrowLeft")
+    expect(check).to_be_empty()
+    expect(check).not_to_have_class("warning")
     expect(page.locator("#capacity")).not_to_have_class("warning")
     page.locator("#seek").press("Home")
     expect(page.locator("#feed button")).to_have_count(0)
@@ -1213,7 +1221,7 @@ def test_decision_comparison_handles_zero_and_equal_revisions(studio_page):
             "Revised positions differ by 2. Decision matches neither agent.",
             "Exceeds measured capacity by 1.",
         ),
-        (2, 2, 2, "Initial gap of 4 resolved in review.", "Exceeds measured capacity by 2."),
+        (2, 2, 2, "Both agents agreed on 2.", "Exceeds measured capacity by 2."),
     ]:
         frames = []
         session(4, 0, frames.append, model=RecordedModel("local", [4, 0, 4, 0, x, y, decision]))
@@ -1398,6 +1406,9 @@ def test_studio_excess_steps_match_offline_inspection(studio_page, tmp_path):
         (0, [4, 0, 4, 0, 5, 1, 999], 8),
         (0, [4, 0, 4, 0, 4, 1, 0], 9),
         (4, [4, 4, 5, 4, 4, 4, 3], 6),
+        (4, [4, 4, 4, 4, 2, 2, 4], None),
+        (4, [2, 4, 4, 4, 4, 4, 4], None),
+        (4, [4, 4, 4, 4, 5, 5, 4], 8),
     ):
         events = []
         session(4, servers, events.append, model=RecordedModel("local", counts))
@@ -1405,6 +1416,19 @@ def test_studio_excess_steps_match_offline_inspection(studio_page, tmp_path):
         report = compare_arbiters(recording)
         page.set_input_files("#file", recording)
         expect(page.locator("#feed .model-count")).to_have_text([str(n) for n in counts])
+        positions = report["recorded_positions"]
+        before, after = positions["capacity_delta_before"], positions["capacity_delta_after"]
+        check = page.locator("#revision-check")
+        if before or after:
+            limit = report["expected"]
+            label = "at" if not after else f"{abs(after)} {'over' if after > 0 else 'below'}"
+            expect(check).to_have_text(
+                f"Gap {positions['gap_before']} → {positions['gap_after']} · "
+                f"Lower count {limit + before} → {limit + after} ({label} the limit of {limit})."
+            )
+        else:
+            expect(check).to_be_empty()
+        assert check.evaluate("el => el.classList.contains('warning')") == (after > 0)
         first = report["first_team_excess_step"]
         assert first == expected_first
         marked = page.locator("#checks .excess")

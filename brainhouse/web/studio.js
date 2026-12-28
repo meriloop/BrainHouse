@@ -236,11 +236,21 @@ function comparePositions(history) {
   capacity.textContent = decision === null || decision === limit ? "" :
     decision > limit ? "Exceeds measured capacity by "+(decision-limit)+"." :
     (limit-decision)+" unused.";
+  const check = $("revision-check");
+  let comparison = "";
   if (x !== null && y !== null) {
     const delta = Math.abs(a-b);
+    const before = Math.min(a,b), after = Math.min(x,y);
+    if (before !== after || after !== limit) {
+      const distance = after === limit ? "at" :
+        Math.abs(after-limit)+(after > limit ? " over" : " below");
+      comparison = "Gap "+delta+" → "+Math.abs(x-y)+
+        " · Lower count "+before+" → "+after+" ("+distance+" the limit of "+limit+").";
+    }
     if (x === y) {
       diff.textContent = decision !== null && decision !== x ?
         "Agents agreed on "+x+". The decision differs by "+Math.abs(decision-x)+"." :
+        x !== limit ? "Both agents agreed on "+x+"." :
         delta ? "Initial gap of "+delta+" resolved in review." : "Both agents agree.";
     } else {
       diff.textContent = "Revised positions differ by "+Math.abs(x-y)+".";
@@ -254,6 +264,8 @@ function comparePositions(history) {
   } else {
     diff.textContent = "Waiting for independent proposals…";
   }
+  check.classList.toggle("warning",x !== null && y !== null && Math.min(x,y) > limit);
+  if (check.textContent !== comparison) check.textContent = comparison;
 }
 
 function render(n) {

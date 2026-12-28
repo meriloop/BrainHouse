@@ -69,7 +69,19 @@ graph. This leaves the replay position and exported events unchanged.
 
 In the [recorded pilot](pilot-over-capacity.json), Servers proposed 20
 against a measured 25 at step 5. At step 6 Support recommended 14 against
-its own limit of 12. The final decision also exceeded capacity by two.
+its own limit of 12. Once both revisions arrive at step 9, **Gap 8 → 3**
+shows how far apart the teams were before and after review. **Lower count
+12 → 14** compares the smaller proposal with the smaller revision. Both
+revisions now exceed the measured limit of 12. The final decision also
+exceeded capacity by two.
+
+The comparison appears when the lower count changes or the lower revision
+differs from capacity. Gold means even the lower revision is too high.
+The comparison stays visible if the arbiter later corrects the number.
+Rewind before the second revision to hide it. The final decision has its
+own capacity check. These labels use the same counts as the
+[offline comparison](experiment.md#agreement-and-accuracy-in-the-recorded-pilot).
+
 In the Servers decision node, **Review from Support** shows 14 and
 **Servers revision** shows 17. In the Support copy, the review from
 Servers shows 16 and the revision shows 14. Both copies record the same

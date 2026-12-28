@@ -84,9 +84,9 @@ footer{margin-bottom:30px}
 #origin{color:var(--aqua);font-weight:600}
 #partial{color:var(--accent)}
 #difference{font-size:14px;color:var(--aqua);padding:8px 0}
-#capacity{font-size:14px;color:var(--muted)}
-#capacity:not(:empty){padding-bottom:8px}
-#capacity.warning{color:var(--accent);font-weight:700}
+#revision-check,#capacity{font-size:14px;color:var(--muted)}
+#revision-check:not(:empty),#capacity:not(:empty){padding-bottom:8px}
+#revision-check.warning,#capacity.warning{color:var(--accent);font-weight:700}
 #checks:not(:empty){display:flex;flex-wrap:wrap;gap:5px;padding-bottom:10px}
 #checks button{padding:5px 9px;font-size:13px;color:var(--aqua);text-align:left;font-variant-numeric:tabular-nums}
 #checks button.excess{color:var(--accent)}
