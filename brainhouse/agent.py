@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
-from .brain import Brain, _round_key, normalize_kinds, proposal_references
+from .brain import Brain, _episode_filter, normalize_kinds, proposal_references
 from .house import Apartment
 from .semantic import Encoder
 
@@ -31,10 +31,10 @@ class RecallPolicy:
     prefer_latest_copy: bool = False
     reinforce: bool = True
     episode_round: UUID | None = None
+    require_episode: bool = False
 
     def __post_init__(self):
-        if self.episode_round is not None:
-            _round_key(self.episode_round)
+        _episode_filter(self.episode_round, self.require_episode)
         object.__setattr__(self, "kinds", normalize_kinds(self.kinds))
         if type(self.reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
@@ -140,6 +140,7 @@ class Agent:
         prefer_latest_episode: bool = False,
         prefer_latest_copy: bool = False,
         episode_round: UUID | None = None,
+        require_episode: bool = False,
     ) -> list[dict]:
         """Filter records before ranking. Use reinforce=False for inspection."""
         return self.brain.recall(
@@ -154,6 +155,7 @@ class Agent:
             prefer_latest_episode=prefer_latest_episode,
             prefer_latest_copy=prefer_latest_copy,
             episode_round=episode_round,
+            require_episode=require_episode,
         )
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
@@ -199,6 +201,8 @@ class Agent:
             options["accept"] = recall_policy.accept
         if recall_policy is not None and recall_policy.episode_round is not None:
             options["episode_round"] = recall_policy.episode_round
+            if recall_policy.require_episode:
+                options["require_episode"] = True
         if recall_policy is not None and recall_policy.require_unique:
             options["require_unique"] = True
         if recall_policy is not None and recall_policy.prefer_latest_episode:
@@ -213,7 +217,13 @@ class Agent:
         notes = [hit["text"] for hit in hits]
         if on_recall:
             on_recall(proposal_references(hits))
+
+        def check_episode():
+            if recall_policy is not None and recall_policy.require_episode:
+                self.brain._require_episode(recall_policy.episode_round, hits)
+
         for name, fn in self.skills.items():
+            check_episode()
             name = _plain_text(name, "skill name")
             try:
                 result = _plain_text(fn(task), "skill result")
@@ -226,6 +236,7 @@ class Agent:
                 self.brain.log_event("skill", task, name, "ok")
         if before_respond is not None:
             before_respond()
+        check_episode()
         return self.ask("propose", task, "Make an independent proposal.", *notes)
 
     def ask(self, stage: str, task: str, *notes: str) -> str:

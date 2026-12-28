@@ -618,6 +618,20 @@ the council even if the replacement vote has the same public text.
 This check requires Brain storage. Add `history_rosters={key: members}`
 to check all participants in the referenced vote.
 
+When the answer depends on that vote, set
+`RecallPolicy(episode_round=key, require_episode=True, k=2, min_facts=1)`.
+This also works with `agent.recall(..., episode_round=key, require_episode=True)`.
+The key must be a UUID4. Other evidence can still be returned alongside
+the vote. Normal score thresholds, kind filters and slot limits apply.
+If the selected vote misses the final list, the built-in lookup raises
+`EvidenceUnavailable` and rolls back reinforcement from that lookup.
+The agent checks the local vote again before each skill and its response.
+A later failure cannot undo completed callbacks or a completed lookup.
+
+Use the roster guard above for changes in another participant's store.
+A verified vote alone does not guarantee that a separate measurement
+was retrieved. Check the required facts in the responder too.
+
 When a proposal actually recalls the selected episode, the built-in
 council saves its local ID and round key together in private SQLite
 metadata. On reopening a store, a missing or reassigned receipt makes

@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from . import (
     Agent,
+    EvidenceUnavailable,
     House,
     LocalEncoder,
     RecallPolicy,
@@ -1045,6 +1046,7 @@ def _remaining_case(
     missing=None,
     check_history=True,
     preflight=False,
+    require_episode=False,
     snapshots=None,
 ):
     first, second = uuid4(), uuid4()
@@ -1091,7 +1093,7 @@ def _remaining_case(
                     if updated.rowcount != 1:
                         raise RuntimeError("Expected one original receipt")
             if pin:
-                policy = replace(policy, episode_round=first)
+                policy = replace(policy, episode_round=first, require_episode=require_episode)
         with (
             Agent(support, respond=_RemainingReviewer()) as a,
             Agent(servers, respond=_RemainingReviewer()) as b,
@@ -1136,7 +1138,7 @@ def _remaining_case(
                     else None,
                     observe=events.append,
                 )
-            except (MissingCapacity, StaleProposal) as exc:
+            except (MissingCapacity, StaleProposal, EvidenceUnavailable) as exc:
                 if any(agent.episode_for_round(second) is not None for agent in members):
                     raise RuntimeError("Incomplete evidence produced a saved decision") from exc
                 answer = None
@@ -1264,7 +1266,13 @@ def _incomplete_votes():
         min_facts=1,
         accept=lambda kind, text: kind == "episode" or text.startswith("Total capacity: "),
     )
-    groups = {"ranked": [], "keyed_local": [], "keyed_roster": [], "preflight": []}
+    groups = {
+        "ranked": [],
+        "keyed_local": [],
+        "keyed_roster": [],
+        "required": [],
+        "preflight": [],
+    }
     for initial, alternate in (((12, 4), (9, 8)), ((9, 8), (12, 4))):
         for other in ("before", "after"):
             snapshots = []
@@ -1282,6 +1290,7 @@ def _incomplete_votes():
                             missing=missing,
                             check_history=name != "keyed_local",
                             preflight=name == "preflight",
+                            require_episode=name == "required",
                             snapshots=snapshots,
                         )
                     )

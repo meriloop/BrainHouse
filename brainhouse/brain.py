@@ -189,6 +189,16 @@ def _episode_metadata(raw, episode_id):
     return refs, (nid, _round_key(UUID(hex=token)))
 
 
+def _episode_filter(episode_round, require_episode):
+    if type(require_episode) is not bool:
+        raise TypeError("require_episode must be a boolean")
+    if episode_round is None:
+        if require_episode:
+            raise ValueError("require_episode needs an episode_round")
+        return None
+    return _round_key(episode_round)
+
+
 def _round_key(round_id: UUID) -> bytes:
     if type(round_id) is not UUID or round_id.version != 4:
         raise ValueError("Expected a random UUID4 for this round")
@@ -670,6 +680,17 @@ class Brain:
                     (nid, oid, round(c, 3), 0 if c >= REAL_EDGE else 1),
                 )
 
+    def _require_episode(self, episode_round, hits):
+        nid = self.episode_for_round(episode_round)
+        if (
+            nid is None
+            or not any(h["kind"] == "episode" and h["id"] == nid for h in hits)
+            or nid in self._outdated_episodes()
+        ):
+            raise EvidenceUnavailable(
+                "The selected episode was not retrieved or is no longer current"
+            )
+
     def recall(
         self,
         query: str,
@@ -684,6 +705,7 @@ class Brain:
         prefer_latest_episode: bool = False,
         prefer_latest_copy: bool = False,
         episode_round: UUID | None = None,
+        require_episode: bool = False,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
@@ -701,11 +723,11 @@ class Brain:
             raise TypeError("distinct_episodes must be a boolean")
         if type(min_facts) is not int or min_facts < 0:
             raise ValueError("min_facts must be a nonnegative integer")
-        receipt = _round_key(episode_round) if episode_round is not None else None
+        receipt = _episode_filter(episode_round, require_episode)
         k = operator.index(k)
         kinds = normalize_kinds(kinds)
         if k < 1 or kinds == () or not query.strip():
-            if require_unique:
+            if require_unique or require_episode:
                 raise EvidenceUnavailable("Lookup disabled or empty")
             return []
         sql = """SELECT id, kind, text, vec, energy FROM nodes
@@ -740,7 +762,7 @@ class Brain:
             # SQLite counter or closing the caller's transaction.
             if not private or (self.db.in_transaction and candidates() == snapshot):
                 return False
-            if require_unique:
+            if require_unique or require_episode:
                 raise EvidenceUnavailable("Memory changed during lookup")
             return True
 
@@ -760,6 +782,9 @@ class Brain:
         if require_unique and len(rows) != 1:
             self._discard_replaced_vectors()
             raise EvidenceUnavailable("Expected exactly one eligible record")
+        if require_episode and not any(row[1] == "episode" for row in rows):
+            self._discard_replaced_vectors()
+            raise EvidenceUnavailable("The selected episode is not eligible")
         if not rows:
             self._discard_replaced_vectors()
             return []
@@ -876,6 +901,9 @@ class Brain:
                     seen_episodes.add(text)
                 if len(hits) == k:
                     break
+            # Refuse inside the transaction so unrelated hits gain no energy on failure.
+            if require_episode:
+                self._require_episode(episode_round, hits)
         # Only the energy column changed if each hit accounts for exactly
         # one local write. Extra writes (including triggers) invalidate the
         # cache. Retain the original data_version so peer commits still do too.

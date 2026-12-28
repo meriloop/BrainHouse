@@ -392,12 +392,16 @@ abstention separately. It uses synthetic votes and deterministic callbacks.
 | Ranking with roster checks | 2/4 | 4/8 | 8 | 8 |
 | Round key with local checks | 4/4 | 8/8 | 12 | 4 |
 | Round key with roster checks | 4/4 | 8/8 | 4 | 0 |
+| Require the selected episode with roster checks | 4/4 | 8/8 | 0 | 0 |
 | Verify the round before starting, then check the roster throughout | 4/4 | 8/8 | 0 | 0 |
 
 A roster check follows the episodes that actually reached the proposal.
 If the first agent has only a total, the callback can still run and
 decline. When the second agent lacks the receipt, local checks alone
-can let the first agent publish before the second declines. The final
+can let the first agent publish before the second declines.
+With [`require_episode=True`](council.md#limit-proposal-history-to-one-round)
+the lookup declines if the local vote is missing. When only the peer is
+missing the vote, the roster check blocks the first reply. The final
 policy calls `read_round_decision(..., verify_history=True)` on the
 requested key before starting the new council. This costs an additional
 read and requires a trusted key, task and roster. Keep the live checks

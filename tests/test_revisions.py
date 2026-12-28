@@ -2259,6 +2259,132 @@ def test_unique_lookup_detects_peer_insert_during_encoding(tmp_path, reinforce):
             ]
 
 
+@pytest.mark.parametrize("reinforce", [True, False])
+def test_required_episode_must_fit_alongside_facts(tmp_path, reinforce):
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    key = uuid4()
+    with pytest.raises(ValueError, match="episode_round"):
+        RecallPolicy(require_episode=True)
+    with pytest.raises(TypeError, match="require_episode"):
+        RecallPolicy(episode_round=key, require_episode=1)
+    skill, respond = Mock(return_value="ok"), Mock(return_value="done")
+    with Agent(House(tmp_path).apartment("support"), respond=respond) as a:
+        fact = a.learn("pilot")
+        vote = _save_reference(a, key, "pilot", fact)
+        a.add_skill("count", skill)
+
+        def weights():
+            return a.brain.db.execute("SELECT id,energy FROM nodes ORDER BY id").fetchall()
+
+        before = weights()
+        with pytest.raises(ValueError, match="episode_round"):
+            a.recall("pilot", require_episode=True)
+        for options in (
+            {"k": 0},
+            {"k": 1, "min_facts": 1},
+            {"kinds": ["fact"]},
+            {"accept": lambda kind, text: kind == "fact"},
+            {"require_unique": True},
+        ):
+            with pytest.raises(EvidenceUnavailable):
+                a.propose(
+                    "pilot",
+                    recall_policy=RecallPolicy(
+                        episode_round=key, require_episode=True, reinforce=reinforce, **options
+                    ),
+                )
+            assert weights() == before and not a.brain.db.in_transaction
+        respond.assert_not_called()
+        skill.assert_not_called()
+        seen = []
+        assert (
+            a.propose(
+                "pilot",
+                on_recall=seen.extend,
+                recall_policy=RecallPolicy(
+                    k=2,
+                    min_facts=1,
+                    require_episode=True,
+                    episode_round=key,
+                    reinforce=reinforce,
+                ),
+            )
+            == "done"
+        )
+        assert {hit["id"] for hit in seen} == {fact, vote}
+        assert (weights() != before) == reinforce
+        skill.assert_called_once()
+        respond.assert_called_once()
+
+
+def test_required_round_cannot_bypass_semantic_floor(tmp_path):
+    from uuid import uuid4
+
+    key = uuid4()
+
+    def encode(batch):
+        return [[0, 1] if line.startswith("{") else [1, 0] for line in batch]
+
+    with Agent(House(tmp_path).apartment("reader"), encoder=encode, semantic_floor=0.5) as a:
+        fact = a.learn("pilot")
+        _save_reference(a, key, "pilot", fact)
+        assert [r["id"] for r in a.recall("pilot", episode_round=key, reinforce=False)] == [
+            fact
+        ]
+        with pytest.raises(EvidenceUnavailable):
+            a.recall("pilot", episode_round=key, require_episode=True)
+        assert a.brain.last_retrieval == "semantic"
+        assert a.brain.db.execute("SELECT MAX(energy) FROM nodes").fetchone() == (1.0,)
+
+
+@pytest.mark.parametrize("when", ["after_preflight", "during_recall", "observer", "skill"])
+def test_required_vote_can_disappear_before_response(tmp_path, when):
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    key = uuid4()
+    skill, respond = Mock(return_value="ok"), Mock(return_value="done")
+    with (
+        Agent(house.apartment("east"), respond=respond) as a,
+        Agent(house.apartment("west")) as b,
+    ):
+        vote = _save_reference(a, key, "pilot", a.learn("pilot"))
+        _save_reference(b, key, "pilot", b.learn("pilot"))
+        assert read_round_decision(key, [a, b], expected_task="pilot", verify_history=True)
+        if when == "after_preflight":
+            a.retire_episode(vote)
+
+        def accept(kind, text):
+            if when == "during_recall" and kind == "episode":
+                a.retire_episode(vote)
+            return True
+
+        def observe(hits):
+            if when == "observer":
+                a.retire_episode(vote)
+
+        def first(task):
+            if when == "skill":
+                a.retire_episode(vote)
+            return "ok"
+
+        a.add_skill("first", first)
+        a.add_skill("second", skill)
+        with pytest.raises(EvidenceUnavailable):
+            a.propose(
+                "pilot",
+                on_recall=observe,
+                recall_policy=RecallPolicy(
+                    episode_round=key, require_episode=True, accept=accept
+                ),
+            )
+        skill.assert_not_called()
+        respond.assert_not_called()
+
+
 def test_unique_lookup_cannot_relax_threshold_or_agent_limits(tmp_path):
     from unittest.mock import Mock
 

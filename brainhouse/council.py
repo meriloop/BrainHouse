@@ -416,6 +416,12 @@ def run_council(
                     except ValueError:
                         raise StaleProposal("Untracked source round") from None
                     # A different round can have identical text and pass graph verification.
+                    if (
+                        recall_policy is not None
+                        and recall_policy.require_episode
+                        and not rounds
+                    ):
+                        raise StaleProposal("Proposal omitted the required episode")
                     if selected_round is not None and rounds - {selected_round}:
                         raise StaleProposal("Proposal cites a different round")
                     for key in rounds:
