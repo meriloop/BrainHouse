@@ -779,9 +779,12 @@ The reader extracts the invitation count from the saved decision.
 The scorer checks the local episode ID against a separate record of
 which round saved it. A matching number from the wrong round counts
 as a coincidence. The first-hit baseline takes the highest-ranked
-answer. The four-hit reader checks the requested round label and
-abstains if no label matches. These comparisons change both the
-available depth and how the reader selects an answer.
+answer. The checked readers request one and four hits separately.
+Both require a matching round label. The experiment checks that
+the first result stays the same. At depth one the label check turns
+69 incorrect historical answers into abstentions without reinforcement
+and 68 with reinforcement. It leaves the supported counts unchanged.
+The paired comparison uses checked readers at both depths.
 
 | Requested round | First hit without reinforcement | First hit with reinforcement | Four hits without | Four hits with |
 | --- | ---: | ---: | ---: | ---: |
@@ -795,9 +798,31 @@ rounds seven and eight the first hit was round six (five invitations)
 instead of round five (four). Swapping team roles reproduced both misses.
 
 For the 64 pending questions in each arm, the first-hit baseline returned
-56 unsupported numbers. The label check abstained on all 64. These are
-historical lookups in a controlled format. They do not verify whether
-a past decision is still valid or predict a language model's behavior.
+56 unsupported numbers. Both checked readers abstained on all 64.
+
+A coordinator that retains each round key can bypass ranking. Reading
+the fixed team's local receipt recovered 224/224 past answers in each
+arm and abstained on every pending question. This control requires
+extra information. After the other team corrected its capacity, none
+of the past decisions still passed full source verification.
+
+### Can the new decision be verified immediately?
+
+The report also repeats the same schedules with only numeric capacity
+facts eligible for proposals. The archive stays available for questions.
+The following counts held both with and without reinforcement.
+
+| Proposal inputs | Correct count | Direct verification | Full citation chain | Past answers by key |
+| --- | ---: | ---: | ---: | ---: |
+| Numeric facts and episodes | 64/64 | 64/64 | 8/64 | 224/224 |
+| Numeric facts alone | 64/64 | 64/64 | 64/64 | 224/224 |
+
+Only the first round of each mixed sequence passed the strict check.
+Later proposals included older decisions whose peer evidence had
+changed. The deterministic reviewer uses the current capacity, but
+the provenance check covers every supplied source. These tasks require
+only current facts. The result does not establish that excluding
+episodes improves tasks requiring history or language model answers.
 
 ## Local model comparison
 

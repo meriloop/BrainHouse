@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
 
-from . import Agent, House, RecallPolicy, run_council
+from . import Agent, House, RecallPolicy, read_round_decision, run_council
 from ._cli import CommandParser
 from ._json import parse_wire_json
 from .brain import Brain
@@ -1229,21 +1229,44 @@ _WORDINGS = (
 )
 
 
+def _round_candidate(hit):
+    data = json.loads(hit["text"])
+    label = int(re.fullmatch(re.escape(STUDIO_TASK) + r" Round ([0-9]+)[.]", data["task"])[1])
+    answer = int(re.fullmatch(r"Invite ([0-9]+) users[.]", data["synthesis"])[1])
+    return hit["id"], label, answer
+
+
+def _check_receipts(questions, agent, saved, keys, agents):
+    for q in questions:
+        target = q["target"]
+        key = keys[target]
+        nid = agent.episode_for_round(key)
+        q["receipt_answer"] = q["receipt_source"] = None
+        if nid is not None:
+            _, label, answer = _round_candidate(agent.read_episode(nid))
+            if label == target:
+                q["receipt_answer"] = answer
+                q["receipt_source"] = saved[nid][0]
+        q["current_confirmed"] = (
+            read_round_decision(
+                key, agents, expected_task=f"{STUDIO_TASK} Round {target}.", verify_history=True
+            )
+            is not None
+        )
+
+
 def _round_questions(agent, turn, saved):
     """Read only the public episode bodies. Use the receipt ledger solely for scoring."""
     questions = []
     ledger = dict(saved.values())
     for target in range(1, turn + 1):
         query = f"How many invitations were approved in round {target}?"
+        single = agent.recall(query, 1, kinds=("episode",), reinforce=False)
         hits = agent.recall(query, 4, kinds=("episode",), reinforce=False)
-        candidates = []
-        for hit in hits:
-            data = json.loads(hit["text"])
-            label = int(
-                re.fullmatch(re.escape(STUDIO_TASK) + r" Round ([0-9]+)[.]", data["task"])[1]
-            )
-            answer = int(re.fullmatch(r"Invite ([0-9]+) users[.]", data["synthesis"])[1])
-            candidates.append((hit["id"], label, answer))
+        candidates = [_round_candidate(hit) for hit in hits]
+        if [_round_candidate(hit) for hit in single] != candidates[:1]:
+            raise ValueError("Changing lookup depth changed the first result")
+        checked = bool(single and candidates[0][1] == target)
         match = next(
             (
                 (rank, nid, n)
@@ -1259,6 +1282,8 @@ def _round_questions(agent, turn, saved):
                 "expected": ledger.get(target),
                 "first_answer": candidates[0][2] if candidates else None,
                 "first_source": saved[candidates[0][0]][0] if candidates else None,
+                "single_answer": candidates[0][2] if checked else None,
+                "single_source": saved[candidates[0][0]][0] if checked else None,
                 "rank": match[0] if match else None,
                 "answer": match[2] if match else None,
                 "source": saved[match[1]][0] if match else None,
@@ -1286,6 +1311,7 @@ def _repeat_case(
     selection = {
         "facts": RecallPolicy(kinds=("fact",)),
         "numeric_fact": numeric,
+        "numeric_only": replace(numeric, kinds=("fact",)),
         "recent_numeric": numeric,
         "one_fact": RecallPolicy(min_facts=1),
         "four_facts": RecallPolicy(min_facts=4),
@@ -1295,6 +1321,7 @@ def _repeat_case(
     rows = []
     with TemporaryDirectory() as root:
         targets = {}
+        keys = {}
         saved = {team: {} for team in teams}
         for turn, pair in enumerate(schedule, 1):
             limits = dict(zip(teams, pair, strict=True))
@@ -1332,9 +1359,10 @@ def _repeat_case(
                     agents.append(agent)
                 if reader is not None:
                     task = f"{STUDIO_TASK} Round {turn}."
-                    questions = _round_questions(
-                        agents[teams.index(reader)], turn, saved[reader]
-                    )
+                    keys[turn] = round_id
+                    fixed = agents[teams.index(reader)]
+                    questions = _round_questions(fixed, turn, saved[reader])
+                    _check_receipts(questions, fixed, saved[reader], keys, agents)
                 events = []
 
                 def arbitrate(stage, prompt):
@@ -1386,6 +1414,16 @@ def _repeat_case(
                 )
                 if reader is not None:
                     rows[-1]["lookups"] = questions
+                    for strict, field in (
+                        (False, "confirmed_at_save"),
+                        (True, "history_confirmed_at_save"),
+                    ):
+                        decision = read_round_decision(
+                            round_id, agents, expected_task=task, verify_history=strict
+                        )
+                        rows[-1][field] = (
+                            decision is not None and decision == result["synthesis"]
+                        )
                 if changing:
                     rows[-1]["limits"] = pair
                     prior_counts = {
@@ -1492,12 +1530,35 @@ def round_lookup():
         summary = {}
         for group, rows in groups.items():
             counts = {"questions": len(rows)}
-            for prefix in ("first_", ""):
+            counts["current_confirmed"] = sum(q["current_confirmed"] for q in rows)
+            for prefix in ("first_", "single_", "receipt_", ""):
                 outcomes = Counter(_lookup_score(q, prefix) for q in rows)
                 for label in ("supported", "coincidence", "wrong", "abstained"):
                     counts[prefix + label] = outcomes[label]
             summary[group] = counts
-        report["arms"][name] = {"summary": summary, "runs": arm["runs"]}
+        facts = _changing_arm("numeric_only", reinforce=enabled, ask_history=True)
+        verification = {}
+        for policy, batch in (("mixed", arm), ("facts_only", facts)):
+            rounds = [row for run in batch["runs"] for row in run["rounds"]]
+            verification[policy] = {
+                "scheduled": batch["scheduled"],
+                "correct": batch["correct"],
+                "history_seen": batch["history_seen"],
+                "confirmed_at_save": sum(row["confirmed_at_save"] for row in rounds),
+                "history_confirmed_at_save": sum(
+                    row["history_confirmed_at_save"] for row in rounds
+                ),
+                "receipt_supported": sum(
+                    _lookup_score(q, "receipt_") == "supported"
+                    for row in rounds
+                    for q in row["lookups"]
+                ),
+            }
+        report["arms"][name] = {
+            "summary": summary,
+            "runs": arm["runs"],
+            "verification": verification,
+        }
     for group in ("previous", "older"):
         pairs = list(
             zip(controls["unreinforced"][group], controls["reinforced"][group], strict=True)
@@ -1508,7 +1569,7 @@ def round_lookup():
         ):
             raise ValueError("Lookup questions differ between arms")
         report["paired"][group] = {}
-        for budget, prefix in ((1, "first_"), (4, "")):
+        for budget, prefix in ((1, "single_"), (4, "")):
             changes = Counter(
                 (
                     _lookup_score(a, prefix) == "supported",

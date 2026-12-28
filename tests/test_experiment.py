@@ -29,8 +29,14 @@ from brainhouse.session import session
 
 def test_round_lookup_checks_source_separately_from_value(monkeypatch, capsys):
     monkeypatch.setattr(PilotModel, "configured", Mock(side_effect=AssertionError))
+    from uuid import uuid4
+
+    keys = [uuid4() for _ in range(256)]
+    monkeypatch.setattr("brainhouse.experiment.uuid4", Mock(side_effect=keys))
     main(["--round-lookup"])
-    report = json.loads(capsys.readouterr().out)
+    raw = capsys.readouterr().out
+    assert all(k.hex not in raw and str(k) not in raw for k in keys)
+    report = json.loads(raw)
     assert report["model_requests"] == 0
     assert report["paired"] == {
         "previous": {"1": {"gained": 0, "lost": 5}, "4": {"gained": 0, "lost": 0}},
@@ -49,16 +55,33 @@ def test_round_lookup_checks_source_separately_from_value(monkeypatch, capsys):
                 first,
                 total,
             )
+            assert counts["single_supported"] == first
+            assert counts["single_abstained"] == n - first
+            assert counts["current_confirmed"] == 0
+            assert counts["receipt_supported"] == (0 if group == "pending" else n)
+            assert counts["receipt_abstained"] == (n if group == "pending" else 0)
             assert counts["abstained"] == n - total
             assert counts["coincidence"] == counts["wrong"] == 0
         assert arm["summary"]["pending"]["first_wrong"] == 56
+        for policy, seen, strict in (("mixed", 56, 8), ("facts_only", 0, 64)):
+            assert arm["verification"][policy] == {
+                "scheduled": 64,
+                "correct": 64,
+                "history_seen": seen,
+                "confirmed_at_save": 64,
+                "history_confirmed_at_save": strict,
+                "receipt_supported": 224,
+            }
         for run in arm["runs"]:
             answers = {}
             for row in run["rounds"]:
                 assert row["correct"]
+                assert row["history_confirmed_at_save"] == (row["round"] == 1)
                 assert len(row["lookups"]) == row["round"]
                 for q in row["lookups"]:
                     assert q["expected"] == answers.get(q["target"])
+                    assert q["receipt_answer"] == q["expected"]
+                    assert q["receipt_source"] == (q["target"] if q["age"] else None)
                     assert q["age"] == row["round"] - q["target"]
                     assert q["first_answer"] == answers.get(q["first_source"])
                     if q["rank"] is None:
@@ -83,10 +106,13 @@ def test_round_lookup_rejects_a_lucky_count_and_reads_the_actual_episode():
             ),
         }
 
-    agent.recall.return_value = [hit(10, 1, 5), hit(11, 2, 7)]
+    hits = [hit(10, 1, 5), hit(11, 2, 7)]
+    agent.recall.side_effect = lambda query, k, **kwargs: hits[:k]
     q = _round_questions(agent, 3, {10: (1, 5), 11: (2, 5)})[1]
     assert q["expected"] == q["first_answer"] == 5
     assert _lookup_score(q, "first_") == "coincidence"
+    assert _lookup_score(q, "single_") == "abstained"
+    assert [call.args[1] for call in agent.recall.call_args_list] == [1, 4] * 3
     assert q["answer"] == 7 and _lookup_score(q) == "wrong"
     assert all(call.kwargs["reinforce"] is False for call in agent.recall.call_args_list)
     with pytest.raises(SystemExit):
