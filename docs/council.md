@@ -453,8 +453,16 @@ Python `None` means the mode is unknown. This covers older episodes,
 unrecognized labels and custom proposal or recall methods. The council
 captures the label before observers or skills can perform another lookup.
 It stays in local metadata, outside the episode text and live events.
-The label alone cannot tell whether reinforcement was enabled or which
-model was configured.
+The label does not identify the model.
+
+Check `history["proposal_reinforced"]` to see whether this proposal lookup
+increased the weights of its returned records. `True` means the update
+completed. `False` covers empty results, disabled reinforcement and a
+fallback protected by `RecallPolicy(reinforce_fallback=False)`.
+`None` means the information is unavailable, including for earlier
+episodes that record only the search mode. A filter, observer or skill
+can make its own lookup. The flag excludes those independent changes
+and cannot predict the current weights.
 
 If a fact has since been corrected, the original ID stays in the list.
 Use `agent.fact_history(hit["id"])` to follow its revisions. Hits can also

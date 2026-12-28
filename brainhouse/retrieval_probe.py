@@ -198,20 +198,20 @@ def _feedback_control():
                         ),
                         require_current_sources=True,
                     )
+                    saved = {
+                        a.name: a.read_episode(result["episodes"][a.name]) for a in members
+                    }
                     return {
                         "backends": {
-                            a.name: a.read_episode(result["episodes"][a.name])[
-                                "proposal_backend"
-                            ]
-                            for a in members
+                            name: row["proposal_backend"] for name, row in saved.items()
+                        },
+                        "reinforced": {
+                            name: row["proposal_reinforced"] for name, row in saved.items()
                         },
                         "decision": result["synthesis"],
                         "sources": {
-                            a.name: [
-                                labels[a.name][ref["id"]]
-                                for ref in a.brain.episode_sources(result["episodes"][a.name])
-                            ]
-                            for a in members
+                            name: [labels[name][ref["id"]] for ref in row["proposal_sources"]]
+                            for name, row in saved.items()
                         },
                     }
 

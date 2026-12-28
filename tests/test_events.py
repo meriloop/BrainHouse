@@ -54,6 +54,10 @@ def test_round_can_skip_reinforcement_without_losing_saved_evidence(tmp_path):
             "pilot", [a, b], arbitrate=reply, recall_policy=RecallPolicy(kinds=("fact",))
         )
         assert energies() == pytest.approx([v + 0.1 for v in initial])
+    for name in ("east", "west"):
+        with Agent(house.apartment(name)) as reader:
+            assert reader.read_episode(2)["proposal_reinforced"] is False
+            assert reader.read_episode(3)["proposal_reinforced"] is True
 
 
 @pytest.mark.parametrize("record", [False, True])
@@ -354,8 +358,10 @@ def test_reopened_episode_preserves_ranked_local_sources(tmp_path, observed):
         assert json.loads(meta) == {
             "proposal_sources": references,
             "proposal_backend": "lexical",
+            "proposal_reinforced": True,
         }
         assert west.read_episode(1)["proposal_backend"] == "none"
+        assert west.read_episode(1)["proposal_reinforced"] is False
         assert "proposal_sources" not in text and "schedule" not in text + meta
         assert west.episode_sources(result["episodes"]["west"]) == []
 
@@ -409,6 +415,11 @@ def test_backend_recorded_before_observer_lookup_and_preserved_on_restart(tmp_pa
             reader.brain.db.execute("PRAGMA query_only=ON")
             episode = reader.read_episode(result["episodes"][name])
             assert episode["proposal_backend"] == backend
+            assert episode["proposal_reinforced"] is (name == "second")
+            (energy,) = reader.brain.db.execute(
+                "SELECT energy FROM nodes WHERE id=1"
+            ).fetchone()
+            assert energy == pytest.approx(1.1 if name == "second" else 1.0)
             assert episode["proposal_sources"] == [{"id": 1, "score": 1.0}]
             assert backend not in episode["text"]
 
@@ -425,6 +436,50 @@ def test_unrecorded_or_unknown_backend_is_not_inferred(tmp_path):
             key = reader.learn("pilot", "episode", meta=meta)
             reader.recall("pilot", reinforce=False)
             assert reader.read_episode(key)["proposal_backend"] is None
+
+
+def test_legacy_and_invalid_reinforcement_markers_are_unknown(tmp_path):
+    with Agent(House(tmp_path).apartment("reader")) as reader:
+        fact = reader.learn("pilot")
+        refs = [{"id": fact, "score": 1}]
+        meta = {"proposal_sources": refs, "proposal_backend": "lexical"}
+        for fields in (
+            meta,
+            dict(meta, proposal_reinforced=1),
+            dict(meta, proposal_reinforced="false"),
+            dict(meta, proposal_sources=[], proposal_reinforced=True),
+            dict(meta, proposal_backend="none", proposal_reinforced=True),
+        ):
+            key = reader.learn("pilot", "episode", meta=fields)
+            assert reader.read_episode(key)["proposal_reinforced"] is None
+
+
+def test_filtered_proposal_does_not_report_nested_lookup_as_its_own(tmp_path):
+    house = House(tmp_path)
+
+    def reply(stage, prompt):
+        return stage
+
+    with (
+        Agent(house.apartment("reader"), respond=reply) as reader,
+        Agent(house.apartment("peer"), respond=reply) as peer,
+    ):
+        reader.learn("pilot")
+
+        def reject(kind, text):
+            assert reader.recall("pilot")
+            return False
+
+        result = run_council(
+            "pilot", [reader, peer], arbitrate=reply, recall_policy=RecallPolicy(accept=reject)
+        )
+        row = reader.read_episode(result["episodes"]["reader"])
+        assert row["proposal_sources"] == []
+        assert row["proposal_backend"] == "none"
+        assert row["proposal_reinforced"] is False
+        assert reader.brain.db.execute("SELECT energy FROM nodes WHERE id=1").fetchone()[
+            0
+        ] == pytest.approx(1.1)
 
 
 def test_custom_agent_can_report_full_records_then_reuse_its_buffer(tmp_path):
@@ -456,6 +511,7 @@ def test_custom_agent_can_report_full_records_then_reuse_its_buffer(tmp_path):
         meta = east.brain.db.execute("SELECT meta FROM nodes WHERE id=?", (episode,)).fetchone()
         assert json.loads(meta[0]) == {"proposal_sources": refs}
         assert east.read_episode(episode)["proposal_backend"] is None
+        assert east.read_episode(episode)["proposal_reinforced"] is None
         assert east.episode_sources(episode) == refs
 
 

@@ -1215,7 +1215,10 @@ for exploratory councils when a lookup alone should carry no extra weight.
 Two further runs simulate an encoder exception on every batch.
 Compare `simulated_outage` and `simulated_outage_guarded`. The five earlier
 decisions and saved sources match, and both agents report `lexical-fallback`
-throughout. With the default settings, the battery record again displaces
+throughout. Each step reads `reinforced` from both saved episodes.
+It is true for both agents during the five default lookups and false
+for both during the protected lookups. The final measurement leaves it
+false in both runs. With the default settings, the battery record again displaces
 the museum record. With `RecallPolicy(reinforce_fallback=False)` its score
 stays at 0.124 and both final proposals cite the museum. This comparison
 uses the real fallback search and a deliberately failing encoder. It

@@ -186,8 +186,15 @@ def _episode_metadata(raw, episode_id):
     sources = metadata.get("proposal_sources")
     refs = None if sources is None else proposal_references(sources, before=episode_id)
     backend = _known_backend(metadata.get("proposal_backend")) if refs is not None else None
+    reinforced = metadata.get("proposal_reinforced")
+    if (
+        backend is None
+        or type(reinforced) is not bool
+        or (reinforced and (not refs or backend == "none"))
+    ):
+        reinforced = None
     if "selected_receipt" not in metadata:
-        return refs, None, backend
+        return refs, None, backend, reinforced
     receipt = metadata["selected_receipt"]
     if not isinstance(receipt, list) or len(receipt) != 2:
         raise ValueError("Invalid selected receipt")
@@ -200,7 +207,7 @@ def _episode_metadata(raw, episode_id):
         or not re.fullmatch("[0-9a-f]{32}", token)
     ):
         raise ValueError("Invalid selected receipt")
-    return refs, (nid, _round_key(UUID(hex=token))), backend
+    return refs, (nid, _round_key(UUID(hex=token))), backend, reinforced
 
 
 def _episode_filter(episode_round, require_episode):
@@ -280,6 +287,7 @@ class Brain:
         self._index = SemanticIndex(encoder) if encoder is not None else None
         self._semantic_floor = semantic_floor
         self.last_retrieval = "none"
+        self._last_reinforced = False
         self.db = sqlite3.connect(str(db_path))
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
@@ -402,7 +410,7 @@ class Brain:
             "SELECT id, meta FROM nodes WHERE kind='episode' ORDER BY id"
         ):
             try:
-                refs, receipt, _ = _episode_metadata(raw, nid)
+                refs, receipt, _, _ = _episode_metadata(raw, nid)
                 if receipt is not None:
                     if receipts is None:
                         receipts = dict(
@@ -581,13 +589,14 @@ class Brain:
     def read_episode(self, episode_id: int) -> dict:
         """Read a historical decision without ranking it or changing its weight."""
         text, raw = self._episode_row(episode_id, include_text=True)
-        sources, _, backend = _episode_metadata(raw, episode_id)
+        sources, _, backend, reinforced = _episode_metadata(raw, episode_id)
         status = self._episode_status()
         return {
             "id": episode_id,
             "text": text,
             "proposal_sources": sources,
             "proposal_backend": backend,
+            "proposal_reinforced": reinforced,
             "retired": episode_id in status.retired,
             "has_replaced_source": None if sources is None else episode_id in status.dependent,
         }
@@ -730,6 +739,7 @@ class Brain:
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
+        self._last_reinforced = False
         if type(prefer_latest_copy) is not bool:
             raise TypeError("prefer_latest_copy must be a boolean")
         if type(prefer_latest_episode) is not bool:
@@ -800,6 +810,9 @@ class Brain:
                 if keep:
                     eligible.append(row)
             rows = eligible
+            # The predicate may itself have made a separate lookup.
+            self.last_retrieval = "none"
+            self._last_reinforced = False
             if lost_snapshot():
                 return []
         if require_unique and len(rows) != 1:
@@ -824,6 +837,7 @@ class Brain:
                 self._index.clear()
                 self.last_retrieval = "lexical-fallback"
                 reinforce = reinforce and reinforce_fallback
+            self._last_reinforced = False
             if lost_snapshot():
                 return []
         else:
@@ -938,6 +952,8 @@ class Brain:
                 self._episode_cache = ((expected_changes, version[1]), status)
         if require_unique and not hits:
             raise EvidenceUnavailable("The eligible record was not retrieved")
+        # Only report updates that survived the recall transaction.
+        self._last_reinforced = reinforce and bool(hits)
         return hits
 
     def decay(self, factor: float = 0.98) -> None:

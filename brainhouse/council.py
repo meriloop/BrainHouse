@@ -395,7 +395,7 @@ def run_council(
     emit("task", text=task)
     proposals = {}
     sources = {}
-    backends = {}
+    lookups = {}
     history_cache = {}
     selected_receipts = {}
 
@@ -461,7 +461,7 @@ def run_council(
             ):
                 backend = _known_backend(agent.brain.last_retrieval)
                 if backend is not None:
-                    backends[name] = backend
+                    lookups[name] = (backend, agent.brain._last_reinforced)
             refs = proposal_references(hits)
             if selected_round is not None and isinstance(getattr(agent, "brain", None), Brain):
                 local_id = agent.brain.episode_for_round(selected_round)
@@ -553,8 +553,9 @@ def run_council(
         options = {}
         if name in sources and _accepts_keyword(agent.learn, "meta"):
             options["meta"] = {"proposal_sources": [ref.copy() for ref in sources[name]]}
-            if name in backends:
-                options["meta"]["proposal_backend"] = backends[name]
+            if name in lookups:
+                backend, reinforced = lookups[name]
+                options["meta"].update(proposal_backend=backend, proposal_reinforced=reinforced)
             if name in selected_receipts:
                 options["meta"]["selected_receipt"] = selected_receipts[name]
         if round_id is not None:

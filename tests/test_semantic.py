@@ -500,7 +500,16 @@ def test_shared_word_control_preserves_paired_questions_and_rank_order():
     hashed, frozen, words = (feedback[key] for key in ("hashed", "frozen", "words"))
     outage = feedback["simulated_outage"]
     guarded = feedback["simulated_outage_guarded"]
-    assert outage["history"] == guarded["history"]
+    for enabled, disabled in ((outage, guarded), (hashed, frozen)):
+        for left, right in zip(enabled["history"], disabled["history"], strict=True):
+            assert left["reinforced"] == {"first": True, "second": True}
+            assert right["reinforced"] == {"first": False, "second": False}
+            assert left == {**right, "reinforced": left["reinforced"]}
+    for arm in (outage, guarded, hashed, frozen, words):
+        assert arm["final"]["reinforced"] == {"first": False, "second": False}
+    assert all(
+        step["reinforced"] == {"first": False, "second": False} for step in words["history"]
+    )
     for step in outage["history"]:
         assert set(step["backends"].values()) == {"lexical-fallback"}
     assert outage["after"] == hashed["after"]
@@ -510,7 +519,6 @@ def test_shared_word_control_preserves_paired_questions_and_rank_order():
     assert hashed["initial"] == frozen["initial"] == frozen["after"]
     assert hashed["initial"][0]["record"] == "museum"
     assert hashed["after"][0]["record"] == "batteries"
-    assert hashed["history"] == frozen["history"]
     assert len(hashed["history"]) == len(feedback["questions"]) == 5
     for question, step in zip(feedback["questions"], hashed["history"], strict=True):
         assert not set(question.lower().rstrip("?").split()).intersection(
