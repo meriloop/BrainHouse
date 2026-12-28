@@ -9,7 +9,7 @@ from uuid import UUID
 
 from ._json import parse_wire_json
 from .agent import Agent, RecallPolicy, Respond, _plain_text
-from .brain import Brain, _round_key, proposal_references
+from .brain import Brain, _known_backend, _round_key, proposal_references
 
 
 class StaleProposal(RuntimeError):
@@ -395,6 +395,7 @@ def run_council(
     emit("task", text=task)
     proposals = {}
     sources = {}
+    backends = {}
     history_cache = {}
     selected_receipts = {}
 
@@ -450,6 +451,17 @@ def run_council(
         def record_recall(hits):
             if not active:
                 raise ValueError("Recall reports must arrive during the proposal")
+            # Capture before observers or skills can perform another lookup.
+            # Custom proposals may report several batches or no lookup at all.
+            if (
+                isinstance(agent, Agent)
+                and getattr(agent.propose, "__func__", None) is Agent.propose
+                and getattr(agent.recall, "__func__", None) is Agent.recall
+                and getattr(agent.brain.recall, "__func__", None) is Brain.recall
+            ):
+                backend = _known_backend(agent.brain.last_retrieval)
+                if backend is not None:
+                    backends[name] = backend
             refs = proposal_references(hits)
             if selected_round is not None and isinstance(getattr(agent, "brain", None), Brain):
                 local_id = agent.brain.episode_for_round(selected_round)
@@ -541,6 +553,8 @@ def run_council(
         options = {}
         if name in sources and _accepts_keyword(agent.learn, "meta"):
             options["meta"] = {"proposal_sources": [ref.copy() for ref in sources[name]]}
+            if name in backends:
+                options["meta"]["proposal_backend"] = backends[name]
             if name in selected_receipts:
                 options["meta"]["selected_receipt"] = selected_receipts[name]
         if round_id is not None:

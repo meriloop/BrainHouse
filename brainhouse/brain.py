@@ -166,14 +166,28 @@ def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
     return references
 
 
+def _known_backend(value):
+    if type(value) is str and value in (
+        "none",
+        "lexical",
+        "words",
+        "semantic",
+        "lexical-fallback",
+        "words-fallback",
+    ):
+        return value
+    return None
+
+
 def _episode_metadata(raw, episode_id):
     metadata = parse_wire_json(raw or "{}")
     if not isinstance(metadata, dict):
         raise ValueError("Invalid episode metadata")
     sources = metadata.get("proposal_sources")
     refs = None if sources is None else proposal_references(sources, before=episode_id)
+    backend = _known_backend(metadata.get("proposal_backend")) if refs is not None else None
     if "selected_receipt" not in metadata:
-        return refs, None
+        return refs, None, backend
     receipt = metadata["selected_receipt"]
     if not isinstance(receipt, list) or len(receipt) != 2:
         raise ValueError("Invalid selected receipt")
@@ -186,7 +200,7 @@ def _episode_metadata(raw, episode_id):
         or not re.fullmatch("[0-9a-f]{32}", token)
     ):
         raise ValueError("Invalid selected receipt")
-    return refs, (nid, _round_key(UUID(hex=token)))
+    return refs, (nid, _round_key(UUID(hex=token))), backend
 
 
 def _episode_filter(episode_round, require_episode):
@@ -388,7 +402,7 @@ class Brain:
             "SELECT id, meta FROM nodes WHERE kind='episode' ORDER BY id"
         ):
             try:
-                refs, receipt = _episode_metadata(raw, nid)
+                refs, receipt, _ = _episode_metadata(raw, nid)
                 if receipt is not None:
                     if receipts is None:
                         receipts = dict(
@@ -548,26 +562,32 @@ class Brain:
             keys.add(key)
         return keys
 
-    def episode_sources(self, episode_id: int) -> list[dict] | None:
-        """Read ranked proposal references without reinforcement. None means unrecorded."""
+    def _episode_row(self, episode_id, *, include_text=False):
         if type(episode_id) is not int or not 0 < episode_id < 2**63:
             raise ValueError("Provide a local episode ID")
+        columns = "text, meta" if include_text else "meta"
         row = self.db.execute(
-            "SELECT meta FROM nodes WHERE id=? AND kind='episode'", (episode_id,)
+            f"SELECT {columns} FROM nodes WHERE id=? AND kind='episode'", (episode_id,)
         ).fetchone()
         if row is None:
             raise ValueError("Expected an episode in this apartment")
-        return _episode_metadata(row[0], episode_id)[0]
+        return row
+
+    def episode_sources(self, episode_id: int) -> list[dict] | None:
+        """Read ranked proposal references without reinforcement. None means unrecorded."""
+        (raw,) = self._episode_row(episode_id)
+        return _episode_metadata(raw, episode_id)[0]
 
     def read_episode(self, episode_id: int) -> dict:
         """Read a historical decision without ranking it or changing its weight."""
-        sources = self.episode_sources(episode_id)
+        text, raw = self._episode_row(episode_id, include_text=True)
+        sources, _, backend = _episode_metadata(raw, episode_id)
         status = self._episode_status()
-        (text,) = self.db.execute("SELECT text FROM nodes WHERE id=?", (episode_id,)).fetchone()
         return {
             "id": episode_id,
             "text": text,
             "proposal_sources": sources,
+            "proposal_backend": backend,
             "retired": episode_id in status.retired,
             "has_replaced_source": None if sources is None else episode_id in status.dependent,
         }

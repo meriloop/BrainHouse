@@ -351,9 +351,80 @@ def test_reopened_episode_preserves_ranked_local_sources(tmp_path, observed):
         assert east.fact_history(references[0]["id"])[0]["replaced_by"] == replacement
         assert db.execute("SELECT id,energy FROM nodes ORDER BY id").fetchall() == before
         text, meta = db.execute("SELECT text,meta FROM nodes WHERE id=3").fetchone()
-        assert json.loads(meta) == {"proposal_sources": references}
+        assert json.loads(meta) == {
+            "proposal_sources": references,
+            "proposal_backend": "lexical",
+        }
+        assert west.read_episode(1)["proposal_backend"] == "none"
         assert "proposal_sources" not in text and "schedule" not in text + meta
         assert west.episode_sources(result["episodes"]["west"]) == []
+
+
+@pytest.mark.parametrize("mode", ["hashed", "words"])
+def test_backend_recorded_before_observer_lookup_and_preserved_on_restart(tmp_path, mode):
+    house = House(tmp_path)
+
+    def encode(batch):
+        if batch[0] == "pilot":
+            raise RuntimeError("fixture-only")
+        return [[1]] * len(batch)
+
+    def reply(stage, prompt):
+        return stage
+
+    def observe(event):
+        if event["stage"] == "recall":
+            assert "proposal_backend" not in event
+            first.recall("other", reinforce=False)
+            assert first.brain.last_retrieval == "semantic"
+
+    with (
+        Agent(
+            house.apartment("first"), encoder=encode, lexical_mode=mode, respond=reply
+        ) as first,
+        Agent(
+            house.apartment("second"), encoder=lambda batch: [[1]] * len(batch), respond=reply
+        ) as second,
+    ):
+        first.learn("pilot")
+        second.learn("pilot")
+        result = run_council(
+            "pilot",
+            [first, second],
+            arbitrate=reply,
+            observe=observe,
+            recall_policy=RecallPolicy(reinforce_fallback=False),
+        )
+        assert first.brain.last_retrieval == "semantic"
+        assert (
+            "fixture-only"
+            not in first.brain.db.execute("SELECT meta FROM nodes WHERE id=2").fetchone()[0]
+        )
+
+    for name, backend in (
+        ("first", "words-fallback" if mode == "words" else "lexical-fallback"),
+        ("second", "semantic"),
+    ):
+        with Agent(house.apartment(name)) as reader:
+            reader.brain.db.execute("PRAGMA query_only=ON")
+            episode = reader.read_episode(result["episodes"][name])
+            assert episode["proposal_backend"] == backend
+            assert episode["proposal_sources"] == [{"id": 1, "score": 1.0}]
+            assert backend not in episode["text"]
+
+
+def test_unrecorded_or_unknown_backend_is_not_inferred(tmp_path):
+    with Agent(House(tmp_path).apartment("reader")) as reader:
+        for meta in (
+            {},
+            {"proposal_sources": []},
+            {"proposal_backend": "words"},
+            {"proposal_sources": [], "proposal_backend": "fixture-only"},
+            {"proposal_sources": [], "proposal_backend": ["semantic"]},
+        ):
+            key = reader.learn("pilot", "episode", meta=meta)
+            reader.recall("pilot", reinforce=False)
+            assert reader.read_episode(key)["proposal_backend"] is None
 
 
 def test_custom_agent_can_report_full_records_then_reuse_its_buffer(tmp_path):
@@ -384,6 +455,7 @@ def test_custom_agent_can_report_full_records_then_reuse_its_buffer(tmp_path):
         assert "fixture-only" not in json.dumps(events)
         meta = east.brain.db.execute("SELECT meta FROM nodes WHERE id=?", (episode,)).fetchone()
         assert json.loads(meta[0]) == {"proposal_sources": refs}
+        assert east.read_episode(episode)["proposal_backend"] is None
         assert east.episode_sources(episode) == refs
 
 

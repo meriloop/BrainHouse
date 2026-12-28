@@ -199,7 +199,12 @@ def _feedback_control():
                         require_current_sources=True,
                     )
                     return {
-                        "backends": {a.name: a.brain.last_retrieval for a in members},
+                        "backends": {
+                            a.name: a.read_episode(result["episodes"][a.name])[
+                                "proposal_backend"
+                            ]
+                            for a in members
+                        },
                         "decision": result["synthesis"],
                         "sources": {
                             a.name: [

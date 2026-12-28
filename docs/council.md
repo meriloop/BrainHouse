@@ -442,6 +442,20 @@ recorded references returns `None` for the flag. An explicitly empty list
 of sources returns false. These checks describe recorded dependencies only.
 The historical text can contain sensitive material. Keep it local.
 
+Read `history["proposal_backend"]` from the same episode to identify
+the [search mode](storage.md#optional-semantic-search) used for the
+proposal. Built-in lookups store `semantic`, `lexical` or `words`.
+The values `lexical-fallback` and `words-fallback` indicate that the
+encoder failed. The string `"none"` means no search ran, for example
+because the store was empty. A completed search can also return zero hits.
+
+Python `None` means the mode is unknown. This covers older episodes,
+unrecognized labels and custom proposal or recall methods. The council
+captures the label before observers or skills can perform another lookup.
+It stays in local metadata, outside the episode text and live events.
+The label alone cannot tell whether reinforcement was enabled or which
+model was configured.
+
 If a fact has since been corrected, the original ID stays in the list.
 Use `agent.fact_history(hit["id"])` to follow its revisions. Hits can also
 include notes or prior episodes. Retrieval records what was available at
