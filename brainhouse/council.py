@@ -80,17 +80,20 @@ def read_decision_at(
 
 def _covers_receipts(members, task, times):
     """Reject omissions even if only one participant saved the missing round."""
-    expected = {key.bytes for key in times}
+    expected = json.dumps([key.hex.upper() for key in times])
     for _, agent in members:
         db = agent.brain.db
         if db.in_transaction:
             raise RuntimeError("Cannot inspect a round inside an open transaction")
-        for raw, text in db.execute(
-            """SELECT r.round_id, n.text FROM council_rounds AS r
-               LEFT JOIN nodes AS n ON n.id=r.episode_id AND n.kind='episode'"""
+        # Keep known episode bodies in SQLite. Only unlisted receipts
+        # need a task check, including malformed or dangling references.
+        for (text,) in db.execute(
+            """SELECT n.text FROM council_rounds AS r
+               LEFT JOIN nodes AS n ON n.id=r.episode_id AND n.kind='episode'
+               WHERE typeof(r.round_id) != 'blob'
+                  OR hex(r.round_id) NOT IN (SELECT value FROM json_each(?))""",
+            (expected,),
         ):
-            if raw in expected:
-                continue
             try:
                 saved_task = parse_wire_json(text)["task"]
             except (KeyError, TypeError, ValueError, RecursionError):

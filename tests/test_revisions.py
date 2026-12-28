@@ -1589,3 +1589,45 @@ def test_unlisted_receipt_blocks_event_lookup(tmp_path, monkeypatch, extra):
         assert (
             read_decision_at({vote: stamp}, [a, b], expected_task="pilot", cutoff=stamp) is None
         )
+
+
+def test_time_lookup_decodes_only_selected_and_unlisted_episode_text(tmp_path):
+    from uuid import uuid4
+
+    start = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    times = {uuid4(): start + timedelta(hours=i) for i in range(16)}
+    latest = max(times, key=times.get)
+    house = House(tmp_path)
+    decoded = []
+
+    def decode(raw):
+        if raw.startswith(b'{"task":'):
+            decoded.append(json.loads(raw)["task"])
+        return raw.decode()
+
+    with Agent(house.apartment("east")) as a, Agent(house.apartment("west")) as b:
+        for agent in (a, b):
+            fact = agent.learn("pilot")
+            for i, key in enumerate(times):
+                agent.learn(
+                    json.dumps(dict(task="pilot", synthesis=str(i))),
+                    "episode",
+                    round_id=key,
+                    meta={"proposal_sources": [{"id": fact, "score": 1}]},
+                )
+        a.learn(json.dumps(dict(task="other")), "episode", round_id=uuid4())
+        for agent in (a, b):
+            agent.brain.db.text_factory = decode
+
+        assert read_decision_at(times, [a, b], expected_task="pilot", cutoff=times[latest]) == (
+            latest,
+            "15",
+        )
+        assert sorted(decoded) == ["other", "pilot", "pilot"]
+
+        # A dangling receipt must still block the read, even without an episode body.
+        with b.brain.db:
+            b.brain.db.execute("INSERT INTO council_rounds VALUES (?, ?)", (uuid4().bytes, 999))
+        assert (
+            read_decision_at(times, [a, b], expected_task="pilot", cutoff=times[latest]) is None
+        )
