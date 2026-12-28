@@ -760,6 +760,45 @@ share history, and the four-slot setting was selected on related examples.
 See [the paired history questions](storage.md#answering-from-revised-decisions)
 for the cost of reserving four fact slots when two past decisions are needed.
 
+### Asking about a specific past round
+
+Run the separate offline experiment with
+
+```sh
+python -m brainhouse.experiment --round-lookup
+```
+
+This repeats the eight changing-limit sequences with the numeric fact
+policy and adds a round number to each council task. Before each new
+round, the team with the fixed limit searches its local episodes for
+each earlier round and the pending round. The questions never strengthen
+records. Only proposal retrieval differs between the two arms. Both
+arms finished all 64 councils with the correct current count.
+
+The reader extracts the invitation count from the saved decision.
+The scorer checks the local episode ID against a separate record of
+which round saved it. A matching number from the wrong round counts
+as a coincidence. The first-hit baseline takes the highest-ranked
+answer. The four-hit reader checks the requested round label and
+abstains if no label matches. These comparisons change both the
+available depth and how the reader selects an answer.
+
+| Requested round | First hit without reinforcement | First hit with reinforcement | Four hits without | Four hits with |
+| --- | ---: | ---: | ---: | ---: |
+| Previous | 45/56 | 40/56 | 56/56 | 56/56 |
+| Older | 110/168 | 116/168 | 168/168 | 164/168 |
+
+Among older first hits, reinforcement gained 14 supported answers and
+lost eight on the same questions. All four misses at depth four involved
+round five in the increasing sequence with a fixed limit of five. In
+rounds seven and eight the first hit was round six (five invitations)
+instead of round five (four). Swapping team roles reproduced both misses.
+
+For the 64 pending questions in each arm, the first-hit baseline returned
+56 unsupported numbers. The label check abstained on all 64. These are
+historical lookups in a controlled format. They do not verify whether
+a past decision is still valid or predict a language model's behavior.
+
 ## Local model comparison
 
 After configuring a compatible [local provider](studio.md), use

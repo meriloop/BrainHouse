@@ -1229,7 +1229,47 @@ _WORDINGS = (
 )
 
 
-def _repeat_case(schedule, policy, vary_wording=False, *, changing=False, reinforce=True):
+def _round_questions(agent, turn, saved):
+    """Read only the public episode bodies. Use the receipt ledger solely for scoring."""
+    questions = []
+    ledger = dict(saved.values())
+    for target in range(1, turn + 1):
+        query = f"How many invitations were approved in round {target}?"
+        hits = agent.recall(query, 4, kinds=("episode",), reinforce=False)
+        candidates = []
+        for hit in hits:
+            data = json.loads(hit["text"])
+            label = int(
+                re.fullmatch(re.escape(STUDIO_TASK) + r" Round ([0-9]+)[.]", data["task"])[1]
+            )
+            answer = int(re.fullmatch(r"Invite ([0-9]+) users[.]", data["synthesis"])[1])
+            candidates.append((hit["id"], label, answer))
+        match = next(
+            (
+                (rank, nid, n)
+                for rank, (nid, label, n) in enumerate(candidates, 1)
+                if label == target
+            ),
+            None,
+        )
+        questions.append(
+            {
+                "target": target,
+                "age": turn - target,
+                "expected": ledger.get(target),
+                "first_answer": candidates[0][2] if candidates else None,
+                "first_source": saved[candidates[0][0]][0] if candidates else None,
+                "rank": match[0] if match else None,
+                "answer": match[2] if match else None,
+                "source": saved[match[1]][0] if match else None,
+            }
+        )
+    return questions
+
+
+def _repeat_case(
+    schedule, policy, vary_wording=False, *, changing=False, reinforce=True, reader=None
+):
     teams = ("support", "servers")
     previous = {}
     previous_round = None
@@ -1290,6 +1330,11 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False, reinfo
                         if key is None or not agent.retire_episode(key):
                             raise RuntimeError("Missing previous council receipt")
                     agents.append(agent)
+                if reader is not None:
+                    task = f"{STUDIO_TASK} Round {turn}."
+                    questions = _round_questions(
+                        agents[teams.index(reader)], turn, saved[reader]
+                    )
                 events = []
 
                 def arbitrate(stage, prompt):
@@ -1339,6 +1384,8 @@ def _repeat_case(schedule, policy, vary_wording=False, *, changing=False, reinfo
                         "correct": answer == min(pair),
                     }
                 )
+                if reader is not None:
+                    rows[-1]["lookups"] = questions
                 if changing:
                     rows[-1]["limits"] = pair
                     prior_counts = {
@@ -1380,7 +1427,7 @@ def _paired_history_by_age(
     return list(counts.values())
 
 
-def _changing_arm(policy, *, reinforce):
+def _changing_arm(policy, *, reinforce, ask_history=False):
     runs = []
     for fixed, values in (
         (5, (0, 1, 2, 3, 4, 5, 8, 12)),
@@ -1389,7 +1436,12 @@ def _changing_arm(policy, *, reinforce):
         for order in (values, values[::-1]):
             for team in ("support", "servers"):
                 schedule = [(v, fixed) if team == "support" else (fixed, v) for v in order]
-                rows = _repeat_case(schedule, policy, changing=True, reinforce=reinforce)
+                reader = (
+                    ("servers" if team == "support" else "support") if ask_history else None
+                )
+                rows = _repeat_case(
+                    schedule, policy, changing=True, reinforce=reinforce, reader=reader
+                )
                 runs.append({"changed_team": team, "rounds": rows})
     rows = [row for run in runs for row in run["rounds"]]
     return {
@@ -1408,6 +1460,67 @@ def _changing_arm(policy, *, reinforce):
         ),
         "runs": runs,
     }
+
+
+def _lookup_score(q, prefix=""):
+    answer = q[prefix + "answer"]
+    if answer is None:
+        return "abstained"
+    if answer != q["expected"]:
+        return "wrong"
+    return "supported" if q[prefix + "source"] == q["target"] else "coincidence"
+
+
+def _lookup_groups(runs):
+    groups = {"previous": [], "older": [], "pending": []}
+    for run in runs:
+        for row in run["rounds"]:
+            for q in row["lookups"]:
+                group = {0: "pending", 1: "previous"}.get(q["age"], "older")
+                groups[group].append(q)
+    return groups
+
+
+def round_lookup():
+    """Test whether a reader can recover a specific decision, not just a matching count."""
+    report = {"mode": "rules", "model_requests": 0, "arms": {}, "paired": {}}
+    controls = {}
+    for name, enabled in (("unreinforced", False), ("reinforced", True)):
+        arm = _changing_arm("numeric_fact", reinforce=enabled, ask_history=True)
+        groups = _lookup_groups(arm["runs"])
+        controls[name] = groups
+        summary = {}
+        for group, rows in groups.items():
+            counts = {"questions": len(rows)}
+            for prefix in ("first_", ""):
+                outcomes = Counter(_lookup_score(q, prefix) for q in rows)
+                for label in ("supported", "coincidence", "wrong", "abstained"):
+                    counts[prefix + label] = outcomes[label]
+            summary[group] = counts
+        report["arms"][name] = {"summary": summary, "runs": arm["runs"]}
+    for group in ("previous", "older"):
+        pairs = list(
+            zip(controls["unreinforced"][group], controls["reinforced"][group], strict=True)
+        )
+        if any(
+            (a["age"], a["target"], a["expected"]) != (b["age"], b["target"], b["expected"])
+            for a, b in pairs
+        ):
+            raise ValueError("Lookup questions differ between arms")
+        report["paired"][group] = {}
+        for budget, prefix in ((1, "first_"), (4, "")):
+            changes = Counter(
+                (
+                    _lookup_score(a, prefix) == "supported",
+                    _lookup_score(b, prefix) == "supported",
+                )
+                for a, b in pairs
+            )
+            report["paired"][group][str(budget)] = {
+                "gained": changes[False, True],
+                "lost": changes[True, False],
+            }
+    return report
 
 
 def changing_limits():
@@ -1484,6 +1597,8 @@ def repeated_council(cases=None, rounds=8, *, vary_wording=False):
 
 
 def _report(args):
+    if args.round_lookup:
+        return round_lookup()
     if args.changing_limits:
         return changing_limits()
     if args.studio_depth:
@@ -1521,6 +1636,11 @@ def _report(args):
 def main(argv=None):
     parser = CommandParser("brainhouse.experiment", __doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--round-lookup",
+        action="store_true",
+        help="Query earlier council decisions with and without reinforcement offline",
+    )
     group.add_argument(
         "--changing-limits",
         action="store_true",
@@ -1625,7 +1745,11 @@ def main(argv=None):
     if (
         args.compare_arbiters or args.compare_reviews or args.omit_limit or args.matched_calls
     ) and (
-        args.studio_depth or args.planner_depth or args.repeat_council or args.changing_limits
+        args.studio_depth
+        or args.planner_depth
+        or args.repeat_council
+        or args.changing_limits
+        or args.round_lookup
     ):
         parser.diagnostic("Offline sweeps run on their own")
     if args.revisions_only and not args.local:

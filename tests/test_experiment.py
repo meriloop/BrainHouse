@@ -27,6 +27,72 @@ from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import session
 
 
+def test_round_lookup_checks_source_separately_from_value(monkeypatch, capsys):
+    monkeypatch.setattr(PilotModel, "configured", Mock(side_effect=AssertionError))
+    main(["--round-lookup"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["model_requests"] == 0
+    assert report["paired"] == {
+        "previous": {"1": {"gained": 0, "lost": 5}, "4": {"gained": 0, "lost": 0}},
+        "older": {"1": {"gained": 14, "lost": 8}, "4": {"gained": 0, "lost": 4}},
+    }
+    for name, arm in report["arms"].items():
+        enabled = name == "reinforced"
+        for group, n, first, total in (
+            ("previous", 56, 40 if enabled else 45, 56),
+            ("older", 168, 116 if enabled else 110, 164 if enabled else 168),
+            ("pending", 64, 0, 0),
+        ):
+            counts = arm["summary"][group]
+            assert (counts["questions"], counts["first_supported"], counts["supported"]) == (
+                n,
+                first,
+                total,
+            )
+            assert counts["abstained"] == n - total
+            assert counts["coincidence"] == counts["wrong"] == 0
+        assert arm["summary"]["pending"]["first_wrong"] == 56
+        for run in arm["runs"]:
+            answers = {}
+            for row in run["rounds"]:
+                assert row["correct"]
+                assert len(row["lookups"]) == row["round"]
+                for q in row["lookups"]:
+                    assert q["expected"] == answers.get(q["target"])
+                    assert q["age"] == row["round"] - q["target"]
+                    assert q["first_answer"] == answers.get(q["first_source"])
+                    if q["rank"] is None:
+                        assert q["source"] is q["answer"] is None
+                    else:
+                        assert 1 <= q["rank"] <= 4
+                        assert q["target"] == q["source"]
+                        assert q["answer"] == answers[q["target"]]
+                answers[row["round"]] = row["answer"]
+
+
+def test_round_lookup_rejects_a_lucky_count_and_reads_the_actual_episode():
+    from brainhouse.experiment import STUDIO_TASK, _round_questions, _lookup_score
+
+    agent = Mock()
+
+    def hit(nid, label, n):
+        return {
+            "id": nid,
+            "text": json.dumps(
+                {"task": f"{STUDIO_TASK} Round {label}.", "synthesis": f"Invite {n} users."}
+            ),
+        }
+
+    agent.recall.return_value = [hit(10, 1, 5), hit(11, 2, 7)]
+    q = _round_questions(agent, 3, {10: (1, 5), 11: (2, 5)})[1]
+    assert q["expected"] == q["first_answer"] == 5
+    assert _lookup_score(q, "first_") == "coincidence"
+    assert q["answer"] == 7 and _lookup_score(q) == "wrong"
+    assert all(call.kwargs["reinforce"] is False for call in agent.recall.call_args_list)
+    with pytest.raises(SystemExit):
+        main(["--round-lookup", "--local"])
+
+
 def test_changing_limits_separates_history_from_missing_evidence(capsys, monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("offline probe must not configure a provider")
