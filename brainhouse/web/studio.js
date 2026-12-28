@@ -49,7 +49,8 @@ function draw(animate = false) {
     $("details").textContent = "Run a council or open a saved pilot.";
     return;
   }
-  const hits = history.findLast(e => e.stage === "recall" && e.agent === name)?.hits || [];
+  const recall = history.findLast(e => e.stage === "recall" && e.agent === name);
+  const hits = recall?.hits || [];
   const {nodes,edges} = snapshot;
   $("graph").setAttribute("aria-label",name+" memory graph");
   const recalledNow = animate && history.at(-1).stage==="recall" && history.at(-1).agent===name;
@@ -95,8 +96,17 @@ function draw(animate = false) {
     if (chosen) {
       g.setAttribute("aria-describedby","details");
       const title = document.createElement("small");
-      title.textContent = (frames[0].sources[name][selected] || "Council episode") +
-        " · Energy "+node.energy.toFixed(2)+(hit?" · Recalled · Score "+hit.score:"");
+      const source = frames[0].sources[name][selected] || "Council episode";
+      const energy = node.energy.toFixed(2);
+      if (hit) {
+        const initial = frames[0].memory[name].nodes.find(n => n.id === selected);
+        title.textContent = source+" · Energy "+initial.energy.toFixed(2)+" → "+energy;
+        title.append(document.createElement("br"),
+          "Recalled "+(hits.indexOf(hit)+1)+" of "+hits.length+" · Score\u00a0"+hit.score);
+      } else {
+        title.textContent = source+" · Energy "+energy+
+          (recall && node.kind === "fact" ? " · Not recalled" : "");
+      }
       const episode = node.kind === "episode" ? JSON.parse(node.text) : null;
       $("details").replaceChildren(title,document.createElement("br"),episode?.synthesis ?? node.text);
       if (episode) {

@@ -1137,3 +1137,39 @@ def test_ambiguous_provider_choices_never_become_a_vote(endpoint):
         expect(page.locator("#status")).to_have_text("Reconstructed · partial")
         expect(page.locator("#support-vote")).to_have_text("—")
         assert len(endpoint.calls) == 1
+
+
+def test_recall_rank_and_energy_follow_visible_agent_history(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    recording = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", recording)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    details = page.locator("#details small")
+    seek = page.locator("#seek")
+    seek.press("Home")
+    expect(details).to_have_text("Staffing plan · Energy 0.95")
+    seek.press("ArrowRight")
+    expect(details).to_contain_text("Energy 0.95 → 1.05")
+    expect(details).to_contain_text("Recalled 1 of 5 · Score 0.338")
+    page.select_option("#agent", "servers")
+    expect(details).to_have_text("Load test · Energy 0.95")
+    seek.press("ArrowRight")
+    expect(details).to_have_text("Load test · Energy 0.95")
+    seek.press("ArrowRight")
+    page.locator('#graph g[data-id="5"]').click()
+    expect(details).to_contain_text("Energy 0.95 → 1.05")
+    expect(details).to_contain_text("Recalled 5 of 5 · Score 0.152")
+    page.locator('#graph g[data-id="6"]').click()
+    expect(details).to_contain_text("Energy 0.95 · Not recalled")
+    seek.press("ArrowLeft")
+    expect(details).not_to_contain_text("Not recalled")
+    seek.press("End")
+    page.locator('#graph g[data-id="7"]').click()
+    expect(details).to_have_text("Council episode · Energy 1.00")
+    page.click("#run")
+    expect(page.locator("#status")).to_have_text("Complete")
+    page.locator('#graph g[data-id="1"]').click()
+    expect(details).to_contain_text("Energy 0.95 → 1.05")
+    expect(details).to_contain_text("Recalled 1 of 5")

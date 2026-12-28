@@ -76,7 +76,16 @@ focus it with the keyboard to highlight that edge and its destination. Activate
 the button to inspect the other record without changing agents. For example,
 select **#3 Verified** in Support, then **#2 · 0.882** to see the budget.
 The similarity compares two stored texts. The **Score** above it measures
-the selected record against the task during recall and includes its energy.
+the selected record against the task during recall and includes its energy
+before reinforcement.
+
+For example, open the recorded pilot and select the Support capacity node.
+**Energy 0.95 → 1.05** compares the initial and displayed snapshots.
+**Recalled 1 of 5** is the position in Support's retrieval results.
+Record #6 stayed at 0.95 and shows **Not recalled**. Move the slider to
+step 2 and switch to Servers. Its recall happens at step 4, so only the
+initial energy is visible until then. The decision node is created after
+the search and has no recall rank.
 
 With the agent selector focused, press **Tab** to visit the graph nodes.
 Press **Space** or **Enter** to inspect a node. **Recalled** beside the
