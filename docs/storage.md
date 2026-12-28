@@ -90,6 +90,10 @@ Inspection can still call the encoder, warm its in-memory cache and change
 `last_retrieval`. Inside a caller's open transaction it uses that snapshot
 without committing it, caching new document vectors or advancing the cursor
 for committed replacements. A rolled-back replacement ID can be reused.
+If a filter or encoder ends the transaction or rolls back to a savepoint
+that changes the candidates, inspection returns no hits. A lookup with
+`require_unique=True` raises `EvidenceUnavailable` instead. Retry against
+the intended snapshot. Keep callbacks free of transaction changes.
 Opening an agent still initializes its SQLite schema.
 
 Set `Agent(home, lexical_floor=0.15)` to require a raw lexical cosine above

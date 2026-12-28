@@ -1098,6 +1098,83 @@ def test_cache_tracks_current_facts_without_losing_history(tmp_path):
         assert len(agent.fact_history(current)) == 33
 
 
+@pytest.mark.parametrize("callback", ["filter", "encoder", "fallback"])
+@pytest.mark.parametrize("savepoint", [False, True])
+@pytest.mark.parametrize("unique", [False, True])
+def test_inspection_drops_rolled_back_draft_before_id_reuse(
+    tmp_path, callback, savepoint, unique
+):
+    home = House(tmp_path).apartment("reader")
+    batches = []
+    pending = True
+
+    def cancel():
+        nonlocal pending
+        pending = False
+        if savepoint:
+            db.execute("ROLLBACK TO draft")
+        else:
+            db.rollback()
+
+    def accept(kind, text):
+        if callback == "filter" and pending:
+            cancel()
+        return True
+
+    def encode(batch):
+        batches.append(batch)
+        if pending:
+            cancel()
+            if callback == "fallback":
+                raise ValueError("encoding failed")
+        return [[1]] * len(batch)
+
+    with Agent(home, encoder=encode) as reader, Agent(home) as peer:
+        fact = reader.learn("pilot initial")
+        db = reader.brain.db
+        db.execute("BEGIN")
+        if savepoint:
+            db.execute("SAVEPOINT draft")
+        draft = reader.brain._insert("pilot draft", "fact", None, replaces=fact)
+
+        def inspect():
+            return reader.recall("pilot", reinforce=False, accept=accept, require_unique=unique)
+
+        if unique:
+            with pytest.raises(EvidenceUnavailable, match="changed"):
+                inspect()
+        else:
+            assert inspect() == []
+        assert db.in_transaction == savepoint
+        assert not reader.brain._index._vectors
+        if callback == "filter":
+            assert not batches
+        db.rollback()
+        current = peer.correct_fact(fact, "pilot final")
+        assert current == draft
+        assert [h["text"] for h in inspect()] == ["pilot final"]
+        assert batches[-1] == ["pilot", "pilot final"]
+        assert set(reader.brain._index._vectors) == {current}
+
+
+def test_rollback_restoring_second_candidate_invalidates_uniqueness(tmp_path):
+    def encode(batch):
+        db.execute("ROLLBACK TO hide")
+        return [[1]] * len(batch)
+
+    with Agent(House(tmp_path).apartment("member"), encoder=encode) as reader:
+        reader.learn("pilot first")
+        second = reader.learn("pilot second")
+        db = reader.brain.db
+        db.execute("SAVEPOINT hide")
+        db.execute("DELETE FROM nodes WHERE id=?", (second,))
+        with pytest.raises(EvidenceUnavailable, match="changed"):
+            reader.recall("pilot", reinforce=False, require_unique=True)
+        assert db.in_transaction
+        assert db.execute("SELECT COUNT(*) FROM nodes").fetchone() == (2,)
+        db.rollback()
+
+
 def test_rolled_back_replacement_cannot_hide_a_committed_revision(tmp_path):
     home = House(tmp_path).apartment("planner")
     with Agent(home, encoder=lambda batch: [[1]] * len(batch)) as reader, Agent(home) as writer:

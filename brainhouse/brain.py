@@ -663,17 +663,33 @@ class Brain:
         if kinds:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
+        private = self.db.in_transaction
         version = self._memory_version()
         cursors = (
             (self._revision_cursor, self._retirement_cursor)
             if self._index is not None
             else None
         )
-        rows = self.db.execute(sql + " ORDER BY id", args).fetchall()
-        check_episodes = any(row[1] == "episode" for row in rows)
-        if check_episodes:
-            outdated = self._outdated_episodes()
-            rows = [row for row in rows if row[0] not in outdated]
+
+        def candidates():
+            records = self.db.execute(sql + " ORDER BY id", args).fetchall()
+            if any(row[1] == "episode" for row in records):
+                outdated = self._outdated_episodes()
+                records = [row for row in records if row[0] not in outdated]
+            return records
+
+        snapshot = candidates()
+
+        def lost_snapshot():
+            # ROLLBACK TO can remove private rows without changing either
+            # SQLite counter or closing the caller's transaction.
+            if not private or (self.db.in_transaction and candidates() == snapshot):
+                return False
+            if require_unique:
+                raise EvidenceUnavailable("Memory changed during lookup")
+            return True
+
+        rows = snapshot
         if accept is not None:
             # Apply trusted constraints before encoding, slot allocation or writes.
             eligible = []
@@ -684,6 +700,8 @@ class Brain:
                 if keep:
                     eligible.append(row)
             rows = eligible
+            if lost_snapshot():
+                return []
         if require_unique and len(rows) != 1:
             self._discard_replaced_vectors()
             raise EvidenceUnavailable("Expected exactly one eligible record")
@@ -696,12 +714,14 @@ class Brain:
                 similarities = self._index.similarities(
                     query,
                     [(r[0], r[2]) for r in rows],
-                    cache_updates=not self.db.in_transaction,
+                    cache_updates=not private and not self.db.in_transaction,
                 )
             except Exception:
                 # A failed batch must never mix scores from different spaces.
                 self._index.clear()
                 self.last_retrieval = "lexical-fallback"
+            if lost_snapshot():
+                return []
         else:
             self.last_retrieval = "lexical"
         if similarities is None:
@@ -742,6 +762,7 @@ class Brain:
                         (json.dumps([row[0] for _, row in scored]),),
                     )
                 )
+                check_episodes = any(row[1] == "episode" for _, row in scored)
                 outdated = self._outdated_episodes() if check_episodes else set()
                 scored = [
                     (score, row)
