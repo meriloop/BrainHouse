@@ -1393,6 +1393,79 @@ def _save_reference(agent, key, task, source):
     )
 
 
+@pytest.mark.parametrize("with_history", [False, True])
+@pytest.mark.parametrize("checkpoint", ["recall", "response", "synthesis"])
+def test_guard_rejects_reassigned_round_before_publication(tmp_path, with_history, checkpoint):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    selected, alternate, current = uuid4(), uuid4(), uuid4()
+    events = []
+    calls = []
+
+    def reassign():
+        # Both rounds have identical text, valid sources and the same roster.
+        for member in members:
+            db = member.brain.db
+            with db:
+                db.execute(
+                    "DELETE FROM council_rounds WHERE round_id IN (?,?)",
+                    (selected.bytes, alternate.bytes),
+                )
+                db.executemany(
+                    "INSERT INTO council_rounds(round_id,episode_id) VALUES (?,?)",
+                    [
+                        (alternate.bytes, original[member.name]),
+                        (selected.bytes, other[member.name]),
+                    ],
+                )
+
+    def respond(stage, prompt):
+        calls.append(stage)
+        if (checkpoint == "response" and len(calls) == 1) or (
+            checkpoint == "synthesis" and stage == "synthesize"
+        ):
+            reassign()
+        return "pilot"
+
+    def observe(event):
+        events.append(event)
+        if checkpoint == "recall" and event["stage"] == "recall" and event["agent"] == "east":
+            reassign()
+
+    with (
+        Agent(house.apartment("east"), respond=respond) as east,
+        Agent(house.apartment("west"), respond=respond) as west,
+    ):
+        members = [east, west]
+        original, other = {}, {}
+        for agent in members:
+            fact = agent.learn("pilot")
+            original[agent.name] = _save_reference(agent, selected, "pilot", fact)
+            other[agent.name] = _save_reference(agent, alternate, "pilot", fact)
+        with pytest.raises(StaleProposal):
+            run_council(
+                "pilot",
+                members,
+                arbitrate=respond,
+                round_id=current,
+                recall_policy=RecallPolicy(episode_round=selected, kinds=("episode",)),
+                require_current_sources=True,
+                observe=observe,
+                history_rosters={selected: members, alternate: members}
+                if with_history
+                else None,
+            )
+        assert events[1]["hits"][0]["id"] == original["east"]
+        assert events[-1]["stage"] == ("revise" if checkpoint == "synthesis" else "recall")
+        assert len(calls) == {"recall": 0, "response": 1, "synthesis": 7}[checkpoint]
+        assert all(a.episode_for_round(current) is None for a in members)
+        assert (
+            read_round_decision(alternate, members, expected_task="pilot", verify_history=True)
+            == "pilot decision"
+        )
+
+
 @pytest.mark.parametrize("depth", [1, 8, 32, 64])
 def test_live_history_read_budget(tmp_path, depth):
     from uuid import uuid4

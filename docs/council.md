@@ -611,8 +611,12 @@ through ranked search, use
 This filter runs before the application predicate, encoding and ranking.
 It reserves no slot for an episode. A missing, retired, outdated or
 low-scoring episode can leave only facts. Require both inputs in the
-responder if the task needs them. Use `require_current_sources=True`
-with `history_rosters={key: members}` to check all participants in the
+responder if the task needs them. With `require_current_sources=True`,
+the council checks the round of each reported episode again before
+publishing replies and saving decisions. A reassigned receipt stops
+the council even if the replacement vote has the same public text.
+This check requires Brain storage. Add `history_rosters={key: members}`
+to check all participants in the
 referenced vote. The coordinator must choose the intended key. See the
 [paired vote comparison](storage.md#two-votes-with-the-same-task).
 

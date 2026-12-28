@@ -361,12 +361,20 @@ def run_council(
     ):
         raise TypeError("Checking sources requires recall reports and local source checks")
     proposal_options = {}
+    selected_round = None
     if recall_policy is not None:
         if not isinstance(recall_policy, RecallPolicy):
             raise TypeError("Expected a RecallPolicy")
         if any(not _accepts_keyword(a.propose, "recall_policy") for _, a in members):
             raise TypeError("All agents must support recall_policy")
         proposal_options["recall_policy"] = recall_policy
+        selected_round = recall_policy.episode_round
+        if (
+            require_current_sources
+            and selected_round is not None
+            and any(not isinstance(agent.brain, Brain) for _, agent in members)
+        ):
+            raise TypeError("Checking a selected source round requires Brain storage")
     if round_id is not None:
         for _, agent in members:
             if not _accepts_keyword(agent.learn, "round_id") or not callable(
@@ -401,12 +409,16 @@ def run_council(
                 ids = tuple(ref["id"] for ref in sources[name])
                 if agent.brain.sources_current(ids) is not True:
                     raise StaleProposal("Proposal sources could not be confirmed")
-                if history_rosters is not None:
+                if history_rosters is not None or selected_round is not None:
                     try:
-                        for key in agent.brain._source_rounds(ids):
-                            citations.setdefault(key, set()).add(name)
+                        rounds = agent.brain._source_rounds(ids)
                     except ValueError:
                         raise StaleProposal("Untracked source round") from None
+                    # A different round can have identical text and pass graph verification.
+                    if selected_round is not None and rounds - {selected_round}:
+                        raise StaleProposal("Proposal cites a different round")
+                    for key in rounds:
+                        citations.setdefault(key, set()).add(name)
             if (
                 history_rosters is not None
                 and _verify_graph(
