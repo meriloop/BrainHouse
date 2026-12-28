@@ -130,7 +130,7 @@ Before confirming a save, Studio reads both episodes back from SQLite and
 compares the record IDs, order and scores with each agent's original recall.
 It also checks each saved task, received review, revision and shared
 decision against the discussion before sending the final graph. If a
-record differs or its source references are invalid, Studio reports
+record differs, has been retired or has invalid source references, Studio reports
 **Source mismatch** and withholds the save event. Export keeps the public
 events through the decision. The warning itself stays out of the recording.
 

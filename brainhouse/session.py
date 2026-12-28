@@ -219,6 +219,8 @@ def session(
                         content = parse_wire_json(episodes[0]["text"])
                     except (TypeError, ValueError, RecursionError):
                         raise SourceMismatch("Invalid saved episode") from None
+                    if not agent.brain.sources_current((key,)):
+                        raise SourceMismatch("Saved episode is no longer current")
                     if stored != recalled[name]:
                         raise SourceMismatch("Saved sources differ from proposal recall")
                     if content != {

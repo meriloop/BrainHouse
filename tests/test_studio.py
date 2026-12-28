@@ -192,6 +192,59 @@ def test_unconfirmed_save_on_changed_episode(monkeypatch, team, field):
     assert "discard-me" not in json.dumps(frames) + str(exc.value)
 
 
+@pytest.mark.parametrize("damage", ["private_metadata", "unbound_receipt", "retired"])
+def test_studio_only_confirms_current_records_and_keeps_metadata_private(monkeypatch, damage):
+    from uuid import uuid4
+
+    marker = uuid4()
+    learn = Agent.learn
+    baseline = []
+    session(12, 25, baseline.append)
+
+    def altered(agent, text, kind="fact", *, meta=None):
+        if kind == "episode":
+            meta["internal_note"] = marker.hex
+            if damage == "unbound_receipt":
+                meta["selected_receipt"] = [meta["proposal_sources"][0]["id"], marker.hex]
+        nid = learn(agent, text, kind, meta=meta)
+        if kind == "episode" and damage == "retired":
+            agent.retire_episode(nid)
+        return nid
+
+    monkeypatch.setattr(Agent, "learn", altered)
+    frames = []
+    if damage == "private_metadata":
+        session(12, 25, frames.append)
+        assert frames == baseline
+    else:
+        with pytest.raises(SourceMismatch) as exc:
+            session(12, 25, frames.append)
+        assert marker.hex not in str(exc.value)
+        assert frames == baseline[:-1]
+    assert marker.hex not in json.dumps(frames)
+
+    # The browser reopens a partial file by requesting only its public prefix.
+    with Studio(0, interval=0) as server:
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        conn = HTTPConnection(server.host, timeout=3)
+        try:
+            payload = json.dumps(dict(support=12, servers=25, length=len(frames)))
+            conn.request(
+                "POST",
+                "/reference",
+                payload,
+                {"Content-Type": "application/json", "Origin": "http://" + server.host},
+            )
+            response = conn.getresponse()
+            assert response.status == 200
+            assert json.loads(response.read()) == json.loads(json.dumps(frames))
+        finally:
+            conn.close()
+            server.shutdown()
+            thread.join()
+
+
 def test_studio_loopback():
     with Studio(0, interval=0) as server:
         thread = Thread(target=server.serve_forever, args=(0.01,))
