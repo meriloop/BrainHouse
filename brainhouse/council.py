@@ -53,9 +53,11 @@ def read_round_decision(
     *,
     expected_task: str,
     verify_history: bool = False,
+    unique_fact: Callable[[str, str], bool] | None = None,
     history_rosters: Mapping[UUID, list[Agent]] | None = None,
 ) -> str | None:
     """Verify cited rounds with a fixed roster or explicit earlier participant lists."""
+    _check_fact_filter(unique_fact)
     if type(verify_history) is not bool:
         raise TypeError("verify_history must be a boolean")
     if history_rosters is not None:
@@ -66,7 +68,12 @@ def read_round_decision(
                 "Use history_rosters only for earlier rounds with verify_history=True"
             )
     return _read_verified(
-        round_id, agents, expected_task, verify_history, history_rosters=history_rosters
+        round_id,
+        agents,
+        expected_task,
+        verify_history,
+        history_rosters=history_rosters,
+        unique_fact=unique_fact,
     )
 
 
@@ -82,8 +89,10 @@ def read_decision_at(
     *,
     expected_task: str,
     cutoff: datetime,
+    unique_fact: Callable[[str, str], bool] | None = None,
 ) -> tuple[UUID, str] | None:
     """Read the latest currently supported decision in one task's event timeline."""
+    _check_fact_filter(unique_fact)
     limit = _utc(cutoff)
     times = {}
     for key, stamp in timeline.items():
@@ -96,7 +105,9 @@ def read_decision_at(
     if len(matches) != 1:
         return None
     selected = matches[0]
-    decision = _read_verified(selected, agents, expected_task, True, times)
+    decision = _read_verified(
+        selected, agents, expected_task, True, times, unique_fact=unique_fact
+    )
     return (selected, decision) if decision is not None else None
 
 
@@ -137,8 +148,37 @@ def _track_roster(roster, tracked, before):
     return members
 
 
+def _check_fact_filter(predicate):
+    if predicate is not None and not callable(predicate):
+        raise TypeError("unique_fact must be callable")
+
+
+def _sole_fact(agent, episode_id, predicate):
+    """Confirm the cited ID still uniquely satisfies the caller's fact constraint."""
+    refs = agent.episode_sources(episode_id)
+    if not refs or len(refs) != 1:
+        return False
+    found = False
+    for key, kind, text in agent.brain._candidate_rows(("fact",), None, identities_only=True):
+        match = predicate(kind, text)
+        if type(match) is not bool:
+            raise TypeError("unique_fact must return a boolean")
+        if match:
+            if key != refs[0]["id"]:
+                return False
+            found = True
+    return found
+
+
 def _read_verified(
-    round_id, agents, expected_task, verify_history, times=None, *, history_rosters=None
+    round_id,
+    agents,
+    expected_task,
+    verify_history,
+    times=None,
+    *,
+    history_rosters=None,
+    unique_fact=None,
 ):
     task = _plain_text(expected_task, "expected task")
     members = _members(agents)
@@ -155,6 +195,7 @@ def _read_verified(
         task=task,
         verify_history=verify_history,
         times=times,
+        unique_fact=unique_fact,
     )
     return None if verified is None else verified[round_id]
 
@@ -170,6 +211,7 @@ def _verify_graph(
     verify_history=True,
     times=None,
     history_cache=None,
+    unique_fact=None,
 ):
     """Validate one saved decision or all recalled rounds under one version check."""
     pending = set(citations)
@@ -210,6 +252,11 @@ def _verify_graph(
                 return None
             if key == selected:
                 if saved_task != task:
+                    return None
+                if unique_fact is not None and not all(
+                    _sole_fact(agent, report["participants"][name]["episode"], unique_fact)
+                    for name, agent in roster
+                ):
                     return None
                 decisions[key] = synthesis
             if times is not None and saved_task != task:

@@ -2337,6 +2337,123 @@ def test_current_unique_insert(tmp_path, stage):
             ).fetchone()
 
 
+@pytest.mark.parametrize("kinds", [("note",), ("fact", "note")])
+def test_unique_fact_citation_scope(tmp_path, kinds):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    key = uuid4()
+
+    def reply(stage, prompt):
+        return "confirmed"
+
+    with (
+        Agent(house.apartment("east"), respond=reply) as a,
+        Agent(house.apartment("west"), respond=reply) as b,
+    ):
+        for agent in (a, b):
+            agent.learn("Capacity")
+            agent.learn("Capacity", "note")
+        run_council(
+            "Capacity",
+            [a, b],
+            arbitrate=reply,
+            round_id=key,
+            recall_policy=RecallPolicy(kinds=kinds),
+        )
+        for agent in (a, b):
+            assert len(agent.episode_sources(agent.episode_for_round(key))) == len(kinds)
+        assert read_round_decision(key, [a, b], expected_task="Capacity") == "confirmed"
+        assert (
+            read_round_decision(
+                key, [a, b], expected_task="Capacity", unique_fact=lambda kind, text: True
+            )
+            is None
+        )
+
+
+@pytest.mark.parametrize("extra", [4, 12])
+def test_unique_fact_after_restart(tmp_path, extra):
+    from uuid import uuid4
+    from brainhouse.pilot import Reviewer, decide
+
+    house = House(tmp_path)
+    key = uuid4()
+    task = "Pilot capacity"
+    stamp = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+    def capacity(kind, text):
+        assert kind == "fact"
+        return text.startswith("Pilot capacity: ")
+
+    policy = RecallPolicy(kinds=("fact",), require_unique=True, accept=capacity)
+    with (
+        Agent(house.apartment("east"), respond=Reviewer()) as a,
+        Agent(house.apartment("west"), respond=Reviewer()) as b,
+    ):
+        a.learn("Pilot capacity: 12")
+        b.learn("Pilot capacity: 25")
+        run_council(
+            task,
+            [a, b],
+            arbitrate=decide,
+            round_id=key,
+            recall_policy=policy,
+            require_current_sources=True,
+        )
+
+    with (
+        Agent(house.apartment("east")) as a,
+        Agent(house.apartment("west")) as b,
+        Agent(house.apartment("east")) as writer,
+    ):
+        for agent in (a, b):
+            agent.brain.db.execute("PRAGMA query_only=ON")
+        writer.learn("Pilot budget: 9")
+        writer.learn("Pilot capacity: 8", "note")
+
+        def read(predicate):
+            return read_round_decision(
+                key, [a, b], expected_task=task, verify_history=True, unique_fact=predicate
+            )
+
+        def at():
+            return read_decision_at(
+                {key: stamp},
+                [a, b],
+                expected_task=task,
+                cutoff=stamp,
+                unique_fact=policy.accept,
+            )
+
+        original = "Invite 12 users."
+        assert read(capacity) == original
+        assert at() == (key, original)
+        assert read(lambda kind, text: False) is None
+        assert read(lambda kind, text: text.startswith("Pilot budget:")) is None
+        with pytest.raises(TypeError, match="unique_fact"):
+            read(lambda kind, text: 1)
+        with pytest.raises(TypeError, match="unique_fact"):
+            read(False)
+        with pytest.raises(TypeError, match="unique_fact"):
+            read_decision_at({}, [a, b], expected_task=task, cutoff=stamp, unique_fact=True)
+        other = writer.learn(f"Pilot capacity: {extra}")
+        assert read(None) == original
+        assert read(capacity) is None
+        assert at() is None
+        writer.correct_fact(other, "Pilot budget: 11")
+        assert read(capacity) == original
+        assert at() == (key, original)
+
+        def concurrent(kind, text):
+            if text == "Pilot capacity: 25":
+                writer.learn("Pilot capacity: 3")
+            return capacity(kind, text)
+
+        assert read(concurrent) is None
+        assert read(capacity) is None
+
+
 def test_current_unique_partial_save(tmp_path):
     from brainhouse.pilot import Reviewer, decide
 

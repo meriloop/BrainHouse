@@ -730,6 +730,22 @@ with TemporaryDirectory() as root:
         assert read_decision_at(events, members, expected_task=task, cutoff=when) == (
             key, "Invite 12 users."
         )
+        # A new limit does not replace the cited record.
+        def capacity(kind, text):
+            return text.startswith("Pilot capacity: ")
+
+        assert read_round_decision(
+            key, members, expected_task=task, unique_fact=capacity
+        ) == "Invite 12 users."
+        extra = support.learn("Pilot capacity: 4")
+        assert read_round_decision(key, members, expected_task=task) == "Invite 12 users."
+        assert read_round_decision(
+            key, members, expected_task=task, unique_fact=capacity
+        ) is None
+        assert read_decision_at(
+            events, members, expected_task=task, cutoff=when, unique_fact=capacity
+        ) is None
+        support.correct_fact(extra, "Pilot budget: 4")
         support.correct_fact(fact, "Pilot capacity: 3")
         assert read_round_decision(key, members, expected_task=task) is None
         assert read_decision_at(events, members, expected_task=task, cutoff=when) is None
@@ -765,6 +781,24 @@ The reader compares SQLite change counters on each connection before and
 after inspecting the copies. A detected write, even to an unrelated record,
 can cause a conservative refusal. The check gives no lock across stores.
 Serialize decisions with writes if the result must remain valid during use.
+
+### Recheck a single fact before acting
+
+By default, `current` describes the cited records. A second reading added
+without replacing the first leaves that status unchanged. To require one
+matching fact per participant **now**, pass a trusted, read-only
+`unique_fact(kind, text)` predicate to either decision reader. You can
+reuse `policy.accept` from a facts-only lookup. Supply it again after a
+restart. The database never stores executable filters.
+
+Each participant must have cited exactly one source in the selected
+round. The reader checks active facts against the predicate, which must
+return a boolean. The only matching ID must be the original source.
+Another matching fact, even a duplicate, causes the reader to return
+`None`. Notes and episodes cannot satisfy this check. It does not rank
+alternatives, call a model or infer that different phrases mean the same
+thing. A time cutoff selects the decision, while this extra check always
+uses present evidence.
 
 ### Find the decision at an event time
 
