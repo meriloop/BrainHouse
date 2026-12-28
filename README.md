@@ -42,6 +42,13 @@ python -m brainhouse.retrieval_probe --history
 python -m brainhouse.retrieval_probe --history --words
 ```
 
+From the source directory, trace how the example went from 12 to 14 and preview the [peer review comparison](docs/experiment.md#change-only-the-recommended-number). Both commands run offline. The second prepares eight requests and sends none.
+
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
+python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```
+
 To inspect past decisions, use `agent.recall(query, kinds=("episode",), reinforce=False)`. Omit `kinds` when you also need current facts. Compare both [history searches](docs/storage.md#retrieving-both-sources) above. `--words` uses word frequencies and ignores word order.
 
 Compare `accuracy` with `joint_accuracy`. The second metric counts correct answers only when both current limits reached the planner or the respective council members. The [Studio depth test](docs/experiment.md#studio-retrieval-depth) checks how many search results each agent needs.

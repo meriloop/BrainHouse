@@ -42,6 +42,13 @@ python -m brainhouse.retrieval_probe --history
 python -m brainhouse.retrieval_probe --history --words
 ```
 
+Desde la raíz del proyecto, sigue el cambio de 12 a 14 invitaciones y consulta el [plan para comparar las recomendaciones](docs/experiment.md#change-only-the-recommended-number). Ambos comandos funcionan sin conexión. El segundo prepara ocho solicitudes sin enviarlas.
+
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
+python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```
+
 Para consultar decisiones anteriores, usa `agent.recall(query, kinds=("episode",), reinforce=False)`. Omite `kinds` si también necesitas datos actuales. Compara las dos [búsquedas en el historial](docs/storage.md#retrieving-both-sources) con los comandos anteriores. `--words` usa la frecuencia de las palabras e ignora su orden.
 
 Compara `accuracy` con `joint_accuracy`. La segunda métrica exige un resultado correcto y que los agentes hayan recibido los dos límites vigentes. La [prueba de profundidad](docs/experiment.md#studio-retrieval-depth) muestra cuántos registros necesita leer cada agente en Studio.

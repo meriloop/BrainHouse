@@ -288,6 +288,11 @@ assert "sentence_transformers" not in sys.modules
 """
     run(python, "-I", "-c", check, VERSION, cwd=folder)
     if check_examples:
+        # Supply only the recording from the unpacked release, keeping the
+        # checkout and the unpacked Python sources off the import path.
+        (folder / "docs").mkdir()
+        sample = Path("docs/pilot-over-capacity.json")
+        shutil.copyfile(folder / BASE / sample, folder / sample)
         check_readme_commands(python, folder)
 
 
@@ -350,6 +355,31 @@ def check_readme_commands(python, folder):
             arm["wrong_matches_history"],
         ):
             raise ValueError("Inconsistent changing-limit scores")
+    sample = "docs/pilot-over-capacity.json"
+    replay = report("experiment", "--compare-arbiters", sample)
+    if (
+        replay["model_requests"] != 0
+        or replay["attempts"]
+        or replay["stage_path"]
+        != {"proposal_min": "exact", "revision_min": "over", "decision": "over"}
+        or (replay["expected"], replay["recorded_answer"]) != (12, 14)
+    ):
+        raise ValueError("Unexpected recorded decision")
+    review = report("experiment", "--compare-reviews", sample, "--vary-review")
+    plan = review["plan"]
+    if (
+        review["model_requests"] != 0
+        or review["attempts"]
+        or [item["peer_review"] for item in plan] != [11, 16, 16, 11, 14, 19, 19, 14]
+        or any(
+            len({item["input_chars"] for item in batch}) != 1 for batch in (plan[:4], plan[4:])
+        )
+        or any(
+            review["sensitivity"][actor]["shifted_minus_recorded"] != [None, None]
+            for actor in ("support", "servers")
+        )
+    ):
+        raise ValueError("Unexpected offline review plan")
     if report("retrieval_probe")["baseline"]["scores"]["lexical"]["answerable"] != 6:
         raise ValueError("Unexpected retrieval baseline")
     for flags, backend in (([], "lexical"), (["--words"], "words")):

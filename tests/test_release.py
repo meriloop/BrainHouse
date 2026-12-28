@@ -107,11 +107,31 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
         },
     }
 
+    replay = dict(
+        model_requests=0,
+        attempts=[],
+        expected=12,
+        recorded_answer=14,
+        stage_path=dict(proposal_min="exact", revision_min="over", decision="over"),
+    )
+    review = dict(
+        model_requests=0,
+        attempts=[],
+        plan=[dict(peer_review=n, input_chars=520) for n in (11, 16, 16, 11, 14, 19, 19, 14)],
+        sensitivity={
+            name: dict(shifted_minus_recorded=[None, None]) for name in ("support", "servers")
+        },
+    )
+
     def capture(command, *, cwd, env):
         assert cwd == tmp_path
         assert not any(k.upper() in {"BRAINHOUSE_MODEL", "BRAINHOUSE_ORIGIN"} for k in env)
         assert command[:3] == ["python", "-I", "-m"]
         calls.append(" ".join(command[3:]))
+        if "--compare-arbiters" in command:
+            return json.dumps(replay)
+        if "--compare-reviews" in command:
+            return json.dumps(review)
         if "--changing-limits" in command:
             return json.dumps(changes)
         return json.dumps(
@@ -134,6 +154,17 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
             re.MULTILINE,
         )
         assert sorted(calls) == sorted(commands)
+    for source, key, invalid, reason in (
+        (replay, "recorded_answer", 12, "recorded decision"),
+        (review, "model_requests", 1, "offline review"),
+        (review["plan"][1], "input_chars", 522, "offline review"),
+        (review["sensitivity"]["support"], "shifted_minus_recorded", [0, 0], "offline review"),
+    ):
+        previous = source[key]
+        source[key] = invalid
+        with pytest.raises(ValueError, match=reason):
+            release["check_readme_commands"]("python", tmp_path)
+        source[key] = previous
     short = changes["policies"].pop("short_query")
     with pytest.raises(ValueError, match="changing-limit"):
         release["check_readme_commands"]("python", tmp_path)

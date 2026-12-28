@@ -41,6 +41,13 @@ python -m brainhouse.retrieval_probe --history
 python -m brainhouse.retrieval_probe --history --words
 ```
 
+在项目根目录运行以下命令，查看示例中的邀请人数如何从 12 变为 14，并预览[同伴建议对比方案](docs/experiment.md#change-only-the-recommended-number)。两个命令均离线运行。第二个命令只准备八个请求，不会发送给模型。
+
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
+python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```
+
 用 `agent.recall(query, kinds=("episode",), reinforce=False)` 查看以往的决策。如果还需要当前事实，请省略 `kinds`。用上面的命令比较两种[历史检索方式](docs/storage.md#retrieving-both-sources)。`--words` 按词频检索，忽略词序。
 
 对比 `accuracy` 和 `joint_accuracy`。后者只统计答案正确且智能体已收到两项当前限额的情况。[检索深度测试](docs/experiment.md#studio-retrieval-depth)展示了 Studio 中每个智能体需要读取多少条记录。
