@@ -641,6 +641,44 @@ def test_keyboard_graph_and_three_digit_limits_on_small_screens(studio_page):
         })""")
 
 
+def test_saved_copy_navigation_tracks_visible_receipts(studio_page):
+    from playwright.sync_api import expect
+
+    page = studio_page
+    sample = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    page.set_input_files("#file", sample)
+    expect(page.locator("#status")).to_have_text("Reconstructed")
+    copies = page.locator("#feed .entry:last-child button")
+    expect(copies).to_have_text(["Support copy", "Servers copy"])
+    details = page.locator("#details")
+    for team, peer in (("Support", "Servers"), ("Servers", "Support")):
+        copies.get_by_text(team + " copy", exact=True).press("Enter")
+        expect(page.locator("#agent")).to_have_value(team.lower())
+        expect(page.locator("#graph .chosen")).to_be_focused()
+        expect(details).to_contain_text("Review from " + peer)
+        expect(details).to_contain_text(team + " revision")
+        details.get_by_role("button", name="Compare " + peer + " copy").click()
+        expect(page.locator("#agent")).to_have_value(peer.lower())
+        expect(details).to_contain_text("Review from " + team)
+        expect(page.locator("#graph .trace")).to_have_count(5)
+        details.locator("button").first.click()
+        expect(details).to_contain_text("Recalled 1 of 5")
+        details.get_by_role("button", name="View " + peer + " decision").press("Enter")
+        expect(details).to_contain_text(peer + " revision")
+    page.locator('#graph g[data-id="6"]').click()
+    expect(details).to_contain_text("Not recalled")
+    expect(details.get_by_role("button", name="View Support decision")).to_have_count(0)
+    page.locator("#seek").press("ArrowLeft")
+    expect(page.locator("#feed")).not_to_contain_text("Support copy")
+    page.locator('#graph g[data-id="1"]').click()
+    expect(details.get_by_role("button", name="View Support decision")).to_have_count(0)
+    page.locator("#seek").press("End")
+    expect(copies).to_have_count(2)
+    with page.expect_download() as download:
+        page.click("#save")
+    assert json.loads(download.value.path().read_bytes()) == json.loads(sample.read_bytes())
+
+
 def test_pilot_round_trip(studio_page):
     from playwright.sync_api import expect
 
@@ -1131,7 +1169,9 @@ def test_replay_preserves_over_capacity_decision(studio_page):
             f"Review from {peer} · My recommended upper bound is {review}"
         )
         expect(details).to_contain_text(f"{team} revision · My revised position is {revision}")
-        expect(details.locator("button")).to_have_count(5)
+        records = details.get_by_role("group", name="Recalled records in rank order")
+        expect(records.locator("button")).to_have_text(["#1", "#2", "#3", "#4", "#5"])
+        expect(details.get_by_role("button", name=f"Compare {peer} copy")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.locator("#seek").press("ArrowLeft")
     expect(page.locator("#details")).not_to_contain_text("Review from")

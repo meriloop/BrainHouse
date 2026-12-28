@@ -44,12 +44,15 @@ entire recording even if playback is paused.
    Under the council's decision, **Measured limits** links to the two original
    capacity records, even if a model proposed a different number. Editing the
    next run's inputs leaves these links unchanged.
-4. Select the **Decision** node after the final save. It shows the shared
-   decision, the review received from the other agent and the selected
-   agent's own revision. These fields come from the saved episode. Switch
-   agents and select **Decision** again to compare their copies. The numbered
-   buttons revisit the records recalled before the proposal. Retrieval alone does not establish that a record influenced
-   the outcome. The offline rules use the numeric capacity record.
+4. In the **Saved** entry, select **Support copy** or **Servers copy**.
+   This opens that agent's **Decision** node, with the shared decision,
+   the review received from the other agent and the agent's own revision.
+   Select **Compare Servers copy** or **Compare Support copy** to switch
+   directly between them. The numbered buttons open records recalled
+   before the proposal. From a recalled fact, **View Support decision**
+   or **View Servers decision** returns to the corresponding copy.
+   These links appear only after a confirmed save. Retrieval alone cannot
+   establish influence. The offline rules use the numeric capacity record.
 5. Raise Support to 40 and run again. The binding constraint moves to Servers.
    Each run starts from a fresh pair of stores. The delay between events is for reading,
    so the timeline does not measure inference latency.

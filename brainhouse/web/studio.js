@@ -27,7 +27,8 @@ function svg(tag, attrs, parent = $("graph")) {
 function sourceButton(agent, id, label = "#"+id) {
   const button = document.createElement("button");
   button.textContent = label;
-  button.setAttribute("aria-label", label+" · "+agent+" · "+frames[0].sources[agent][id]);
+  const source = frames[0].sources[agent][id];
+  button.setAttribute("aria-label", source ? label+" · "+agent+" · "+source : label+" · Council episode");
   button.onclick = () => {
     $("agent").value = agent;
     selected = id;
@@ -51,6 +52,7 @@ function draw(animate = false) {
   }
   const recall = history.findLast(e => e.stage === "recall" && e.agent === name);
   const hits = recall?.hits || [];
+  const saved = history.at(-1).stage === "saved" ? history.at(-1).episodes : null;
   const {nodes,edges} = snapshot;
   $("graph").setAttribute("aria-label",name+" memory graph");
   const recalledNow = animate && history.at(-1).stage==="recall" && history.at(-1).agent===name;
@@ -123,11 +125,18 @@ function draw(animate = false) {
         }
         savedLine((name === "support" ? "Support" : "Servers")+" revision",episode.my_final);
         const trace = document.createElement("div");
+        trace.setAttribute("role","group");
+        trace.setAttribute("aria-label","Recalled records in rank order");
         trace.append("Dotted · recalled before proposal: ");
         for (const source of hits) {
           trace.append(sourceButton(name,source.id));
         }
         $("details").append(trace);
+        if (saved) {
+          const peer = name === "support" ? "servers" : "support";
+          const label = peer === "servers" ? "Compare Servers copy" : "Compare Support copy";
+          $("details").append(sourceButton(peer,saved[peer],label));
+        }
       } else {
         const links = edges.filter(e => e.src === selected || e.dst === selected)
           .sort((a,b) => b.confidence - a.confidence);
@@ -153,6 +162,10 @@ function draw(animate = false) {
           related.append(button);
         }
         $("details").append(related);
+        if (hit && saved) {
+          const team = name === "support" ? "Support" : "Servers";
+          $("details").append(sourceButton(name,saved[name],"View "+team+" decision"));
+        }
       }
     }
   }
@@ -279,6 +292,11 @@ function render(n) {
       row.append(document.createElement("br"), "Measured limits ",
         sourceButton("support",1,"Support "+limits.support),
         sourceButton("servers",1,"Servers "+limits.servers));
+    }
+    if (e.stage==="saved") {
+      row.append(document.createElement("br"),
+        sourceButton("support",e.episodes.support,"Support copy"),
+        sourceButton("servers",e.episodes.servers,"Servers copy"));
     }
     feed.append(row);
   }
