@@ -330,6 +330,17 @@ def test_matched_calls_use_seven_responses_per_case(capsys):
     assert report["only_vote_correct"] == report["only_council_correct"] == 0
     comparison = report["first_vs_vote"]
     assert comparison["unanimous"] == comparison["unchanged"] == len(CASES)
+    assert report["stage_paths"] == [
+        dict(
+            proposal_min="exact",
+            revision_min="exact",
+            decision="exact",
+            vote="exact",
+            complete_pair=True,
+            both_limits_seen=True,
+            trials=len(CASES),
+        )
+    ]
     assert comparison["first_correct"] == comparison["vote_correct"] == len(CASES)
     assert report["complete_pairs"]["included"] == len(CASES)
     assert report["complete_pairs"]["excluded"] == 0
@@ -520,6 +531,7 @@ def test_vote_threshold_is_fixed_even_when_requests_fail(monkeypatch):
     assert not first["complete"] and second["complete"]
     assert report["win_breakdown"]["vote"]["wrong_number"] == 1
     assert report["win_breakdown"]["council"]["incomplete_pair"] == 1
+    assert report["stage_paths"][0]["vote"] == "missing"
     assert first["vote"]["valid_answers"] == 6
     assert first["vote"]["largest_group"] == first["vote"]["distinct_answers"] == 3
     assert report["first_vs_vote"]["excluded"] == 1
@@ -569,6 +581,16 @@ def test_complete_pairs_keep_splits_but_exclude_short_or_missing_inputs(monkeypa
     assert report["first_vs_vote"]["split_after_wrong"] == 1
     assert short["council"]["model_requests"] == 1 and not short["complete"]
     assert split["vote"]["answer"] is None and split["complete"]
+    failed_path, split_path, partial_path = report["stage_paths"]
+    assert (
+        failed_path["proposal_min"]
+        == failed_path["revision_min"]
+        == failed_path["decision"]
+        == "missing"
+    )
+    assert failed_path["vote"] == "exact" and not failed_path["complete_pair"]
+    assert split_path["vote"] == "split" and split_path["complete_pair"]
+    assert partial_path["vote"] == "exact" and not partial_path["complete_pair"]
     assert report["win_breakdown"]["council"]["split_vote"] == 1
     assert report["win_breakdown"]["vote"]["incomplete_pair"] == 2
     for name, counts in report["win_breakdown"].items():
@@ -610,6 +632,7 @@ def test_paired_controls():
             assert comparison["revision_pairs"] == comparison["paired_decisions"] == len(CASES)
             assert comparison["decision_by_revision"]["agree_correct"]["correct"] == len(CASES)
         else:
+            assert summary["stage_paths"] is None
             assert comparison is None and all(row["positions"] is None for row in rows)
         assert summary["accuracy"] == summary["all_fact_coverage"] == 1
         assert summary["current_coverage"] == 1
@@ -1128,6 +1151,35 @@ def test_ambiguous_or_missing_readings_are_not_guessed(monkeypatch):
         "support: unavailable\nservers: unavailable"
     )
     assert row["answer"] == 8
+
+
+def test_paths_separate_intermediate_regressions_from_unchanged_endpoints():
+    provider = Mock(mode="local")
+    trial = Trial("council-memory", provider)
+    rows = []
+    for replies in (
+        [12, 25, 12, 25, 12, 25, 12],
+        [12, 25, 14, 25, 14, 17, 12],
+        [12, 25, 10, 25, 10, 17, 12],
+        [12, 25, 12, 25, 12, ProviderError("fixture")],
+        [12, 25, 12, 25, 12, 17, ProviderError("fixture")],
+        [12, 25, 12, 25, 12, 12, 12],
+    ):
+        provider.count.side_effect = replies
+        rows.append(trial.run(12, 25))
+    summary = _summary(rows)
+    assert provider.count.call_count == 41
+    assert summary["council_comparison"]["both_correct"] == 4
+    paths = summary["stage_paths"]
+    assert all(p["proposal_min"] == "exact" and p["both_limits_seen"] for p in paths)
+    assert {(p["revision_min"], p["decision"]): p["trials"] for p in paths} == {
+        ("exact", "exact"): 2,
+        ("over", "exact"): 1,
+        ("under", "exact"): 1,
+        ("missing", "missing"): 1,
+        ("exact", "missing"): 1,
+    }
+    assert sum(p["trials"] for p in paths) == len(rows)
 
 
 def test_agreement_is_scored_separately_from_arbitration():

@@ -72,6 +72,24 @@ different comparisons. Both fields are null for a single planner.
   cells sum to `revision_pairs`. Trials missing a revision stay outside
   this table.
 
+Read `stage_paths` to see what happened between the first and last
+numbers on the same trial. Each row groups trials with the same sequence.
+The first two columns use the smaller of **both** speakers' numbers,
+before and after review. The third uses the actual arbiter's answer.
+
+| `proposal_min` | `revision_min` | `decision` | Interpretation |
+| --- | --- | --- | --- |
+| exact | over | exact | The revision minimum exceeded capacity and arbitration restored the target. |
+| exact | under | under | A conservative revision persisted through arbitration. |
+| exact | missing | missing | At least one revision was unavailable. |
+
+Each label compares a number to the smaller measured limit. One speaker
+alone cannot supply a minimum. The counts in `trials` sum to all attempts,
+including interrupted ones. `both_limits_seen` separates trials with both
+current readings from those with missing or conflicting evidence. A save
+failure after the decision leaves the observed number in this comparison.
+A single planner has no review stages and reports null.
+
 Suppose two councils agree on 12 and 14 respectively, with a target of 12
 in both trials. Keeping both answers scores 1/2. Swapping both answers
 also scores 1/2, but now one decision corrects an error and the other
@@ -135,6 +153,15 @@ vote with seven valid replies still counts as a completed attempt. Check
 `included` and `excluded` before interpreting the results. If nothing qualifies,
 the zero counts provide no evidence about relative quality. Each pair has
 a `complete` flag and retains all trials regardless of eligibility.
+
+In `--matched-calls`, each row of `stage_paths` also includes `vote`
+and `complete_pair`. A vote with seven complete trials and no majority
+is `split`. An incomplete vote without an answer is `missing`. A numeric
+majority after a failed request keeps its numeric classification with
+`complete_pair` false. Here `both_limits_seen` refers to the council.
+The two minimums reuse the public replies and require no extra calls.
+Only the final council decision and the planner vote use the full
+seven-call budget when the pair completes.
 
 Unlike the per-trial timer below, `elapsed_ms` includes preparing and closing
 all stores for the method and aggregating its answers.
@@ -854,7 +881,8 @@ null when neither team exceeds its own limit, even if the arbiter later
 does. Compare `proposal_min` (12), `revision_min` (14) and
 `recorded_answer` (14) with `expected` (12). The final
 `recorded_capacity_delta` is +2. These comparisons describe the recorded
-counts. The `attempts` array contains only new arbitration requests.
+counts. The recorded `stage_path` is `exact`, `over`, `over`. The
+`attempts` array contains only new arbitration requests.
 
 The command stops before sending either request if it cannot read the file,
 reconstruct the events, verify the saved proposal sources or clean up the

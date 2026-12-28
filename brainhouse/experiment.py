@@ -336,6 +336,53 @@ class Trial:
         }
 
 
+def _relative_count(count, target):
+    if count is None:
+        return "missing"
+    if count == target:
+        return "exact"
+    return "over" if count > target else "under"
+
+
+def _stage_path(proposals, revisions, answer, target):
+    """Apply the same two-speaker rule before and after review."""
+
+    def minimum(values):
+        if values.keys() != {"support", "servers"}:
+            return None
+        return min(values.values())
+
+    return {
+        "proposal_min": _relative_count(minimum(proposals), target),
+        "revision_min": _relative_count(minimum(revisions), target),
+        "decision": _relative_count(answer, target),
+    }
+
+
+def _stage_paths(rows, pairs=None):
+    """Keep every trial, grouping only identical observed outcomes."""
+    if rows and rows[0]["positions"] is None:
+        return None
+    counts = Counter()
+    for index, row in enumerate(rows):
+        positions = row["positions"]
+        path = _stage_path(
+            positions["propose"], positions["revise"], row["answer"], row["expected"]
+        )
+        path["both_limits_seen"] = row["both_limits_seen"]
+        if pairs is not None:
+            pair = pairs[index]
+            vote = pair["vote"]
+            path["vote"] = (
+                "split"
+                if vote["complete"] and vote["answer"] is None
+                else _relative_count(vote["answer"], row["expected"])
+            )
+            path["complete_pair"] = pair["complete"]
+        counts[tuple(path.items())] += 1
+    return [dict(key, trials=count) for key, count in counts.items()]
+
+
 def _council_comparison(rows):
     """Compare two aggregation rules on the same completed decisions."""
     if rows[0]["positions"] is None:
@@ -386,6 +433,7 @@ def _summary(rows):
     return {
         "trials": len(rows),
         "council_comparison": _council_comparison(rows),
+        "stage_paths": _stage_paths(rows),
         "accuracy": sum(row["correct"] for row in rows) / len(rows),
         "completed_accuracy": sum(row["correct"] and row["error"] is None for row in rows)
         / len(rows),
@@ -636,6 +684,7 @@ def matched_calls(model: PilotModel | None = None, *, reverse_order: bool = Fals
         "summary": summary,
         **_paired_wins(pairs),
         "win_breakdown": _win_breakdown(pairs),
+        "stage_paths": _stage_paths([p["council"]["trials"][0] for p in pairs], pairs),
         "first_vs_vote": _first_vs_vote(pairs),
         "complete_pairs": {
             "included": len(complete),
@@ -953,6 +1002,7 @@ def compare_arbiters(
         "revisions": revisions,
         "revision_min": min(revisions.values()),
         "recorded_answer": trace[-1]["count"],
+        "stage_path": _stage_path(proposals, revisions, trace[-1]["count"], expected),
         "recorded_capacity_delta": trace[-1]["delta"],
         **({"answers_differ": changes} if check_order else {}),
         "expected": expected,

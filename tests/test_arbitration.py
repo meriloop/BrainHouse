@@ -73,6 +73,9 @@ def test_recording_inspection_is_offline(endpoint, monkeypatch):
     assert report["first_team_excess_step"] == 6
     assert report["proposal_min"] == 12
     assert report["revision_min"] == 14
+    assert report["stage_path"] == dict(
+        proposal_min="exact", revision_min="over", decision="over"
+    )
     assert report["recorded_capacity_delta"] == 2
     assert report["recorded_trace"] == [
         dict(step=step, stage=stage, actor=actor, count=count, limit=limit, delta=delta)
