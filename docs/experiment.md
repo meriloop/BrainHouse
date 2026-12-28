@@ -72,6 +72,27 @@ different comparisons. Both fields are null for a single planner.
   cells sum to `revision_pairs`. Trials missing a revision stay outside
   this table.
 
+Use `position_changes` to check whether closer agreement coincided with
+a better estimate. Compare the proposal pair with the revision pair on
+each trial. The gap is the distance between the two speakers. Absolute
+error is the distance between their lower count and the measured target.
+Each can increase, decrease or stay unchanged independently.
+
+| Offline council trials | Gap | Absolute error | Trials |
+| --- | --- | --- | ---: |
+| Different initial limits | decreased | unchanged | 6 |
+| Equal initial limits | unchanged | unchanged | 2 |
+
+In both rule-based arms the lower proposal already matched the target in
+all eight cases. This leaves no room for improvement on that measure.
+The [recorded model example](#agreement-and-accuracy-in-the-recorded-pilot)
+shows a smaller gap with a larger error.
+
+Each group includes zero-based `trial_indices` into the arm's trials.
+Groups with and without both readings stay separate. If either proposal
+or revision is missing, both changes are `missing`. A later arbitration
+failure leaves the comparison intact. A single planner returns `null`.
+
 Read `stage_paths` to see what happened between the first and last
 numbers on the same trial. Each row groups trials with the same sequence.
 The first two columns use the smaller of **both** speakers' numbers,
@@ -154,7 +175,9 @@ vote with seven valid replies still counts as a completed attempt. Check
 the zero counts provide no evidence about relative quality. Each pair has
 a `complete` flag and retains all trials regardless of eligibility.
 
-In `--matched-calls`, each row of `stage_paths` also includes `vote`
+In `--matched-calls`, the top-level `position_changes` describes councils
+only. Its indices refer to `pairs`, including those with incomplete votes.
+Each row of `stage_paths` also includes `vote`
 and `complete_pair`. A vote with seven complete trials and no majority
 is `split`. An incomplete vote without an answer is `missing`. A numeric
 majority after a failed request keeps its numeric classification with
@@ -940,7 +963,7 @@ limits and seven observed numbers. It contains no raw prompts or engine metadata
 This is a single observed failure, separate from the paired rule-based results.
 It does not establish a model error rate or a causal effect of deliberation.
 
-### Did the teams get closer to each other and to the target?
+### Agreement and accuracy in the recorded pilot
 
 Both `--compare-reviews` and `--compare-arbiters` report
 `recorded_positions` from the verified replies. The gap is the absolute

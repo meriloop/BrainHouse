@@ -461,6 +461,22 @@ def test_matched_calls_use_seven_responses_per_case(capsys):
     assert report["only_vote_correct"] == report["only_council_correct"] == 0
     comparison = report["first_vs_vote"]
     assert comparison["unanimous"] == comparison["unchanged"] == len(CASES)
+    assert report["position_changes"] == [
+        dict(
+            gap="decreased",
+            absolute_error="unchanged",
+            both_limits_seen=True,
+            trials=6,
+            trial_indices=[0, 1, 3, 4, 6, 7],
+        ),
+        dict(
+            gap="unchanged",
+            absolute_error="unchanged",
+            both_limits_seen=True,
+            trials=2,
+            trial_indices=[2, 5],
+        ),
+    ]
     assert report["stage_paths"] == [
         dict(
             proposal_min="exact",
@@ -713,6 +729,11 @@ def test_complete_pairs_keep_splits_but_exclude_short_or_missing_inputs(monkeypa
     assert short["council"]["model_requests"] == 1 and not short["complete"]
     assert split["vote"]["answer"] is None and split["complete"]
     failed_path, split_path, partial_path = report["stage_paths"]
+    assert report["position_changes"][0]["gap"] == "missing"
+    assert report["position_changes"][0]["trial_indices"] == [0]
+    assert sorted(
+        i for group in report["position_changes"] for i in group["trial_indices"]
+    ) == [0, 1, 2]
     assert (
         failed_path["proposal_min"]
         == failed_path["revision_min"]
@@ -764,6 +785,7 @@ def test_paired_controls():
             assert comparison["decision_by_revision"]["agree_correct"]["correct"] == len(CASES)
         else:
             assert summary["stage_paths"] is None
+            assert summary["position_changes"] is None
             assert comparison is None and all(row["positions"] is None for row in rows)
         assert summary["accuracy"] == summary["all_fact_coverage"] == 1
         assert summary["current_coverage"] == 1
@@ -1301,6 +1323,17 @@ def test_paths_separate_intermediate_regressions_from_unchanged_endpoints():
     summary = _summary(rows)
     assert provider.count.call_count == 41
     assert summary["council_comparison"]["both_correct"] == 4
+    changes = summary["position_changes"]
+    assert all(
+        row["both_limits_seen"] and row["trials"] == len(row["trial_indices"])
+        for row in changes
+    )
+    assert {(r["gap"], r["absolute_error"]): r["trial_indices"] for r in changes} == {
+        ("unchanged", "unchanged"): [0],
+        ("decreased", "increased"): [1, 2],
+        ("missing", "missing"): [3],
+        ("decreased", "unchanged"): [4, 5],
+    }
     paths = summary["stage_paths"]
     assert all(p["proposal_min"] == "exact" and p["both_limits_seen"] for p in paths)
     assert {(p["revision_min"], p["decision"]): p["trials"] for p in paths} == {
@@ -1311,6 +1344,28 @@ def test_paths_separate_intermediate_regressions_from_unchanged_endpoints():
         ("exact", "missing"): 1,
     }
     assert sum(p["trials"] for p in paths) == len(rows)
+
+
+def test_widening_gap_can_improve_accuracy_and_keeps_evidence_groups_separate(monkeypatch):
+    provider = Mock(mode="local")
+    trial = Trial("council-memory", provider)
+    rows = []
+    for available in (True, False):
+        if not available:
+            monkeypatch.setattr(Agent, "recall", lambda self, query: [])
+        provider.count.side_effect = [7, 7, 4, 10, 4, 10, 4]
+        rows.append(trial.run(4, 10))
+    assert provider.count.call_count == 14
+    assert _summary(rows)["position_changes"] == [
+        dict(
+            gap="increased",
+            absolute_error="decreased",
+            both_limits_seen=seen,
+            trials=1,
+            trial_indices=[index],
+        )
+        for index, seen in enumerate((True, False))
+    ]
 
 
 def test_agreement_is_scored_separately_from_arbitration():

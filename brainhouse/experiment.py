@@ -359,6 +359,56 @@ def _stage_path(proposals, revisions, answer, target):
     }
 
 
+def _position_change(before, after, expected):
+    """Compare disagreement and accuracy only when both pairs are complete."""
+
+    def gap(pair):
+        return abs(pair["support"] - pair["servers"])
+
+    for pair in (before, after):
+        if any(pair.get(team) is None for team in ("support", "servers")):
+            return None
+    old_gap, new_gap = gap(before), gap(after)
+    old_delta = min(before.values()) - expected
+    new_delta = min(after.values()) - expected
+    return {
+        "gap_before": old_gap,
+        "gap_after": new_gap,
+        "gap_change": new_gap - old_gap,
+        "capacity_delta_before": old_delta,
+        "capacity_delta_after": new_delta,
+        "absolute_error_change": abs(new_delta) - abs(old_delta),
+    }
+
+
+def _position_changes(rows):
+    """Classify proposal-to-revision pairs independently of later arbitration."""
+    if rows and rows[0]["positions"] is None:
+        return None
+
+    def direction(delta):
+        return "decreased" if delta < 0 else "increased" if delta > 0 else "unchanged"
+
+    groups = {}
+    for index, row in enumerate(rows):
+        positions = row["positions"]
+        change = _position_change(positions["propose"], positions["revise"], row["expected"])
+        gap = direction(change["gap_change"]) if change else "missing"
+        error = direction(change["absolute_error_change"]) if change else "missing"
+        key = (gap, error, row["both_limits_seen"])
+        groups.setdefault(key, []).append(index)
+    return [
+        dict(
+            gap=gap,
+            absolute_error=error,
+            both_limits_seen=seen,
+            trials=len(indices),
+            trial_indices=indices,
+        )
+        for (gap, error, seen), indices in groups.items()
+    ]
+
+
 def _stage_paths(rows, pairs=None):
     """Keep every trial, grouping only identical observed outcomes."""
     if rows and rows[0]["positions"] is None:
@@ -434,6 +484,7 @@ def _summary(rows):
         "trials": len(rows),
         "council_comparison": _council_comparison(rows),
         "stage_paths": _stage_paths(rows),
+        "position_changes": _position_changes(rows),
         "accuracy": sum(row["correct"] for row in rows) / len(rows),
         "completed_accuracy": sum(row["correct"] and row["error"] is None for row in rows)
         / len(rows),
@@ -663,6 +714,7 @@ def matched_calls(model: PilotModel | None = None, *, reverse_order: bool = Fals
         pair["complete"] = pair["vote"]["complete"] and pair["council"]["complete"]
         pairs.append(pair)
     complete = [p for p in pairs if p["complete"]]
+    council_rows = [p["council"]["trials"][0] for p in pairs]
     summary = {}
     for name in ("vote", "council"):
         runs = [p[name] for p in pairs]
@@ -684,7 +736,8 @@ def matched_calls(model: PilotModel | None = None, *, reverse_order: bool = Fals
         "summary": summary,
         **_paired_wins(pairs),
         "win_breakdown": _win_breakdown(pairs),
-        "stage_paths": _stage_paths([p["council"]["trials"][0] for p in pairs], pairs),
+        "stage_paths": _stage_paths(council_rows, pairs),
+        "position_changes": _position_changes(council_rows),
         "first_vs_vote": _first_vs_vote(pairs),
         "complete_pairs": {
             "included": len(complete),
@@ -1108,28 +1161,6 @@ def _review_sensitivity(plan, attempts):
             "repeat_change": {key: delta((key, 1), (key, 2)) for key in inputs},
         }
     return results
-
-
-def _position_change(before, after, expected):
-    """Compare disagreement and accuracy only when both pairs are complete."""
-
-    def gap(pair):
-        return abs(pair["support"] - pair["servers"])
-
-    for pair in (before, after):
-        if any(pair.get(team) is None for team in ("support", "servers")):
-            return None
-    old_gap, new_gap = gap(before), gap(after)
-    old_delta = min(before.values()) - expected
-    new_delta = min(after.values()) - expected
-    return {
-        "gap_before": old_gap,
-        "gap_after": new_gap,
-        "gap_change": new_gap - old_gap,
-        "capacity_delta_before": old_delta,
-        "capacity_delta_after": new_delta,
-        "absolute_error_change": abs(new_delta) - abs(old_delta),
-    }
 
 
 def _recorded_positions(trace, expected):
