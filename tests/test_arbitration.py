@@ -362,6 +362,42 @@ def test_equivalent_decimal_notation_keeps_source_and_limit_values(tmp_path):
     assert type(report["limits"]["support"]) is int
 
 
+def test_recording_encoding_and_structure_before_temporary_storage(tmp_path, monkeypatch):
+    raw = SAMPLE.read_bytes()
+    file = tmp_path / "recording.json"
+    file.write_bytes(b"\xef\xbb\xbf" + raw)
+    assert compare_arbiters(file) == compare_arbiters(SAMPLE)
+
+    storage = Mock(side_effect=AssertionError)
+    monkeypatch.setattr("brainhouse.session.TemporaryDirectory", storage)
+    frames = json.loads(raw)
+    node = frames[-1]["memory"]["support"]["nodes"][-1]
+    node["text"] = json.dumps(dict(json.loads(node["text"]), selected_receipt="discard-me"))
+    nested = json.dumps(frames).encode()
+    for invalid in (
+        raw.decode().encode("utf-16"),
+        raw.decode().encode("utf-32"),
+        raw.replace(b"Pilot", b"Pi\xfflot", 1),
+        raw.replace(b'"id": 1,', b'"id": 1000,', 1),
+        raw.replace(b'"id": 1,', b'"id": NaN,', 1),
+        raw.replace(b'"id": 1,', b'"id": Infinity,', 1),
+        raw.replace(b'"id": 1,', b'"id": -1,', 1),
+        raw.replace(b'"id": 1,', b'"id": 1.0000000000000001,', 1),
+        raw.replace(b'"seq": 1,', b'"seq": true,', 1),
+        raw.replace(b'"schema": 1', b'"schema": 1, "other": "discard-me"', 1),
+        raw.replace(b'"score":', b'"extra":true,"score":', 1),
+        raw.replace(b'"energy":', b'"internal":true,"energy":', 1),
+        raw.replace(b"I propose ", b"discard-me ", 1),
+        nested,
+    ):
+        assert invalid != raw
+        file.write_bytes(invalid)
+        with pytest.raises(ValueError, match="complete, matching") as error:
+            compare_arbiters(file)
+        assert "discard-me" not in str(error.value)
+    storage.assert_not_called()
+
+
 def test_mismatched_or_incomplete_recordings_make_no_requests(tmp_path):
     raw = SAMPLE.read_bytes()
     frames = json.loads(raw)

@@ -640,7 +640,8 @@ $("file").onchange = async () => {
   try {
     if (file.size > 262144) throw Error();
     failure = "Choose valid JSON with no duplicate field names.";
-    const log = parseRecording(await file.text());
+    const bytes = await file.arrayBuffer();
+    const log = parseRecording(new TextDecoder("utf-8", {fatal:true}).decode(bytes));
     signal.throwIfAborted();
     failure = "Choose a BrainHouse pilot export using schema 1.";
     if (!Array.isArray(log) || log.length < 1 || log.length > 11 ||

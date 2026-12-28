@@ -10,5 +10,13 @@ def _unique(pairs):
     return fields
 
 
-def parse_wire_json(data: str | bytes, *, parse_float=float):
-    return json.loads(data, object_pairs_hook=_unique, parse_float=parse_float)
+def parse_wire_json(
+    data: str | bytes, *, parse_float=float, parse_int=int, parse_constant=None
+):
+    return json.loads(
+        data,
+        object_pairs_hook=_unique,
+        parse_float=parse_float,
+        parse_int=parse_int,
+        parse_constant=parse_constant,
+    )

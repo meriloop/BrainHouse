@@ -875,9 +875,95 @@ def _recording_number(token: str) -> int | float:
         exact = Decimal(token)
     except InvalidOperation:
         raise ValueError("Invalid recording number") from None
-    if not 0 <= exact <= 999 or Decimal(str(round(float(exact), 4))) != exact:
+    if (
+        not exact.is_finite()
+        or not 0 <= exact <= 999
+        or Decimal(str(round(float(exact), 4))) != exact
+    ):
         raise ValueError("Invalid recording number")
     return int(exact) if exact == exact.to_integral_value() else float(exact)
+
+
+def _recording_json(text):
+    return parse_wire_json(
+        text,
+        parse_float=_recording_number,
+        parse_int=_recording_number,
+        parse_constant=_recording_number,
+    )
+
+
+def _check_recording_fields(log):
+    """Reject non-public fields before constructing a disposable Studio house."""
+
+    def fields(obj, names):
+        if not isinstance(obj, dict) or obj.keys() != set(names.split()):
+            raise ValueError
+
+    def rows(values, names):
+        if not isinstance(values, list):
+            raise ValueError
+        for row in values:
+            fields(row, names)
+            if any(isinstance(value, (dict, list)) for value in row.values()):
+                raise ValueError
+        return values
+
+    stages = (
+        "task recall propose recall propose critique critique revise revise synthesize saved"
+    )
+    extra = {
+        "task": "text schema mode sources limits memory",
+        "recall": "agent hits memory",
+        "propose": "agent text",
+        "critique": "agent target text",
+        "revise": "agent text",
+        "synthesize": "text",
+        "saved": "episodes memory",
+    }
+    if not isinstance(log, list) or len(log) != 11:
+        raise ValueError
+    for seq, (event, stage) in enumerate(zip(log, stages.split(), strict=True), 1):
+        fields(event, "seq stage " + extra[stage])
+        if event["stage"] != stage or type(event["seq"]) is not int or event["seq"] != seq:
+            raise ValueError
+        for label in ("agent", "target", "text"):
+            if label in event and not isinstance(event[label], str):
+                raise ValueError
+        if stage == "task":
+            if type(event["schema"]) is not int or event["schema"] != 1:
+                raise ValueError
+            fields(event["limits"], "support servers")
+            fields(event["sources"], "support servers")
+            for source in event["sources"].values():
+                fields(source, "1 2 3 4 5 6")
+                if not all(isinstance(label, str) for label in source.values()):
+                    raise ValueError
+        elif stage == "recall":
+            rows(event["hits"], "id score")
+        elif stage == "saved":
+            fields(event["episodes"], "support servers")
+            if any(type(n) is not int for n in event["episodes"].values()):
+                raise ValueError
+        if "memory" in event:
+            fields(event["memory"], "support servers")
+            for graph in event["memory"].values():
+                fields(graph, "nodes edges")
+                rows(graph["edges"], "src dst confidence shadow")
+                for node in rows(graph["nodes"], "id kind text energy"):
+                    if node["kind"] == "episode":
+                        content = _recording_json(node["text"])
+                        fields(content, "task my_final critiques_received synthesis")
+                        if not all(
+                            isinstance(content[k], str)
+                            for k in ("task", "my_final", "synthesis")
+                        ):
+                            raise ValueError
+                        reviews = content["critiques_received"]
+                        if not isinstance(reviews, list) or not all(
+                            isinstance(r, str) for r in reviews
+                        ):
+                            raise ValueError
 
 
 class _PromptReplay(RecordedModel):
@@ -904,15 +990,18 @@ def _reconstruct(path: Path):
     try:
         if len(data) > 262144:
             raise ValueError
-        log = parse_wire_json(data, parse_float=_recording_number)
-        if not isinstance(log, list) or len(log) != 11:
-            raise ValueError
+        log = _recording_json(data.decode("utf-8-sig"))
+        _check_recording_fields(log)
         limits = log[0]["limits"]
         support, servers = limits["support"], limits["servers"]
         counts = []
         reply_indices = (2, 4, 5, 6, 7, 8, 9)
         for index in reply_indices:
-            match = re.search(r" ([0-9]{1,3}) (?:invitations|users)\.$", log[index]["text"])
+            match = re.fullmatch(
+                r"(?:I propose |My recommended upper bound is |My revised position is |Invite )"
+                r"([0-9]{1,3}) (?:invitations|users)\.",
+                log[index]["text"],
+            )
             if not match:
                 raise ValueError
             counts.append(int(match[1]))

@@ -170,6 +170,10 @@ arrive. Scroll back to the bottom to follow new entries.
 the slider position. Stopped runs may contain only a prefix.
 
 **Open JSON** accepts schema 1 pilot exports up to and including 256 KiB.
+Studio and the command-line comparison read UTF-8 with or without a byte
+order mark. If an editor saved the file as UTF-16 or UTF-32, save a copy
+as UTF-8 before opening it. The command-line comparison checks the public
+fields and number limits before creating a temporary replay database.
 Before contacting the server, the browser checks the size, schema, stage
 order and field names. It rejects duplicate, missing or extra fields,
 including fields inside graph nodes and the saved episode text. A failed

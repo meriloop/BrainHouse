@@ -776,7 +776,7 @@ def test_import_boundaries_preserve_the_verified_timeline(studio_page):
     equivalent = data.replace(b'"id": 1,', b'"id": 100e-2,', 1)
     equivalent = equivalent.replace(b'"support": 40,', b'"support": 40.0,', 1)
     assert equivalent != data
-    load(equivalent.ljust(limit))
+    load((b"\xef\xbb\xbf" + equivalent).ljust(limit))
     expect(page.locator("#status")).to_have_text("Verified")
     expect(page.locator("#decision")).to_have_text("25")
     assert len(posts) == 1
@@ -786,6 +786,11 @@ def test_import_boundaries_preserve_the_verified_timeline(studio_page):
     assert marker in partial
     for invalid, notice in (
         (data.ljust(limit + 1), "256 KiB"),
+        (data.decode().encode("utf-16"), "valid JSON"),
+        (data.decode().encode("utf-32"), "valid JSON"),
+        (data.replace(b"Pilot", b"Pi\xfflot", 1), "valid JSON"),
+        (data.replace(b'"id": 1,', b'"id": NaN,', 1), "valid JSON"),
+        (data.replace(b'"id": 1,', b'"id": 1000,', 1), "precision"),
         (data.replace(b'"schema": 1', b'"schema": 2', 1), "schema 1"),
         (data.replace(b'"schema": 1', b'"schema": 2, "schema": 1', 1), "duplicate"),
         (data.replace(b'"id": 1', b'"i\\u0064": 9, "id": 1', 1), "duplicate"),
