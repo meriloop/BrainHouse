@@ -265,6 +265,10 @@ def test_recording_inspection_is_offline(endpoint, monkeypatch):
     assert report["attempts"] == [] and report["model_requests"] == 0
     assert report["expected"] == 12 and report["recorded_answer"] == 14
     assert report["measurements"] == report["limits"] == {"support": 12, "servers": 25}
+    assert report["recorded_arbiter_measurements"] is None
+    assert [row["measurements"] for row in report["plan"]] == [{}, report["limits"]]
+    assert [row["first_revision"] for row in report["plan"]] == ["support", "support"]
+    assert report["plan"][0]["input_chars"] < report["plan"][1]["input_chars"]
     assert report["revisions"] == {"support": 14, "servers": 17}
     assert report["first_team_excess_step"] == 6
     assert report["proposal_min"] == 12
@@ -466,6 +470,11 @@ def test_order_check_changes_only_revision_order(endpoint, monkeypatch, capsys, 
     monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
     endpoint.replies = ['{"count":14}', '{"count":12}', '{"count":17}', '{"count":12}']
     flags = ["--measurements-first"] if measured_first else []
+    main(["--compare-arbiters", str(SAMPLE), "--check-order", *flags])
+    offline = json.loads(capsys.readouterr().out)
+    assert offline["answers_differ"] == {"revisions_only": None, "with_measurements": None}
+    assert offline["model_requests"] == 0 and not endpoint.calls and not offline["attempts"]
+    assert offline["recorded_arbiter_measurements"] is None
     main(["--local", "--compare-arbiters", str(SAMPLE), "--check-order", *flags])
     report = json.loads(capsys.readouterr().out)
     assert report["model_requests"] == len(endpoint.calls) == 4
@@ -483,7 +492,20 @@ def test_order_check_changes_only_revision_order(endpoint, monkeypatch, capsys, 
         "support",
     ]
     normalized = []
-    for entry, (_, _, body) in zip(attempts, endpoint.calls, strict=True):
+    assert report["plan"] == offline["plan"]
+    for info, entry, (_, _, body) in zip(
+        offline["plan"], attempts, endpoint.calls, strict=True
+    ):
+        assert (
+            info["input_chars"]
+            == entry["input_chars"]
+            == sum(len(m["content"]) for m in body["messages"])
+        )
+        assert info["first_revision"] == entry["first_revision"]
+        assert info["variant"] == entry["variant"]
+        assert info["measurements"] == (
+            report["limits"] if entry["variant"] == "with_measurements" else {}
+        )
         system, user = body["messages"]
         lines = user["content"].splitlines()
         revisions = json.loads(lines[2])
@@ -529,12 +551,13 @@ def test_order_check_never_scores_a_failed_pair_as_equal(endpoint):
     assert "discard-me" not in str(report)
 
 
-@pytest.mark.parametrize("args", [[], ["--local"], ["--compare-arbiters", str(SAMPLE)]])
-def test_order_check_requires_explicit_local_comparison(args, monkeypatch):
+@pytest.mark.parametrize("args", [[], ["--local"], ["--compare-reviews", str(SAMPLE)]])
+@pytest.mark.parametrize("flag", ["--check-order", "--measurements-first"])
+def test_order_flags_require_arbitration_comparison(args, flag, monkeypatch):
     configured = Mock()
     monkeypatch.setattr(PilotModel, "configured", configured)
     with pytest.raises(SystemExit) as error:
-        main(["--check-order", *args])
+        main([flag, *args])
     assert error.value.code == 2
     configured.assert_not_called()
 

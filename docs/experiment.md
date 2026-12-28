@@ -1080,6 +1080,20 @@ and compares every field before calling a provider. This checks consistency
 with the pilot, without establishing who created the file. Partial recordings
 and offline rule runs cannot be used for this comparison.
 
+The recording stores public replies and limits. Schema 1 does not record
+the original arbiter input, so `recorded_arbiter_measurements` is always
+`null`. For the bundled example, the earlier handoff is known from the
+run history alone. The top-level `measurements` are reconstructed by the
+current Studio code.
+
+Read `plan` before sending requests. Each entry identifies the first
+revision, the measurement lines to include and the total character count
+of both messages. An empty `measurements` object means no measurement
+lines are planned. The same digits may occur in the revised positions.
+For this example, adding the two measurements and the priority instruction
+increases the input from 419 to 497 characters. The report omits the
+prompt text. Character counts do not measure tokens or inference cost.
+
 Use `recorded_trace` to follow the seven replies by Studio step number.
 For proposals, reviews and revisions, `delta` subtracts the **speaker's**
 own measurement, even when the review addresses the other team.
@@ -1126,6 +1140,16 @@ The offline regression test reverses the two speakers for each of the eight
 cases with memory and again with direct context. The proposals, revisions
 and decisions were identical by team in all 16 pairs. The offline arbiter
 takes the minimum, which is insensitive to ordering.
+
+Preview the four inputs offline, including their order.
+
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json --check-order
+```
+
+Add `--measurements-first` to preview the reverse sequence. Both offline
+commands return zero requests, no attempts and `null` for each entry in
+`answers_differ`. Only an explicit `--local` starts the comparison.
 
 For a local model, hold the public discussion fixed and change only the
 presentation of the two revisions to the arbiter. The following command

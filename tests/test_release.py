@@ -143,6 +143,11 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
         attempts=[],
         expected=12,
         recorded_answer=14,
+        recorded_arbiter_measurements=None,
+        plan=[
+            dict(measurements={}, input_chars=419),
+            dict(measurements={"support": 12, "servers": 25}, input_chars=497),
+        ],
         recorded_positions=dict(
             gap_before=8,
             gap_after=3,
@@ -208,6 +213,8 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
             "round lookup verification",
         ),
         (replay, "recorded_answer", 12, "recorded decision"),
+        (replay, "recorded_arbiter_measurements", {}, "recorded decision"),
+        (replay["plan"][0], "measurements", {"support": 12}, "recorded decision"),
         (replay["recorded_positions"], "absolute_error_change", -2, "recorded decision"),
         (review["recorded_positions"], "gap_change", 5, "offline review"),
         (review, "model_requests", 1, "offline review"),

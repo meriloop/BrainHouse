@@ -400,6 +400,10 @@ def check_readme_commands(python, folder):
     if (
         replay["model_requests"] != 0
         or replay["attempts"]
+        or replay["recorded_arbiter_measurements"] is not None
+        or [item["measurements"] for item in replay["plan"]]
+        != [{}, {"support": 12, "servers": 25}]
+        or [item["input_chars"] for item in replay["plan"]] != [419, 497]
         or replay["stage_path"]
         != {"proposal_min": "exact", "revision_min": "over", "decision": "over"}
         or (replay["expected"], replay["recorded_answer"]) != (12, 14)

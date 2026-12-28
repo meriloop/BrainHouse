@@ -1263,7 +1263,19 @@ def _arbitration_plan(replay, measurements_first, check_order):
         text = swapped if reverse else prompt
         if variant == "with_measurements":
             text = decision_prompt(text, replay.measurements)
-        yield variant, "servers" if reverse else "support", text
+        yield (
+            {
+                "variant": variant,
+                "first_revision": "servers" if reverse else "support",
+                "measurements": replay.measurements.copy()
+                if variant == "with_measurements"
+                else {},
+                "input_chars": sum(
+                    len(m["content"]) for m in pilot_messages("synthesize", text)
+                ),
+            },
+            text,
+        )
 
 
 def compare_arbiters(
@@ -1272,8 +1284,8 @@ def compare_arbiters(
     """Compare arbitration prompts using the same verified public revisions."""
     if model is not None and model.mode != "local":
         raise ValueError("Only a local provider can compare arbiters")
-    if type(check_order) is not bool or (check_order and model is None):
-        raise ValueError("Order comparison requires a local provider")
+    if type(check_order) is not bool or type(measurements_first) is not bool:
+        raise TypeError("check_order and measurements_first must be booleans")
     replay, limits, trace = _reconstruct(path)
     proposals = {e["actor"]: e["count"] for e in trace if e["stage"] == "propose"}
     revisions = {e["actor"]: e["count"] for e in trace if e["stage"] == "revise"}
@@ -1282,10 +1294,11 @@ def compare_arbiters(
     )
     expected = min(limits.values())
     attempts = []
-    changes = {}
+    plan = list(_arbitration_plan(replay, measurements_first, check_order))
+    changes = {"revisions_only": None, "with_measurements": None}
     if model is not None:
         recorder = _RecordedModel(model, "arbiter", attempts)
-        for variant, team, prompt in _arbitration_plan(replay, measurements_first, check_order):
+        for info, prompt in plan:
             try:
                 recorder.count("synthesize", prompt)
             except ProviderError:
@@ -1293,10 +1306,11 @@ def compare_arbiters(
             entry = attempts[-1]
             count = entry["count"]
             entry.update(
-                variant=variant, capacity_delta=None if count is None else count - expected
+                variant=info["variant"],
+                capacity_delta=None if count is None else count - expected,
             )
             if check_order:
-                entry["first_revision"] = team
+                entry["first_revision"] = info["first_revision"]
         if check_order:
             for variant in ("revisions_only", "with_measurements"):
                 pair = [e["count"] for e in attempts if e["variant"] == variant]
@@ -1305,6 +1319,9 @@ def compare_arbiters(
         "mode": "local" if model is not None else "offline",
         "limits": limits,
         "measurements": replay.measurements,
+        # Schema 1 stores public replies but no historical arbitration prompt.
+        "recorded_arbiter_measurements": None,
+        "plan": [info for info, _ in plan],
         "recorded_trace": trace,
         "first_team_excess_step": first_excess,
         "proposal_min": min(proposals.values()),
@@ -1910,12 +1927,12 @@ def main(argv=None):
     parser.add_argument(
         "--measurements-first",
         action="store_true",
-        help="Start local arbitration with the measured variant",
+        help="Plan the measured variant first in --compare-arbiters",
     )
     parser.add_argument(
         "--check-order",
         action="store_true",
-        help="Compare both revision orders (four local arbitration requests total)",
+        help="Plan both revision orders (four arbitration requests with --local)",
     )
     parser.add_argument(
         "--vary-wording",
@@ -1939,10 +1956,10 @@ def main(argv=None):
         parser.diagnostic("--without-review-limits requires the paired --local experiment")
     if args.vary_wording and not args.repeat_council:
         parser.diagnostic("--vary-wording requires --repeat-council")
-    if args.check_order and not (args.compare_arbiters and args.local):
-        parser.diagnostic("--check-order requires --local and --compare-arbiters")
-    if args.measurements_first and not (args.compare_arbiters and args.local):
-        parser.diagnostic("--measurements-first requires --local and --compare-arbiters")
+    if args.check_order and not args.compare_arbiters:
+        parser.diagnostic("--check-order requires --compare-arbiters")
+    if args.measurements_first and not args.compare_arbiters:
+        parser.diagnostic("--measurements-first requires --compare-arbiters")
     if (
         args.compare_arbiters or args.compare_reviews or args.omit_limit or args.matched_calls
     ) and (
