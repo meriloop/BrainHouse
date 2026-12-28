@@ -616,8 +616,19 @@ the council checks the round of each reported episode again before
 publishing replies and saving decisions. A reassigned receipt stops
 the council even if the replacement vote has the same public text.
 This check requires Brain storage. Add `history_rosters={key: members}`
-to check all participants in the
-referenced vote. The coordinator must choose the intended key. See the
+to check all participants in the referenced vote.
+
+When a proposal actually recalls the selected episode, the built-in
+council saves its local ID and round key together in private SQLite
+metadata. On reopening a store, a missing or reassigned receipt makes
+the dependent vote and its descendants ineligible for recall. Their
+original text remains available through `read_episode()`. The key stays
+out of the public record, events and prompts. Existing records without
+this metadata keep their original checks. The application cannot recover
+the intended round from identical text or detect coordinated changes to
+both the metadata and the receipt.
+
+The coordinator must choose the intended key. See the
 [paired vote comparison](storage.md#two-votes-with-the-same-task).
 
 ### Read a decision for a known round

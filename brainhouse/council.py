@@ -290,7 +290,7 @@ def _inspect_round(round_id, members, parents=None):
             row["status"] = "no_sources"
         else:
             ids = tuple(ref["id"] for ref in sources)
-            if not agent.brain.sources_current(ids):
+            if episode.get("has_replaced_source") or not agent.brain.sources_current(ids):
                 row["status"] = "outdated"
                 continue
             row["status"] = "current"
@@ -396,6 +396,7 @@ def run_council(
     proposals = {}
     sources = {}
     history_cache = {}
+    selected_receipts = {}
 
     def check_sources():
         # Proposals arrive one at a time. Only previously reported IDs can
@@ -444,6 +445,10 @@ def run_council(
             if not active:
                 raise ValueError("Recall reports must arrive during the proposal")
             refs = proposal_references(hits)
+            if selected_round is not None and isinstance(getattr(agent, "brain", None), Brain):
+                local_id = agent.brain.episode_for_round(selected_round)
+                if any(ref["id"] == local_id for ref in refs):
+                    selected_receipts[name] = (local_id, selected_round.hex)
             sources.setdefault(name, []).extend(refs)
             emit("recall", agent=name, hits=[ref.copy() for ref in refs])
             check_sources()
@@ -528,6 +533,8 @@ def run_council(
         options = {}
         if name in sources and _accepts_keyword(agent.learn, "meta"):
             options["meta"] = {"proposal_sources": [ref.copy() for ref in sources[name]]}
+            if name in selected_receipts:
+                options["meta"]["selected_receipt"] = selected_receipts[name]
         if round_id is not None:
             options["round_id"] = round_id
         saved[name] = agent.learn(text, kind="episode", **options)

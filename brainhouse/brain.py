@@ -166,12 +166,27 @@ def proposal_references(hits: list[dict], *, before: int = 2**63) -> list[dict]:
     return references
 
 
-def _episode_references(raw, episode_id):
+def _episode_metadata(raw, episode_id):
     metadata = parse_wire_json(raw or "{}")
     if not isinstance(metadata, dict):
         raise ValueError("Invalid episode metadata")
     sources = metadata.get("proposal_sources")
-    return None if sources is None else proposal_references(sources, before=episode_id)
+    refs = None if sources is None else proposal_references(sources, before=episode_id)
+    if "selected_receipt" not in metadata:
+        return refs, None
+    receipt = metadata["selected_receipt"]
+    if not isinstance(receipt, list) or len(receipt) != 2:
+        raise ValueError("Invalid selected receipt")
+    nid, token = receipt
+    if (
+        type(nid) is not int
+        or not refs
+        or not any(ref["id"] == nid for ref in refs)
+        or not isinstance(token, str)
+        or not re.fullmatch("[0-9a-f]{32}", token)
+    ):
+        raise ValueError("Invalid selected receipt")
+    return refs, (nid, _round_key(UUID(hex=token)))
 
 
 def _round_key(round_id: UUID) -> bytes:
@@ -358,11 +373,24 @@ class Brain:
         # Only earlier, eligible records can support an episode. This also
         # catches a missing ancestor in a restored store without revision rows.
         available = None
+        receipts = None
         for nid, raw in self.db.execute(
             "SELECT id, meta FROM nodes WHERE kind='episode' ORDER BY id"
         ):
             try:
-                refs = _episode_references(raw, nid)
+                refs, receipt = _episode_metadata(raw, nid)
+                if receipt is not None:
+                    if receipts is None:
+                        receipts = dict(
+                            self.db.execute(
+                                """SELECT r.episode_id, r.round_id FROM council_rounds AS r
+                               JOIN nodes AS n ON n.id=r.episode_id WHERE n.kind='episode'"""
+                            )
+                        )
+                    if receipts.get(receipt[0]) != receipt[1]:
+                        episodes.add(nid)
+                        outdated.add(nid)
+                        continue
                 if not refs:
                     continue
             except (TypeError, ValueError, RecursionError):
@@ -519,7 +547,7 @@ class Brain:
         ).fetchone()
         if row is None:
             raise ValueError("Expected an episode in this apartment")
-        return _episode_references(row[0], episode_id)
+        return _episode_metadata(row[0], episode_id)[0]
 
     def read_episode(self, episode_id: int) -> dict:
         """Read a historical decision without ranking it or changing its weight."""

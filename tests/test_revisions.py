@@ -1466,6 +1466,106 @@ def test_guard_rejects_reassigned_round_before_publication(tmp_path, with_histor
         )
 
 
+def test_pinned_vote_survives_reopen_and_detects_changed_receipt(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    selected, alternate, current, later = (uuid4() for _ in range(4))
+    east, west = house.apartment("east"), house.apartment("west")
+    events, prompts = [], []
+
+    def respond(stage, prompt):
+        prompts.append(prompt)
+        return "pilot"
+
+    with Agent(east, respond=respond) as a, Agent(west, respond=respond) as b:
+        for agent in (a, b):
+            _save_reference(agent, selected, "pilot", agent.learn("pilot"))
+        result = run_council(
+            "pilot",
+            [a, b],
+            arbitrate=respond,
+            observe=events.append,
+            round_id=current,
+            recall_policy=RecallPolicy(episode_round=selected),
+            require_current_sources=True,
+            history_rosters={selected: [a, b]},
+        )
+        for agent in (a, b):
+            _save_reference(agent, later, "pilot", result["episodes"][agent.name])
+    with Agent(east) as a, Agent(west) as b:
+        assert (
+            read_round_decision(current, [a, b], expected_task="pilot", verify_history=True)
+            == "pilot"
+        )
+        for agent in (a, b):
+            with agent.brain.db as db:
+                db.execute(
+                    "UPDATE council_rounds SET round_id=? WHERE round_id=?",
+                    (alternate.bytes, selected.bytes),
+                )
+    with Agent(east) as a, Agent(west) as b:
+        assert (
+            read_round_decision(alternate, [a, b], expected_task="pilot", verify_history=True)
+            == "pilot decision"
+        )
+        for key in (current, later):
+            for strict in (False, True):
+                assert (
+                    read_round_decision(
+                        key, [a, b], expected_task="pilot", verify_history=strict
+                    )
+                    is None
+                )
+            record = a.read_episode(a.episode_for_round(key))
+            assert record["has_replaced_source"]
+            assert record["id"] not in {hit["id"] for hit in a.recall("pilot", reinforce=False)}
+            public = json.dumps([record, inspect_round(key, [a, b]), events, prompts, result])
+            assert selected.hex not in public and str(selected) not in public
+        for agent in (a, b):
+            with agent.brain.db as db:
+                db.execute(
+                    "UPDATE council_rounds SET round_id=? WHERE round_id=?",
+                    (selected.bytes, alternate.bytes),
+                )
+        assert (
+            read_round_decision(later, [a, b], expected_task="pilot", verify_history=True)
+            == "pilot decision"
+        )
+
+
+@pytest.mark.parametrize("damage", ["missing", "wrong_id", "invalid_round", "wrong_type"])
+def test_broken_selected_receipt_does_not_disqualify_independent_facts(tmp_path, damage):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    key = uuid4()
+    with Agent(house.apartment("east")) as agent:
+        fact = agent.learn("pilot")
+        source = _save_reference(agent, key, "pilot", fact)
+        selected = {
+            "missing": [source, key.hex],
+            "wrong_id": [fact, key.hex],
+            "invalid_round": [source, "0" * 32],
+            "wrong_type": None,
+        }[damage]
+        dependent = agent.learn(
+            "pilot decision",
+            "episode",
+            meta={
+                "proposal_sources": [{"id": source, "score": 1}],
+                "selected_receipt": selected,
+            },
+        )
+        if damage == "missing":
+            assert agent.brain.sources_current((dependent,))
+            with agent.brain.db as db:
+                db.execute("DELETE FROM council_rounds WHERE episode_id=?", (source,))
+        assert not agent.brain.sources_current((dependent,))
+        assert agent.brain.sources_current((fact,))
+        assert dependent not in {hit["id"] for hit in agent.recall("pilot", reinforce=False)}
+
+
 @pytest.mark.parametrize("depth", [1, 8, 32, 64])
 def test_live_history_read_budget(tmp_path, depth):
     from uuid import uuid4
