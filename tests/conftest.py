@@ -1,6 +1,7 @@
 """Disposable synthetic HTTP provider shared by protocol and browser checks."""
 
 import json
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
@@ -59,3 +60,39 @@ def endpoint():
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.fixture
+def mistyped_recordings():
+    """One wrong value per otherwise valid recording for both import paths."""
+    raw = (
+        Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
+    ).read_bytes()
+    cases = []
+    for path, value in (
+        ((0, "sources", "support", "1"), 1),
+        ((1, "agent"), False),
+        ((1, "hits", 0, "id"), True),
+        ((1, "hits", 0, "score"), "0.338"),
+        ((3, "memory", "support", "nodes", 0, "id"), 1.5),
+        ((3, "memory", "servers", "nodes", 0, "kind"), 0),
+        ((3, "memory", "servers", "nodes", 0, "text"), False),
+        ((3, "memory", "servers", "nodes", 0, "energy"), None),
+        ((3, "memory", "support", "edges", 0, "shadow"), 1),
+        ((3, "memory", "support", "edges", 0, "confidence"), True),
+        ((3, "memory", "support", "edges", 0, "src"), "1"),
+        ((3, "memory", "support", "edges", 0, "dst"), 2.5),
+        ((5, "target"), 2),
+        ((10, "episodes", "support"), "7"),
+    ):
+        frames = json.loads(raw)
+        target = frames
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = value
+        cases.append(json.dumps(frames).encode())
+    frames = json.loads(raw)
+    node = frames[-1]["memory"]["support"]["nodes"][-1]
+    node["text"] = json.dumps(dict(json.loads(node["text"]), synthesis=False))
+    cases.append(json.dumps(frames).encode())
+    return cases

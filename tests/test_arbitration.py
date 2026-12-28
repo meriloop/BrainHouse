@@ -362,7 +362,9 @@ def test_equivalent_decimal_notation_keeps_source_and_limit_values(tmp_path):
     assert type(report["limits"]["support"]) is int
 
 
-def test_recording_encoding_and_structure_before_temporary_storage(tmp_path, monkeypatch):
+def test_recording_encoding_and_structure_before_temporary_storage(
+    tmp_path, monkeypatch, mistyped_recordings
+):
     raw = SAMPLE.read_bytes()
     file = tmp_path / "recording.json"
     file.write_bytes(b"\xef\xbb\xbf" + raw)
@@ -389,6 +391,7 @@ def test_recording_encoding_and_structure_before_temporary_storage(tmp_path, mon
         raw.replace(b'"energy":', b'"internal":true,"energy":', 1),
         raw.replace(b"I propose ", b"discard-me ", 1),
         nested,
+        *mistyped_recordings,
     ):
         assert invalid != raw
         file.write_bytes(invalid)

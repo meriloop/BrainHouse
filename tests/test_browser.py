@@ -868,7 +868,9 @@ def test_recorded_model_import_without_provider(studio_page):
         )
 
 
-def test_private_recording_fields_are_rejected_before_reconstruction(studio_page):
+def test_private_recording_fields_are_rejected_before_reconstruction(
+    studio_page, mistyped_recordings
+):
     from playwright.sync_api import expect
 
     page = studio_page
@@ -878,6 +880,7 @@ def test_private_recording_fields_are_rejected_before_reconstruction(studio_page
     requests = []
     page.on("request", lambda request: requests.append(request.method))
     marker = "synthetic-private-marker"
+    invalid = list(mistyped_recordings)
     for length, path in (
         (1, (0, "limits")),
         (1, (0, "sources", "servers")),
@@ -899,12 +902,14 @@ def test_private_recording_fields_are_rejected_before_reconstruction(studio_page
             target[field] = json.dumps(episode)
         else:
             target[field]["selected_receipt"] = marker
+        invalid.append(json.dumps(frames).encode())
+    for data in invalid:
         page.set_input_files(
             "#file",
             {
                 "name": "private.json",
                 "mimeType": "application/json",
-                "buffer": json.dumps(frames).encode(),
+                "buffer": data,
             },
         )
         expect(page.locator("#status")).to_have_text("Import failed")

@@ -174,10 +174,11 @@ Studio and the command-line comparison read UTF-8 with or without a byte
 order mark. If an editor saved the file as UTF-16 or UTF-32, save a copy
 as UTF-8 before opening it. The command-line comparison checks the public
 fields and number limits before creating a temporary replay database.
-Before contacting the server, the browser checks the size, schema, stage
-order and field names. It rejects duplicate, missing or extra fields,
-including fields inside graph nodes and the saved episode text. A failed
-import leaves the previous timeline available for playback and export.
+The browser runs the same field checks before contacting the server.
+Both reject duplicate, missing, extra or mistyped fields, including
+fields inside graph nodes and the saved episode text. For example, an
+edge's shadow flag must be a boolean and its endpoints must be integers.
+A failed import leaves the previous timeline available for playback and export.
 
 For an offline run the browser sends the two limits and event count to the
 loopback reference endpoint. For a model run it also

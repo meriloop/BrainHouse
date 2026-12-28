@@ -528,48 +528,51 @@ function parseRecording(text) {
 function checkRecordingFields(log) {
   const stages = ["task","recall","propose","recall","propose","critique","critique",
                   "revise","revise","synthesize","saved"];
+  const string = value => typeof value === "string";
+  const integer = Number.isInteger;
+  const number = Number.isFinite;
+  const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  const list = Array.isArray;
+  const teams = {support:record, servers:record};
+  const pair = {support:integer, servers:integer};
   const fields = {
-    task:["text","schema","mode","sources","limits","memory"],
-    recall:["agent","hits","memory"], propose:["agent","text"],
-    critique:["agent","target","text"], revise:["agent","text"],
-    synthesize:["text"], saved:["episodes","memory"]
+    task:{text:string, schema:integer, mode:string, sources:record, limits:record, memory:record},
+    recall:{agent:string, hits:list, memory:record}, propose:{agent:string, text:string},
+    critique:{agent:string, target:string, text:string}, revise:{agent:string, text:string},
+    synthesize:{text:string}, saved:{episodes:record, memory:record}
   };
-  function check(record, keys, nested = []) {
-    if (!record || typeof record !== "object" || Array.isArray(record) ||
-        Object.keys(record).length !== keys.length ||
-        keys.some(k => !Object.hasOwn(record,k) ||
-          (!nested.includes(k) && typeof record[k] === "object"))) throw Error();
+  function check(value, schema) {
+    if (!record(value) || Object.keys(value).length !== Object.keys(schema).length ||
+        Object.entries(schema).some(([k,valid]) => !Object.hasOwn(value,k) || !valid(value[k]))) throw Error();
   }
-  const teams = ["support","servers"];
   for (const [i,event] of log.entries()) {
     const stage = stages[i];
     if (event?.stage !== stage || event.seq !== i+1) throw Error();
-    check(event,["seq","stage",...fields[stage]],["memory","limits","sources","hits","episodes"]);
+    check(event,{seq:integer, stage:string, ...fields[stage]});
     if (stage === "task") {
-      check(event.limits,teams);
-      check(event.sources,teams,teams);
-      for (const team of teams) check(event.sources[team],["1","2","3","4","5","6"]);
+      check(event.limits,pair);
+      check(event.sources,teams);
+      for (const source of Object.values(event.sources)) {
+        check(source,{1:string,2:string,3:string,4:string,5:string,6:string});
+      }
     }
     if (stage === "recall") {
-      if (!Array.isArray(event.hits)) throw Error();
-      for (const hit of event.hits) check(hit,["id","score"]);
+      for (const hit of event.hits) check(hit,{id:integer, score:number});
     }
-    if (stage === "saved") check(event.episodes,teams);
+    if (stage === "saved") check(event.episodes,pair);
     if (!Object.hasOwn(event,"memory")) continue;
-    check(event.memory,teams,teams);
-    for (const team of teams) {
-      const graph = event.memory[team];
-      check(graph,["nodes","edges"],["nodes","edges"]);
-      if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw Error();
-      for (const edge of graph.edges) check(edge,["src","dst","confidence","shadow"]);
+    check(event.memory,teams);
+    for (const graph of Object.values(event.memory)) {
+      check(graph,{nodes:list, edges:list});
+      for (const edge of graph.edges) {
+        check(edge,{src:integer, dst:integer, confidence:number, shadow:v => typeof v === "boolean"});
+      }
       for (const node of graph.nodes) {
-        check(node,["id","kind","text","energy"]);
+        check(node,{id:integer, kind:string, text:string, energy:number});
         if (node.kind !== "episode") continue;
-        if (typeof node.text !== "string") throw Error();
         const episode = parseRecording(node.text);
-        check(episode,["task","my_final","critiques_received","synthesis"],["critiques_received"]);
-        if (!Array.isArray(episode.critiques_received) ||
-            episode.critiques_received.some(text => typeof text !== "string")) throw Error();
+        check(episode,{task:string, my_final:string, critiques_received:list, synthesis:string});
+        if (!episode.critiques_received.every(string)) throw Error();
       }
     }
   }

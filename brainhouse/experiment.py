@@ -896,73 +896,61 @@ def _recording_json(text):
 def _check_recording_fields(log):
     """Reject non-public fields before constructing a disposable Studio house."""
 
-    def fields(obj, names):
-        if not isinstance(obj, dict) or obj.keys() != set(names.split()):
+    def check(obj, **schema):
+        if not isinstance(obj, dict) or obj.keys() != schema.keys():
             raise ValueError
-
-    def rows(values, names):
-        if not isinstance(values, list):
-            raise ValueError
-        for row in values:
-            fields(row, names)
-            if any(isinstance(value, (dict, list)) for value in row.values()):
+        for name, expected in schema.items():
+            # A JSON boolean is never a measurement or a local ID.
+            allowed = expected if isinstance(expected, tuple) else (expected,)
+            if type(obj[name]) not in allowed:
                 raise ValueError
-        return values
 
-    stages = (
-        "task recall propose recall propose critique critique revise revise synthesize saved"
-    )
-    extra = {
-        "task": "text schema mode sources limits memory",
-        "recall": "agent hits memory",
-        "propose": "agent text",
-        "critique": "agent target text",
-        "revise": "agent text",
-        "synthesize": "text",
-        "saved": "episodes memory",
+    stages = "task recall propose recall propose critique critique revise revise synthesize saved".split()
+    fields = {
+        "task": dict(text=str, schema=int, mode=str, sources=dict, limits=dict, memory=dict),
+        "recall": dict(agent=str, hits=list, memory=dict),
+        "propose": dict(agent=str, text=str),
+        "critique": dict(agent=str, target=str, text=str),
+        "revise": dict(agent=str, text=str),
+        "synthesize": dict(text=str),
+        "saved": dict(episodes=dict, memory=dict),
     }
-    if not isinstance(log, list) or len(log) != 11:
+    if not isinstance(log, list) or len(log) != len(stages):
         raise ValueError
-    for seq, (event, stage) in enumerate(zip(log, stages.split(), strict=True), 1):
-        fields(event, "seq stage " + extra[stage])
-        if event["stage"] != stage or type(event["seq"]) is not int or event["seq"] != seq:
+    for seq, (event, stage) in enumerate(zip(log, stages, strict=True), 1):
+        check(event, seq=int, stage=str, **fields[stage])
+        if event["stage"] != stage or event["seq"] != seq:
             raise ValueError
-        for label in ("agent", "target", "text"):
-            if label in event and not isinstance(event[label], str):
-                raise ValueError
         if stage == "task":
-            if type(event["schema"]) is not int or event["schema"] != 1:
+            if event["schema"] != 1:
                 raise ValueError
-            fields(event["limits"], "support servers")
-            fields(event["sources"], "support servers")
+            check(event["limits"], support=int, servers=int)
+            check(event["sources"], support=dict, servers=dict)
             for source in event["sources"].values():
-                fields(source, "1 2 3 4 5 6")
-                if not all(isinstance(label, str) for label in source.values()):
-                    raise ValueError
+                check(source, **dict.fromkeys("123456", str))
         elif stage == "recall":
-            rows(event["hits"], "id score")
+            for hit in event["hits"]:
+                check(hit, id=int, score=(int, float))
         elif stage == "saved":
-            fields(event["episodes"], "support servers")
-            if any(type(n) is not int for n in event["episodes"].values()):
-                raise ValueError
+            check(event["episodes"], support=int, servers=int)
         if "memory" in event:
-            fields(event["memory"], "support servers")
+            check(event["memory"], support=dict, servers=dict)
             for graph in event["memory"].values():
-                fields(graph, "nodes edges")
-                rows(graph["edges"], "src dst confidence shadow")
-                for node in rows(graph["nodes"], "id kind text energy"):
+                check(graph, nodes=list, edges=list)
+                for edge in graph["edges"]:
+                    check(edge, src=int, dst=int, confidence=(int, float), shadow=bool)
+                for node in graph["nodes"]:
+                    check(node, id=int, kind=str, text=str, energy=(int, float))
                     if node["kind"] == "episode":
                         content = _recording_json(node["text"])
-                        fields(content, "task my_final critiques_received synthesis")
-                        if not all(
-                            isinstance(content[k], str)
-                            for k in ("task", "my_final", "synthesis")
-                        ):
-                            raise ValueError
-                        reviews = content["critiques_received"]
-                        if not isinstance(reviews, list) or not all(
-                            isinstance(r, str) for r in reviews
-                        ):
+                        check(
+                            content,
+                            task=str,
+                            my_final=str,
+                            critiques_received=list,
+                            synthesis=str,
+                        )
+                        if not all(isinstance(r, str) for r in content["critiques_received"]):
                             raise ValueError
 
 
