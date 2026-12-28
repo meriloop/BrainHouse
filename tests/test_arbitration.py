@@ -461,6 +461,8 @@ def test_mismatched_or_incomplete_recordings_make_no_requests(tmp_path):
             compare_arbiters(file, provider)
         with pytest.raises(ValueError, match="complete, matching"):
             compare_arbiters(file, provider, check_order=True)
+        with pytest.raises(ValueError, match="complete, matching"):
+            compare_arbiters(file, provider, check_order=True, repeat_order=True)
     provider.count.assert_not_called()
 
 
@@ -579,3 +581,75 @@ def test_offline_council_is_stable_when_speakers_swap(arm, monkeypatch):
             assert list(swapped["positions"][stage]) == ["servers", "support"]
         assert normal["positions"] == swapped["positions"]
         assert normal["answer"] == swapped["answer"] == min(limits)
+
+
+@pytest.mark.parametrize("measured_first", [False, True])
+def test_order_repeats_match_offline_plan_and_isolate_alternation(
+    endpoint, monkeypatch, capsys, measured_first
+):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    flags = ["--compare-arbiters", str(SAMPLE), "--check-order", "--repeat-order"]
+    if measured_first:
+        flags.append("--measurements-first")
+    main(flags)
+    offline = json.loads(capsys.readouterr().out)
+    assert offline["model_requests"] == 0 and not endpoint.calls and not offline["attempts"]
+    assert len(offline["plan"]) == 8
+    for values in offline["order_sensitivity"].values():
+        assert values["servers_first_minus_support_first"] == [None, None]
+        assert values["repeat_change"] == {"support": None, "servers": None}
+    endpoint.replies = [json.dumps({"count": n}) for n in [14, 17] * 4]
+    main(["--local", *flags])
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"] == offline["plan"]
+    assert report["model_requests"] == len(endpoint.calls) == 8
+    assert "answers_differ" not in report
+    messages = [call[2]["messages"] for call in endpoint.calls]
+    assert messages[:4] == messages[4:][::-1]
+    assert len({json.dumps(m) for m in messages}) == 4
+    for index, (entry, info) in enumerate(zip(report["attempts"], report["plan"], strict=True)):
+        assert info["repeat"] == index // 4 + 1
+        assert all(
+            info[k] == entry[k] for k in ("variant", "first_revision", "repeat", "input_chars")
+        )
+    for variant, values in report["order_sensitivity"].items():
+        delta = 3 if (variant == "with_measurements") == measured_first else -3
+        assert values["servers_first_minus_support_first"] == [0, 0]
+        assert values["repeat_change"] == {"support": delta, "servers": delta}
+    assert endpoint.origin not in str(report) and "invitations" not in str(report)
+
+
+def test_repeated_order_preserves_sign_and_only_omits_incomplete_differences(endpoint):
+    endpoint.replies = ["invalid"] + [
+        json.dumps({"count": n}) for n in (17, 999, 14, 14, 998, 17, 0)
+    ]
+    result = compare_arbiters(
+        SAMPLE,
+        PilotModel("local", endpoint.origin, "fixture"),
+        check_order=True,
+        repeat_order=True,
+    )
+    assert result["model_requests"] == len(endpoint.calls) == 8
+    assert result["attempts"][0]["error"] == "invalid"
+    assert result["order_sensitivity"] == {
+        "revisions_only": dict(
+            servers_first_minus_support_first=[None, 998],
+            repeat_change={"support": None, "servers": -1},
+        ),
+        "with_measurements": dict(
+            servers_first_minus_support_first=[3, 3], repeat_change={"support": 0, "servers": 0}
+        ),
+    }
+
+
+def test_repeat_requires_explicit_order_check(monkeypatch):
+    configured = Mock()
+    monkeypatch.setattr(PilotModel, "configured", configured)
+    with pytest.raises(SystemExit):
+        main(["--local", "--compare-arbiters", str(SAMPLE), "--repeat-order"])
+    configured.assert_not_called()
+    with pytest.raises(ValueError, match="check_order"):
+        compare_arbiters(SAMPLE, repeat_order=True)
+    with pytest.raises(TypeError, match="repeat_order"):
+        compare_arbiters(SAMPLE, check_order=True, repeat_order=1)

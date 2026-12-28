@@ -1140,6 +1140,19 @@ def _vary_review_plan(plan):
     return varied
 
 
+def _repeat_deltas(values, first, second):
+    """Keep subtraction direction fixed even when the second block runs in reverse."""
+
+    def delta(before, after):
+        a, b = values.get(before), values.get(after)
+        return None if a is None or b is None else b - a
+
+    return (
+        [delta((first, i), (second, i)) for i in (1, 2)],
+        {key: delta((key, 1), (key, 2)) for key in (first, second)},
+    )
+
+
 def _review_sensitivity(plan, attempts):
     """Keep within-prompt variation separate from changes between recommendations."""
     results = {}
@@ -1151,14 +1164,11 @@ def _review_sensitivity(plan, attempts):
             (a["variant"], a["repeat"]): a["count"] for a in attempts if a["actor"] == actor
         }
 
-        def delta(before, after):
-            a, b = values.get(before), values.get(after)
-            return None if a is None or b is None else b - a
-
+        shifts, repeats = _repeat_deltas(values, "recorded", "shifted")
         results[actor] = {
             "recommendation_change": inputs["shifted"] - inputs["recorded"],
-            "shifted_minus_recorded": [delta(("recorded", i), ("shifted", i)) for i in (1, 2)],
-            "repeat_change": {key: delta((key, 1), (key, 2)) for key in inputs},
+            "shifted_minus_recorded": shifts,
+            "repeat_change": repeats,
         }
     return results
 
@@ -1278,14 +1288,39 @@ def _arbitration_plan(replay, measurements_first, check_order):
         )
 
 
+def _order_sensitivity(attempts):
+    results = {}
+    for variant in ("revisions_only", "with_measurements"):
+        values = {
+            (a["first_revision"], a["repeat"]): a["count"]
+            for a in attempts
+            if a["variant"] == variant
+        }
+        shifts, repeats = _repeat_deltas(values, "support", "servers")
+        results[variant] = {
+            "servers_first_minus_support_first": shifts,
+            "repeat_change": repeats,
+        }
+    return results
+
+
 def compare_arbiters(
-    path: Path, model: PilotModel | None = None, *, measurements_first=False, check_order=False
+    path: Path,
+    model: PilotModel | None = None,
+    *,
+    measurements_first=False,
+    check_order=False,
+    repeat_order=False,
 ):
     """Compare arbitration prompts using the same verified public revisions."""
     if model is not None and model.mode != "local":
         raise ValueError("Only a local provider can compare arbiters")
     if type(check_order) is not bool or type(measurements_first) is not bool:
         raise TypeError("check_order and measurements_first must be booleans")
+    if type(repeat_order) is not bool:
+        raise TypeError("repeat_order must be a boolean")
+    if repeat_order and not check_order:
+        raise ValueError("repeat_order requires check_order")
     replay, limits, trace = _reconstruct(path)
     proposals = {e["actor"]: e["count"] for e in trace if e["stage"] == "propose"}
     revisions = {e["actor"]: e["count"] for e in trace if e["stage"] == "revise"}
@@ -1295,6 +1330,12 @@ def compare_arbiters(
     expected = min(limits.values())
     attempts = []
     plan = list(_arbitration_plan(replay, measurements_first, check_order))
+    if repeat_order:
+        plan = [
+            (dict(info, repeat=repeat), prompt)
+            for repeat, block in enumerate((plan, plan[::-1]), 1)
+            for info, prompt in block
+        ]
     changes = {"revisions_only": None, "with_measurements": None}
     if model is not None:
         recorder = _RecordedModel(model, "arbiter", attempts)
@@ -1311,7 +1352,9 @@ def compare_arbiters(
             )
             if check_order:
                 entry["first_revision"] = info["first_revision"]
-        if check_order:
+            if repeat_order:
+                entry["repeat"] = info["repeat"]
+        if check_order and not repeat_order:
             for variant in ("revisions_only", "with_measurements"):
                 pair = [e["count"] for e in attempts if e["variant"] == variant]
                 changes[variant] = None if None in pair else pair[0] != pair[1]
@@ -1331,7 +1374,8 @@ def compare_arbiters(
         "recorded_positions": _position_change(proposals, revisions, expected),
         "stage_path": _stage_path(proposals, revisions, trace[-1]["count"], expected),
         "recorded_capacity_delta": trace[-1]["delta"],
-        **({"answers_differ": changes} if check_order else {}),
+        **({"answers_differ": changes} if check_order and not repeat_order else {}),
+        **({"order_sensitivity": _order_sensitivity(attempts)} if repeat_order else {}),
         "expected": expected,
         "model_requests": len(attempts),
         "attempts": attempts,
@@ -1843,6 +1887,7 @@ def _report(args):
             provider,
             measurements_first=args.measurements_first,
             check_order=args.check_order,
+            repeat_order=args.repeat_order,
         )
     return evaluate(
         provider,
@@ -1935,6 +1980,11 @@ def main(argv=None):
         help="Plan both revision orders (four arbitration requests with --local)",
     )
     parser.add_argument(
+        "--repeat-order",
+        action="store_true",
+        help="Repeat --check-order in reverse (eight arbitration requests with --local)",
+    )
+    parser.add_argument(
         "--vary-wording",
         action="store_true",
         help="With --repeat-council, vary decision wording and reserve fact slots",
@@ -1956,6 +2006,8 @@ def main(argv=None):
         parser.diagnostic("--without-review-limits requires the paired --local experiment")
     if args.vary_wording and not args.repeat_council:
         parser.diagnostic("--vary-wording requires --repeat-council")
+    if args.repeat_order and not args.check_order:
+        parser.diagnostic("--repeat-order requires --check-order")
     if args.check_order and not args.compare_arbiters:
         parser.diagnostic("--check-order requires --compare-arbiters")
     if args.measurements_first and not args.compare_arbiters:

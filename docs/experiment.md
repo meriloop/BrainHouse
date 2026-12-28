@@ -1184,6 +1184,37 @@ Equal answers can both be wrong. Compare each `capacity_delta` with zero.
 A difference on one pair could also reflect variation between repeated
 calls. The experiment does not infer a position preference from one run.
 
+### Compare order changes with repeated inputs
+
+Preview both passes together without contacting a provider.
+
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json --check-order --repeat-order
+```
+
+Add `--local` to make **eight requests in total**. The first four follow
+the table above. The next four repeat exactly the same messages in reverse
+sequence. Requests 1 and 8 match, as do 2 and 7, 3 and 6, and 4 and 5.
+With `--measurements-first` the reversed block comes first. Each prompt
+appears once early and once late, on both odd and even calls.
+
+For each information condition, `order_sensitivity` replaces the single
+`answers_differ` comparison with signed differences in invitation counts.
+
+- `servers_first_minus_support_first` gives the difference between orders
+  in each pass. Subtract the Support-first reply even when it comes later.
+- `repeat_change` gives the second reply minus the first for the identical
+  input, grouped by the team listed first. A missing reply leaves only the
+  differences that need it null. Offline all differences are null.
+
+In a test with alternating replies of 14 and 17, the difference between
+orders was zero in both passes. Identical prompts changed by three in
+absolute value. A second fixture always selected the first revised count
+in the measured condition. Its order differences were +3 and +3, with
+zero change on repeats. These are synthetic checks of the calculations.
+Two observations per prompt cannot establish a model preference. The
+middle prompt repeats immediately, while the others have longer gaps.
+
 ## Retrieval results
 
 A separate offline run of the [retrieval probe](storage.md#reproduce-the-retrieval-probe)
