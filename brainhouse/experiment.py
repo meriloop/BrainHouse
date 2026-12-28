@@ -880,6 +880,19 @@ def _recording_number(token: str) -> int | float:
     return int(exact) if exact == exact.to_integral_value() else float(exact)
 
 
+class _PromptReplay(RecordedModel):
+    """Capture only regenerated revision requests, never arbitrary recording text."""
+
+    def __init__(self, mode, counts):
+        super().__init__(mode, counts)
+        self.revision_inputs = []
+
+    def count(self, stage, prompt):
+        if stage == "revise":
+            self.revision_inputs.append(prompt)
+        return super().count(stage, prompt)
+
+
 def _reconstruct(path: Path):
     # Only bounded integers from the file enter reconstruction. No provider
     # calls are possible until every field matches the regenerated session.
@@ -903,7 +916,7 @@ def _reconstruct(path: Path):
             if not match:
                 raise ValueError
             counts.append(int(match[1]))
-        replay = RecordedModel(log[0]["mode"], counts)
+        replay = _PromptReplay(log[0]["mode"], counts)
         events = []
         session(support, servers, events.append, model=replay)
         if not _same_recording(log, json.loads(json.dumps(events))):
@@ -931,6 +944,96 @@ def _reconstruct(path: Path):
             )
         )
     return replay, limits, trace
+
+
+def _review_plan(replay, trace, reverse_order):
+    reviews = {e["actor"]: e["count"] for e in trace if e["stage"] == "critique"}
+    proposals = {e["actor"]: e["count"] for e in trace if e["stage"] == "propose"}
+    variants = ("without_review", "with_review")
+    plan = []
+    for index, (team, peer) in enumerate((("support", "servers"), ("servers", "support"))):
+        prompt = replay.revision_inputs[index]
+        line = f"{peer}: My recommended upper bound is {reviews[peer]} invitations."
+        if not prompt.startswith(f"Team: {team}\n") or prompt.splitlines().count(line) != 1:
+            raise ValueError("Cannot isolate the recorded review")
+        masked = prompt.replace(line + "\n", "", 1)
+        if peer + ":" in masked or "My recommended upper bound" in masked:
+            raise ValueError("Cannot isolate the recorded review")
+        order = variants[::-1] if (index == 1) != reverse_order else variants
+        for name in order:
+            visible = name == "with_review"
+            request = prompt if visible else masked
+            plan.append(
+                (
+                    {
+                        "actor": team,
+                        "variant": name,
+                        "proposal": proposals[team],
+                        "own_limit": replay.measurements[team],
+                        "peer_review": reviews[peer] if visible else None,
+                        "input_chars": sum(
+                            len(m["content"]) for m in pilot_messages("revise", request)
+                        ),
+                    },
+                    request,
+                )
+            )
+    return plan
+
+
+def compare_reviews(path: Path, model: PilotModel | None = None, *, reverse_order=False):
+    """Hold proposals and own limits fixed while varying access to the peer review."""
+    if model is not None and model.mode != "local":
+        raise ValueError("Only a local provider can compare reviews")
+    if type(reverse_order) is not bool:
+        raise TypeError("reverse_order must be a boolean")
+    replay, limits, trace = _reconstruct(path)
+    plan = _review_plan(replay, trace, reverse_order)
+    attempts = []
+    revisions = {"without_review": {}, "with_review": {}}
+    if model is not None:
+        for info, prompt in plan:
+            actor, variant = info["actor"], info["variant"]
+            recorder = _RecordedModel(model, actor, attempts)
+            try:
+                value = recorder.count("revise", prompt)
+            except ProviderError:
+                value = None
+            attempts[-1].update(
+                variant=variant,
+                own_limit_delta=None if value is None else value - limits[actor],
+            )
+            revisions[variant][actor] = value
+    expected = min(limits.values())
+    minima = {
+        key: min(values.values()) if len(values) == 2 and None not in values.values() else None
+        for key, values in revisions.items()
+    }
+
+    def difference(before, after):
+        return None if before is None or after is None else after - before
+
+    def error(variant):
+        value = minima[variant]
+        return None if value is None else abs(value - expected)
+
+    return {
+        "mode": "local" if model is not None else "offline",
+        "expected": expected,
+        "recorded_revision_min": min(e["count"] for e in trace if e["stage"] == "revise"),
+        "recorded_answer": trace[-1]["count"],
+        "plan": [info for info, _ in plan],
+        "attempts": attempts,
+        "model_requests": len(attempts),
+        "revision_min": minima,
+        "with_minus_without": {
+            actor: difference(
+                revisions["without_review"].get(actor), revisions["with_review"].get(actor)
+            )
+            for actor in limits
+        },
+        "absolute_error_change": difference(error("without_review"), error("with_review")),
+    }
 
 
 def _arbitration_plan(replay, measurements_first, check_order):
@@ -1294,6 +1397,8 @@ def _report(args):
         return matched_calls(provider, reverse_order=args.reverse_order)
     if args.omit_limit:
         return omission_probe(provider, allow_abstention=args.allow_abstention)
+    if args.compare_reviews:
+        return compare_reviews(args.compare_reviews, provider, reverse_order=args.reverse_order)
     if args.compare_arbiters:
         return compare_arbiters(
             args.compare_arbiters,
@@ -1350,10 +1455,16 @@ def main(argv=None):
         metavar="FILE",
         help="Reconstruct a Studio recording offline. Add --local for two new decisions",
     )
+    options.add_argument(
+        "--compare-reviews",
+        type=Path,
+        metavar="FILE",
+        help="Plan paired revisions offline. Add --local for four revision requests",
+    )
     parser.add_argument(
         "--reverse-order",
         action="store_true",
-        help="With --matched-calls, swap which method starts each case",
+        help="Swap the starting method in matched calls or review comparisons",
     )
     parser.add_argument(
         "--allow-abstention",
@@ -1381,12 +1492,16 @@ def main(argv=None):
         help="With --repeat-council, vary decision wording and reserve fact slots",
     )
     args = parser.parse_args(argv)
-    if args.reverse_order and not args.matched_calls:
-        parser.diagnostic("--reverse-order requires --matched-calls")
+    if args.reverse_order and not (args.matched_calls or args.compare_reviews):
+        parser.diagnostic("--reverse-order requires --matched-calls or --compare-reviews")
     if args.allow_abstention and not args.omit_limit:
         parser.diagnostic("--allow-abstention requires --omit-limit. See --help.")
     if args.without_review_limits and (
-        not args.local or args.omit_limit or args.compare_arbiters or args.matched_calls
+        not args.local
+        or args.omit_limit
+        or args.compare_arbiters
+        or args.compare_reviews
+        or args.matched_calls
     ):
         parser.diagnostic("--without-review-limits requires the paired --local experiment")
     if args.vary_wording and not args.repeat_council:
@@ -1395,7 +1510,9 @@ def main(argv=None):
         parser.diagnostic("--check-order requires --local and --compare-arbiters")
     if args.measurements_first and not (args.compare_arbiters and args.local):
         parser.diagnostic("--measurements-first requires --local and --compare-arbiters")
-    if (args.compare_arbiters or args.omit_limit or args.matched_calls) and (
+    if (
+        args.compare_arbiters or args.compare_reviews or args.omit_limit or args.matched_calls
+    ) and (
         args.studio_depth or args.planner_depth or args.repeat_council or args.changing_limits
     ):
         parser.diagnostic("Offline sweeps run on their own")

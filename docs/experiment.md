@@ -853,6 +853,52 @@ limits and seven observed numbers. It contains no raw prompts or engine metadata
 This is a single observed failure, separate from the paired rule-based results.
 It does not establish a model error rate or a causal effect of deliberation.
 
+## Does seeing the peer review change the revision?
+
+Inspect the planned comparison offline.
+
+```sh
+python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json
+```
+
+The runner verifies the entire recording using the reconstruction described
+below. It rebuilds each team's revision request from the current Studio
+template. The two variants for that team differ by exactly one line,
+the other team's public recommendation. Both retain the original proposal
+and the reminder of the team's own measured limit.
+
+| Team | Own proposal | Own limit | Peer recommendation when visible |
+| --- | ---: | ---: | ---: |
+| Support | 12 | 12 | 16 |
+| Servers | 20 | 25 | 14 |
+
+Offline mode reports the four planned inputs as counts and character
+lengths. It makes zero requests. The recorded revision minimum and final
+answer were both 14. Neither supplies a new response for either variant.
+
+With a configured local provider, run one comparison with **four requests**.
+
+```sh
+python -m brainhouse.experiment --local --compare-reviews docs/pilot-over-capacity.json
+```
+
+Support goes first without the review and then with it. Servers gets the
+opposite order. Add `--reverse-order` to swap the order within both teams
+in a separate run. Each request starts from the same recorded history
+for that team. A new revision never feeds another request. No new proposal,
+critique or arbitration is generated.
+
+- `with_minus_without` gives each team's signed change in invitations.
+- `revision_min` takes the smaller of the two replies in each variant.
+- `absolute_error_change` subtracts the error without review from the
+  error with review, using the distance of each minimum from the target.
+  A negative value means the minimum moved closer to the target.
+
+A failed request stays in `attempts` without a retry. Any comparison
+requiring that reply is null. Removing the line also changes prompt
+length. A single recording cannot separate the value of the advice from
+length effects or model variability. This tests revision behavior only.
+
 ## Compare two decisions on one discussion
 
 From the source checkout, inspect the saved example offline first.

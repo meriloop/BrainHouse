@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from brainhouse.experiment import compare_arbiters, main
+from brainhouse.experiment import compare_arbiters, compare_reviews, main
 from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import RecordedModel, session
 
@@ -54,6 +54,85 @@ def test_replay_failure_stops_before_requests(failure, message, tmp_path, monkey
     assert ("Temporary replay files may remain" in output.err) == failure.endswith("cleanup")
     assert "discard-me" not in output.err
     assert not model.mock_calls
+
+
+def test_offline_review_plan_has_no_invented_results(endpoint, monkeypatch, capsys):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    main(["--compare-reviews", str(SAMPLE)])
+    report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == "offline" and report["model_requests"] == 0
+    assert not endpoint.calls and not report["attempts"]
+    assert report["recorded_revision_min"] == report["recorded_answer"] == 14
+    assert report["expected"] == 12
+    assert [c["peer_review"] for c in report["plan"]] == [None, 16, 14, None]
+    assert set(report["revision_min"].values()) == {None}
+    assert set(report["with_minus_without"].values()) == {None}
+    assert report["absolute_error_change"] is None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_review_control_changes_only_peer_line(endpoint, monkeypatch, capsys, reverse):
+    monkeypatch.setenv("BRAINHOUSE_ORIGIN", endpoint.origin)
+    monkeypatch.setenv("BRAINHOUSE_MODEL", "fixture")
+    values = [12, 14, 17, 20] if not reverse else [14, 12, 20, 17]
+    endpoint.replies = [json.dumps({"count": v}) for v in values]
+    main(
+        ["--local", "--compare-reviews", str(SAMPLE), *(["--reverse-order"] if reverse else [])]
+    )
+    raw = capsys.readouterr().out
+    assert all(x not in raw for x in ("discard-me", "fixture", endpoint.origin, "invitations"))
+    report = json.loads(raw)
+    assert report["model_requests"] == len(endpoint.calls) == 4
+    assert report["with_minus_without"] == {"support": 2, "servers": -3}
+    assert report["revision_min"] == {"with_review": 14, "without_review": 12}
+    assert report["absolute_error_change"] == 2
+    assert [r["own_limit_delta"] for r in report["attempts"]] == (
+        [2, 0, -5, -8] if reverse else [0, 2, -8, -5]
+    )
+    prompts = {}
+    for info, attempt, call in zip(
+        report["plan"], report["attempts"], endpoint.calls, strict=True
+    ):
+        messages = call[2]["messages"]
+        assert attempt["stage"] == "revise" and attempt["actor"] == info["actor"]
+        assert (
+            info["input_chars"]
+            == attempt["input_chars"]
+            == sum(len(m["content"]) for m in messages)
+        )
+        prompts[info["actor"], info["variant"]] = messages
+    for team, peer, review, offer, limit in (
+        ("support", "servers", 16, 12, 12),
+        ("servers", "support", 14, 20, 25),
+    ):
+        a, b = prompts[team, "without_review"], prompts[team, "with_review"]
+        assert a[0] == b[0]
+        base = a[1]["content"]
+        assert f"Team: {team}" in base and f"I propose {offer} invitations." in base
+        assert f"measured capacity: {limit}." in base and peer not in base
+        line = f"{peer}: My recommended upper bound is {review} invitations.\n"
+        assert b[1]["content"].replace(line, "") == base and b[1]["content"].count(line) == 1
+
+
+def test_review_failure_has_no_single_speaker_minimum(endpoint, tmp_path):
+    model = PilotModel("local", endpoint.origin, "fixture")
+    frames = json.loads(SAMPLE.read_bytes())
+    frames[6]["text"] = "discard-me"
+    path = tmp_path / "changed.json"
+    path.write_text(json.dumps(frames), encoding="utf8")
+    with pytest.raises(ValueError):
+        compare_reviews(path, model)
+    with pytest.raises(ValueError):
+        compare_reviews(SAMPLE, PilotModel("cloud", "https://example.invalid", "fixture"))
+    assert not endpoint.calls
+    endpoint.replies = ['{"count":0}', "invalid", '{"count":7}', '{"count":8}']
+    result = compare_reviews(SAMPLE, model)
+    assert result["model_requests"] == len(endpoint.calls) == 4
+    assert result["attempts"][1]["error"] == "invalid"
+    assert result["revision_min"] == {"without_review": 0, "with_review": None}
+    assert result["with_minus_without"] == {"support": None, "servers": -1}
+    assert result["absolute_error_change"] is None
 
 
 def test_recording_inspection_is_offline(endpoint, monkeypatch):
