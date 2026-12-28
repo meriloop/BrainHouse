@@ -96,7 +96,11 @@ def test_proposal_keeps_original_unicode_evidence(house, mode, fallback):
 @pytest.mark.parametrize("mode", ["hashed", "words"])
 def test_lexical_marks_and_script_boundaries(house, mode):
     with Agent(house.apartment("reader"), lexical_mode=mode) as reader:
-        for left, right in (("दाल", "दिल"), ("q", "q\u0301"), ("coco", "ϲοϲο")):
+        for left, right in (
+            ("दाल", "दिल"),
+            ("q", "q\u0301"),
+            ("coco", "ϲοϲο"),
+        ):
             key = reader.learn(left)
             assert key not in {h["id"] for h in reader.recall(right, reinforce=False)}
         for left, right in (("が", "か\u3099"), ("가", "\u1100\u1161")):

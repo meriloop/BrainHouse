@@ -6,22 +6,22 @@
 
 <p align="center"><strong>English</strong> · <a href="README.es.md">Español</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
-## Watch the council work
+## What is BrainHouse for?
+
+BrainHouse is a Python library for testing how agents use separate memories to make a shared decision. Studio lets you follow one small experiment from a retrieved fact to a final answer. Use the Python API for your own tasks, responders and persistent stores.
+
+**How many people can join a pilot?** Support can onboard 12 people. Servers can handle 25. A good decision respects both limits. Change one fact, run the council again and check which source explains the new answer.
 
 [Watch the 36-second demo](docs/studio.mp4) · [Studio guide](docs/studio.md)
 
-With Python 3.11 or later, you can start Studio directly from the project root.
-If you only have the wheel, activate a virtual environment and install it
-offline from the folder containing the file. The source archive also includes
-the guides, demo video and sample recording.
+[Quick start](#quick-start) · [Connect a local model with Basalt](#connect-a-local-model-with-basalt) · [Optional cloud provider](#optional-cloud-provider) · [Local semantic search](#local-semantic-search) · [Keep memory local](#keep-memory-local) · [Troubleshooting](#troubleshooting)
+
+## Quick start
+
+Install Python 3.11 or later. Open a terminal in the folder containing `pyproject.toml` after cloning or unpacking the source. The offline demo uses the standard library and requires no API key or package installation. If your system uses `python3` or `py`, substitute that command for `python` throughout.
 
 ```sh
-python -m pip install --no-index ./meriloop_brainhouse-0.2.0-py3-none-any.whl
-```
-
-Start Studio in the same environment.
-
-```sh
+python --version
 python -m brainhouse.studio
 ```
 
@@ -31,32 +31,86 @@ The default pilot uses local rules and disposable SQLite stores. Save a timeline
 
 Select **Play example** to see a recorded local model recommend 14 invitations when only 12 were possible. No model or separate file is required.
 
-## Measure the effect
+**Stop** interrupts the current run. The provider may finish an outstanding request. Press **Ctrl+C** in the terminal to shut down Studio.
 
-```sh
-python -m brainhouse.experiment
-python -m brainhouse.experiment --studio-depth
-python -m brainhouse.experiment --changing-limits
-python -m brainhouse.experiment --round-lookup
-python -m brainhouse.retrieval_probe
-python -m brainhouse.retrieval_probe --history
-python -m brainhouse.retrieval_probe --history --words
+## Install the library
+
+To import BrainHouse in another project, create an environment and activate it in your terminal. Choose the commands for your system.
+
+**Windows · PowerShell**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 ```
 
-From the source directory, trace how the example went from 12 to 14 and preview the [peer review comparison](docs/experiment.md#change-only-the-recommended-number). Both commands run offline. The second prepares eight requests and sends none.
+**macOS / Linux · Bash**
 
-```sh
-python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
-python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
 ```
 
-Use [`--round-lookup`](docs/experiment.md#asking-about-a-specific-past-round) to check whether a result came from the requested round. The [Python example](docs/council.md#read-a-decision-for-a-known-round) shows how to keep the original decision available after correcting a fact.
+From the source directory run `python -m pip install .`. Building from source may download build tools. For offline installation, run the following command instead from the directory containing the downloaded wheel.
 
-To inspect past decisions, use `agent.recall(query, kinds=("episode",), reinforce=False)`. Omit `kinds` when you also need current facts. Compare both [history searches](docs/storage.md#retrieving-both-sources) above. `--words` uses word frequencies and ignores word order.
+```sh
+python -m pip install --no-index ./meriloop_brainhouse-0.2.0-py3-none-any.whl
+```
 
-Compare `accuracy` with `joint_accuracy`. The second metric counts correct answers only when both current limits reached the planner or the respective council members. The [Studio depth test](docs/experiment.md#studio-retrieval-depth) checks how many search results each agent needs.
+## Connect a local model with Basalt
 
-In the [paired rule-based experiment](docs/experiment.md), all four conditions solved eight of eight cases. The council used seven times as many response calls as one planner. The [retrieval probe](docs/storage.md#reproduce-the-retrieval-probe) also shows where lexical search fails. Install the optional `semantic` extra and provide a local encoder to test semantic retrieval.
+Start Basalt separately and load a model. The server must accept OpenAI-compatible chat requests at `/v1/chat/completions` over HTTP on `127.0.0.1`, without authentication. Note the **server port** and **exact model ID**. Leave the server running. In a second terminal, activate the environment and choose one block below.
+
+**PowerShell 7**
+
+```powershell
+pwsh -NoProfile -Command {
+    $port = Read-Host "Local model server port"
+    $env:BRAINHOUSE_ORIGIN = "http://127.0.0.1:$port"
+    $env:BRAINHOUSE_MODEL = Read-Host "Local model ID"
+    python -m brainhouse.studio --mode local --port 0
+}
+```
+
+**Bash**
+
+```bash
+(
+    read -r -p "Local model server port: " port
+    read -r -p "Local model ID: " model
+    BRAINHOUSE_ORIGIN="http://127.0.0.1:$port" BRAINHOUSE_MODEL="$model" \
+        python -m brainhouse.studio --mode local --port 0
+)
+```
+
+Enter just the port number at the first prompt. Studio chooses a separate free port for the browser. Open the address printed by **BrainHouse Studio (local)** and select **Run council**. A complete run sends seven requests to the same model. Each reply must contain one JSON object such as `{"count":12}`, with an integer from 0 to 999. Studio supplies the surrounding sentences. Replay makes no requests to the model.
+
+## Optional cloud provider
+
+Configure the Studio process with an HTTPS origin in `BRAINHOUSE_ORIGIN` (no path or query) and an ID in `BRAINHOUSE_MODEL`. If required, inject `BRAINHOUSE_API_KEY` through a secret manager. Keep keys out of files, shell commands, URLs and the browser. Only then run `python -m brainhouse.studio --mode cloud --port 0`. Each confirmed run sends synthetic inputs and public counts to the provider and may incur charges. [Connection details](docs/studio.md#optional-model-mode).
+
+## Local semantic search
+
+The chat model generates replies. A separate encoder helps agents find related wording. Studio keeps lexical search for reproducible replays. To try embeddings with the Python API or retrieval probe, install the optional dependencies from the source directory. Use a trusted local Sentence Transformers folder containing `modules.json` and safetensors weights.
+
+```sh
+python -m pip install ".[semantic]"
+```
+
+**PowerShell**
+
+```powershell
+$env:BRAINHOUSE_ENCODER_DIR = Read-Host "Local encoder directory"
+```
+
+**Bash**
+
+```bash
+read -r -p "Local encoder directory: " BRAINHOUSE_ENCODER_DIR
+export BRAINHOUSE_ENCODER_DIR
+```
+
+Set `BRAINHOUSE_ENCODER_DIR` to that folder in the current terminal. Run `python -m brainhouse.retrieval_probe` and compare `baseline` with `candidate`. Check for fallbacks before interpreting the scores. The encoder loads on the CPU using local files. [Python setup and fallback behavior](docs/storage.md#optional-semantic-search).
 
 ## Try it offline
 
@@ -81,6 +135,37 @@ decision: Pilot Tuesday. Full release Friday.
 ```
 
 The first half writes real SQLite files, closes them, then runs both queries against each reopened database. The second half uses scripted responses so you can inspect the handoffs without a model. [Read the demo](brainhouse/__main__.py).
+
+## Keep memory local
+
+Install from a local checkout with `python -m pip install .` to use BrainHouse in another project. Each agent ID selects a directory under the house root. Reuse the same root and ID to resume a session.
+
+The example below stores data in `data/apartments/alice/brain.db`. Keep that directory out of Git. Use `reinforce=False` to inspect memories without increasing their weight.
+
+```python
+from brainhouse import Agent, House
+
+house = House("data")
+with Agent(house.apartment("alice")) as alice:
+    alice.learn("Kestrel launches on Tuesday.")
+
+with Agent(house.apartment("alice")) as alice:
+    print(alice.recall("Kestrel", reinforce=False)[0]["text"])
+    # Kestrel launches on Tuesday.
+```
+
+## Share a decision
+
+For your own task, replace the two `Reviewer()` instances below with your own `respond(stage, prompt)` functions and pass a separate `arbitrate(stage, prompt)` function to `run_council`. Both callbacks return text. Use a separate client or session per agent if your model retains conversation history.
+
+| Stage | What gets shared |
+| --- | --- |
+| Propose | Each agent receives the task, its own matching memories and its own skill results. |
+| Critique | Each agent reviews every other proposal. |
+| Revise | Each author gets its own proposal and the feedback it received. |
+| Synthesize | The arbiter receives the task and revised positions. Each agent saves an episode in its own database. |
+
+A three-agent council makes **13 calls** to response functions. [See the callback contract and example](docs/council.md).
 
 ## Change a memory, change the decision
 
@@ -144,34 +229,40 @@ can raise `StaleProposal` if a reported record changes. Writes commit
 separately. [Check each copy](docs/council.md#check-the-copies-before-reusing-a-decision)
 before retrying.
 
-## Keep memory local
+## Measure the effect
 
-Install from a local checkout with `python -m pip install .` to use BrainHouse in another project. Each agent ID selects a directory under the house root. Reuse the same root and ID to resume a session.
+Run the remaining commands from a source checkout to access the bundled recording and guides.
 
-```python
-from brainhouse import Agent, House
-
-house = House("data")
-with Agent(house.apartment("alice")) as alice:
-    alice.learn("Kestrel launches on Tuesday.")
-
-with Agent(house.apartment("alice")) as alice:
-    print(alice.recall("Kestrel")[0]["text"])
-    # Kestrel launches on Tuesday.
+```sh
+python -m brainhouse.experiment
+python -m brainhouse.experiment --studio-depth
+python -m brainhouse.experiment --changing-limits
+python -m brainhouse.experiment --round-lookup
+python -m brainhouse.retrieval_probe
+python -m brainhouse.retrieval_probe --history
+python -m brainhouse.retrieval_probe --history --words
 ```
 
-## Share a decision
+From the source directory, trace how the example went from 12 to 14 and preview the [peer review comparison](docs/experiment.md#change-only-the-recommended-number). Both commands run offline. The second prepares eight requests and sends none.
 
-Pass each agent a function that takes a stage and a prompt and returns text. Bring your own model client or use a scripted function like the one in the demo.
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
+python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```
 
-| Stage | What gets shared |
-| --- | --- |
-| Propose | Each agent receives the task, its own matching memories and its own skill results. |
-| Critique | Each agent reviews every other proposal. |
-| Revise | Each author gets its own proposal and the feedback it received. |
-| Synthesize | The arbiter receives the task and revised positions. Each agent saves an episode in its own database. |
+Use [`--round-lookup`](docs/experiment.md#asking-about-a-specific-past-round) to check whether a result came from the requested round. The [Python example](docs/council.md#read-a-decision-for-a-known-round) shows how to keep the original decision available after correcting a fact.
 
-A three-agent council makes **13 calls** to response functions. [See the callback contract and example](docs/council.md).
+To inspect past decisions, use `agent.recall(query, kinds=("episode",), reinforce=False)`. Omit `kinds` when you also need current facts. Compare both [history searches](docs/storage.md#retrieving-both-sources) above. `--words` uses word frequencies and ignores word order.
+
+Compare `accuracy` with `joint_accuracy`. The second metric counts correct answers only when both current limits reached the planner or the respective council members. The [Studio depth test](docs/experiment.md#studio-retrieval-depth) checks how many search results each agent needs.
+
+In the [paired rule-based experiment](docs/experiment.md), all four conditions solved eight of eight cases. The council used seven times as many response calls as one planner. The [retrieval probe](docs/storage.md#reproduce-the-retrieval-probe) also shows where lexical search fails. Install the optional `semantic` extra and provide a local encoder to test semantic retrieval.
+
+## Troubleshooting
+
+- **No module named brainhouse** — run from the folder containing `pyproject.toml` or install the wheel with the same Python interpreter.
+- **Port in use** — run `python -m brainhouse.studio --port 0` and use the printed address.
+- **Model error** — check that the server is running, the ID matches, the origin omits `/v1` and the reply follows the JSON format. Restart Studio after changing settings.
 
 ## Where it fits
 

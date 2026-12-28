@@ -6,21 +6,22 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <strong>简体中文</strong></p>
 
-## 实时观察智能体讨论
+## BrainHouse 能做什么
+
+BrainHouse 是一个 Python 库，用于研究多个智能体如何利用各自的记忆共同决策。Studio 通过一个固定示例展示从检索事实到得出结论的过程。使用 Python API 可以自定义任务、接入模型并持久保存记忆。
+
+**试用计划可以邀请多少人？** 客服可以接待 12 人，服务器可以承载 25 人。决策需要同时满足两个上限。修改一条事实，重新运行讨论，再检查哪条记录决定了新的结果。
 
 [观看 36 秒演示](docs/studio.mp4) · [英文操作指南](docs/studio.md)
 
-使用 Python 3.11 或更高版本时，可以直接在项目根目录启动 Studio，无需安装。
-如果只有 wheel 文件，请先激活虚拟环境，再进入文件所在目录，运行以下命令离线安装。
-源码压缩包中还包含使用指南、演示视频和讨论记录示例。
+[快速开始](#快速开始) · [通过 Basalt 连接本地模型](#通过-basalt-连接本地模型) · [可选的云端模型](#可选的云端模型) · [本地语义检索](#本地语义检索) · [本地记忆](#本地记忆) · [常见问题](#常见问题)
+
+## 快速开始
+
+安装 Python 3.11 或更高版本。克隆仓库或解压源码后，在包含 `pyproject.toml` 的目录打开终端。离线演示只用标准库，无需安装依赖或提供 API 密钥。如果系统使用 `python3` 或 `py`，请在所有示例中替换 `python`。
 
 ```sh
-python -m pip install --no-index ./meriloop_brainhouse-0.2.0-py3-none-any.whl
-```
-
-在同一环境中启动 Studio。
-
-```sh
+python --version
 python -m brainhouse.studio
 ```
 
@@ -30,32 +31,86 @@ python -m brainhouse.studio
 
 点击 **Play example** 查看本地模型在上限为 12 人时建议邀请 14 人的记录。回放无需运行模型或另行下载文件。
 
-## 衡量效果
+**Stop** 中断本轮讨论，提供商仍可能完成已收到的请求。在终端按 **Ctrl+C** 关闭 Studio。
 
-```sh
-python -m brainhouse.experiment
-python -m brainhouse.experiment --studio-depth
-python -m brainhouse.experiment --changing-limits
-python -m brainhouse.experiment --round-lookup
-python -m brainhouse.retrieval_probe
-python -m brainhouse.retrieval_probe --history
-python -m brainhouse.retrieval_probe --history --words
+## 安装库
+
+如需在其他项目中导入 BrainHouse，请根据操作系统创建并激活虚拟环境。
+
+**Windows · PowerShell**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 ```
 
-在项目根目录运行以下命令，查看示例中的邀请人数如何从 12 变为 14，并预览[同伴建议对比方案](docs/experiment.md#change-only-the-recommended-number)。两个命令均离线运行。第二个命令只准备八个请求，不会发送给模型。
+**macOS / Linux · Bash**
 
-```sh
-python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
-python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
 ```
 
-用 [`--round-lookup`](docs/experiment.md#asking-about-a-specific-past-round) 检查答案是否来自指定轮次。[Python 示例](docs/council.md#read-a-decision-for-a-known-round) 展示了如何在更正事实后继续查阅原来的决策。
+在源码目录运行 `python -m pip install .`。构建时可能需要下载工具。如需离线安装，请改为在下载的 wheel 文件所在目录执行以下命令。
 
-用 `agent.recall(query, kinds=("episode",), reinforce=False)` 查看以往的决策。如果还需要当前事实，请省略 `kinds`。用上面的命令比较两种[历史检索方式](docs/storage.md#retrieving-both-sources)。`--words` 按词频检索，忽略词序。
+```sh
+python -m pip install --no-index ./meriloop_brainhouse-0.2.0-py3-none-any.whl
+```
 
-对比 `accuracy` 和 `joint_accuracy`。后者只统计答案正确且智能体已收到两项当前限额的情况。[检索深度测试](docs/experiment.md#studio-retrieval-depth)展示了 Studio 中每个智能体需要读取多少条记录。
+## 通过 Basalt 连接本地模型
 
-在[基于规则的对照实验](docs/experiment.md)中，四种条件下的八个案例全部答对。智能体小组调用响应函数的次数是单个智能体的七倍。[检索测试](docs/storage.md#reproduce-the-retrieval-probe)展示了词汇检索的局限。要评估语义检索，请安装可选的 `semantic` 依赖并指定本地编码模型。
+单独启动 Basalt 并加载模型。服务器必须在 `127.0.0.1` 上通过 HTTP 提供兼容 OpenAI 的 `/v1/chat/completions` 接口，且无需身份验证。记下服务器的**端口号**和**准确的模型 ID**，保持服务运行。在另一个终端激活环境，选择下方一组命令。
+
+**PowerShell 7**
+
+```powershell
+pwsh -NoProfile -Command {
+    $port = Read-Host "Local model server port"
+    $env:BRAINHOUSE_ORIGIN = "http://127.0.0.1:$port"
+    $env:BRAINHOUSE_MODEL = Read-Host "Local model ID"
+    python -m brainhouse.studio --mode local --port 0
+}
+```
+
+**Bash**
+
+```bash
+(
+    read -r -p "Local model server port: " port
+    read -r -p "Local model ID: " model
+    BRAINHOUSE_ORIGIN="http://127.0.0.1:$port" BRAINHOUSE_MODEL="$model" \
+        python -m brainhouse.studio --mode local --port 0
+)
+```
+
+首次提示时只输入端口号。Studio 会为浏览器另选一个空闲端口。打开 **BrainHouse Studio (local)** 输出的地址，点击 **Run council**。完整一轮会向同一模型发送七次请求。每次回复应包含一个 JSON 对象，例如 `{"count":12}`，数值为 0 到 999 之间的整数。Studio 根据数字生成显示文本。回放不会请求模型。
+
+## 可选的云端模型
+
+为 Studio 进程设置 `BRAINHOUSE_ORIGIN`，值为不含路径和查询参数的 HTTPS 服务地址，并通过 `BRAINHOUSE_MODEL` 指定模型 ID。若需要密钥，通过密钥管理器注入 `BRAINHOUSE_API_KEY`。不要把密钥写入文件、命令、网址或浏览器。运行 `python -m brainhouse.studio --mode cloud --port 0`。每次确认运行后，合成数据和公开数字将发送给提供商，可能产生费用。[连接设置](docs/studio.md#optional-model-mode)。
+
+## 本地语义检索
+
+聊天模型负责生成回复，独立的编码器负责按语义检索。Studio 使用词法检索以保证回放可复现。若要通过 Python API 或检索测试使用语义向量，请在源码目录安装可选依赖。准备可信的本地 Sentence Transformers 模型目录，其中需包含 `modules.json` 和 safetensors 权重。
+
+```sh
+python -m pip install ".[semantic]"
+```
+
+**PowerShell**
+
+```powershell
+$env:BRAINHOUSE_ENCODER_DIR = Read-Host "Local encoder directory"
+```
+
+**Bash**
+
+```bash
+read -r -p "Local encoder directory: " BRAINHOUSE_ENCODER_DIR
+export BRAINHOUSE_ENCODER_DIR
+```
+
+在当前终端将 `BRAINHOUSE_ENCODER_DIR` 设为该目录。运行 `python -m brainhouse.retrieval_probe`，比较 `baseline` 和 `candidate`，并检查是否回退到词法检索。编码器从本地文件加载，在 CPU 上运行。[Python 接入示例](docs/storage.md#optional-semantic-search)。
 
 ## 离线试用
 
@@ -80,6 +135,37 @@ decision: Pilot Tuesday. Full release Friday.
 ```
 
 第一部分将数据写入两个 SQLite 文件，关闭并重新打开数据库，然后分别执行两次查询。第二部分用预设回答演示讨论流程。[查看示例源码](brainhouse/__main__.py)。
+
+## 本地记忆
+
+要在其他项目中使用 BrainHouse，请在仓库根目录运行 `python -m pip install .`。每个智能体都有专属目录。重新使用相同的根目录和智能体 ID 即可读取之前的记忆。
+
+示例将数据存入 `data/apartments/alice/brain.db`。不要将此目录提交到 Git。使用 `reinforce=False` 可以在检索时保持记忆权重不变。
+
+```python
+from brainhouse import Agent, House
+
+house = House("data")
+with Agent(house.apartment("alice")) as alice:
+    alice.learn("Kestrel launches on Tuesday.")
+
+with Agent(house.apartment("alice")) as alice:
+    print(alice.recall("Kestrel", reinforce=False)[0]["text"])
+    # Kestrel launches on Tuesday.
+```
+
+## 共同决策
+
+要处理自己的任务，请将下例中的两个 `Reviewer()` 替换为自定义的 `respond(stage, prompt)` 函数，并向 `run_council` 传入单独的 `arbitrate(stage, prompt)` 函数。两者都返回文本。如果模型保留对话历史，请为每个智能体使用独立会话。
+
+| 阶段 | 信息流向 |
+| --- | --- |
+| 提案 | 每个智能体收到任务、从自身记忆中检索到的内容和自己的工具输出。 |
+| 互评 | 每个智能体依次评估其他智能体的提案。 |
+| 修订 | 每位提案者收到自己的原始提案和其他参与者给出的反馈。 |
+| 汇总 | 仲裁者收到任务和修订后的提案。每个智能体将本轮讨论记录到自己的数据库中。 |
+
+三个智能体完成一轮讨论需要调用响应函数 **13 次**。[查看英文接口说明和示例](docs/council.md)。
 
 ## 修改一条记忆，观察决策如何变化
 
@@ -136,34 +222,40 @@ with TemporaryDirectory() as root:
 
 如果讨论期间引用的记录发生变化，[来源检查](docs/council.md#changes-during-a-discussion)可能会抛出 `StaleProposal` 异常并中止本轮讨论。每个数据库单独提交，重试前请[检查各份记录](docs/council.md#check-the-copies-before-reusing-a-decision)。
 
-## 本地记忆
+## 衡量效果
 
-要在其他项目中使用 BrainHouse，请在仓库根目录运行 `python -m pip install .`。每个智能体都有专属目录。重新使用相同的根目录和智能体 ID 即可读取之前的记忆。
+请在源码目录运行本节命令，以便访问示例记录和文档。
 
-```python
-from brainhouse import Agent, House
-
-house = House("data")
-with Agent(house.apartment("alice")) as alice:
-    alice.learn("Kestrel launches on Tuesday.")
-
-with Agent(house.apartment("alice")) as alice:
-    print(alice.recall("Kestrel")[0]["text"])
-    # Kestrel launches on Tuesday.
+```sh
+python -m brainhouse.experiment
+python -m brainhouse.experiment --studio-depth
+python -m brainhouse.experiment --changing-limits
+python -m brainhouse.experiment --round-lookup
+python -m brainhouse.retrieval_probe
+python -m brainhouse.retrieval_probe --history
+python -m brainhouse.retrieval_probe --history --words
 ```
 
-## 共同决策
+在项目根目录运行以下命令，查看示例中的邀请人数如何从 12 变为 14，并预览[同伴建议对比方案](docs/experiment.md#change-only-the-recommended-number)。两个命令均离线运行。第二个命令只准备八个请求，不会发送给模型。
 
-为每个智能体提供一个函数，接收阶段名称和提示文本，返回一段文字。可以接入自己的模型客户端，也可以像示例一样使用预设回答。
+```sh
+python -m brainhouse.experiment --compare-arbiters docs/pilot-over-capacity.json
+python -m brainhouse.experiment --compare-reviews docs/pilot-over-capacity.json --vary-review
+```
 
-| 阶段 | 信息流向 |
-| --- | --- |
-| 提案 | 每个智能体收到任务、从自身记忆中检索到的内容和自己的工具输出。 |
-| 互评 | 每个智能体依次评估其他智能体的提案。 |
-| 修订 | 每位提案者收到自己的原始提案和其他参与者给出的反馈。 |
-| 汇总 | 仲裁者收到任务和修订后的提案。每个智能体将本轮讨论记录到自己的数据库中。 |
+用 [`--round-lookup`](docs/experiment.md#asking-about-a-specific-past-round) 检查答案是否来自指定轮次。[Python 示例](docs/council.md#read-a-decision-for-a-known-round) 展示了如何在更正事实后继续查阅原来的决策。
 
-三个智能体完成一轮讨论需要调用响应函数 **13 次**。[查看英文接口说明和示例](docs/council.md)。
+用 `agent.recall(query, kinds=("episode",), reinforce=False)` 查看以往的决策。如果还需要当前事实，请省略 `kinds`。用上面的命令比较两种[历史检索方式](docs/storage.md#retrieving-both-sources)。`--words` 按词频检索，忽略词序。
+
+对比 `accuracy` 和 `joint_accuracy`。后者只统计答案正确且智能体已收到两项当前限额的情况。[检索深度测试](docs/experiment.md#studio-retrieval-depth)展示了 Studio 中每个智能体需要读取多少条记录。
+
+在[基于规则的对照实验](docs/experiment.md)中，四种条件下的八个案例全部答对。智能体小组调用响应函数的次数是单个智能体的七倍。[检索测试](docs/storage.md#reproduce-the-retrieval-probe)展示了词汇检索的局限。要评估语义检索，请安装可选的 `semantic` 依赖并指定本地编码模型。
+
+## 常见问题
+
+- **No module named brainhouse** — 切换到含有 `pyproject.toml` 的目录，或使用同一个 Python 解释器安装 wheel。
+- **端口占用** — 运行 `python -m brainhouse.studio --port 0` 并打开终端输出的地址。
+- **Model error** — 检查服务器、模型 ID 和 JSON 格式。服务地址不应包含 `/v1`。更改配置后请重启 Studio。
 
 ## 适用范围
 

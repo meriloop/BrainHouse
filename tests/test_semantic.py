@@ -1364,7 +1364,12 @@ def test_han_bigram_boundaries_and_mixed_scripts():
         "大",
         "门",
     ]
-    assert list(_han_terms("𠀀森林 École U\u0308ber")) == ["𠀀森", "森林", "école", "über"]
+    assert list(_han_terms("𠀀森林 École U\u0308ber")) == [
+        "𠀀森",
+        "森林",
+        "école",
+        "über",
+    ]
 
 
 @pytest.mark.parametrize("selector", ["\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef"])
