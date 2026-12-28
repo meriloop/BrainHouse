@@ -1005,9 +1005,14 @@ _REMAINING = "Total capacity remaining after the first invitation batch"
 class _RemainingReviewer(Reviewer):
     """Use only the total and the first council's public decision in the proposal."""
 
+    def __init__(self):
+        super().__init__()
+        self.proposal_calls = 0
+
     def __call__(self, stage, prompt):
         if stage != "propose":
             return super().__call__(stage, prompt)
+        self.proposal_calls += 1
         totals = re.findall(r"^Total capacity: ([0-9]+)$", prompt, re.MULTILINE)
         votes = []
         for line in prompt.splitlines():
@@ -1029,7 +1034,18 @@ def _batch_policy(limits):
 
 
 def _remaining_case(
-    initial, totals, policy, corrected, *, other=None, alternate=None, pin=False
+    initial,
+    totals,
+    policy,
+    corrected,
+    *,
+    other=None,
+    alternate=None,
+    pin=False,
+    missing=None,
+    check_history=True,
+    preflight=False,
+    snapshots=None,
 ):
     first, second = uuid4(), uuid4()
     with TemporaryDirectory() as root:
@@ -1063,6 +1079,17 @@ def _remaining_case(
                         prior = result
                     elif result["synthesis"] != f"Invite {min(alternate)} users.":
                         raise RuntimeError("Unexpected independent vote")
+            if missing is not None:
+                # Simulate mismatched local receipts in a disposable house.
+                # Keep every node and its text, energy, references and links.
+                db = {a.name: a, b.name: b}[missing].brain.db
+                with db:
+                    updated = db.execute(
+                        "UPDATE council_rounds SET round_id=? WHERE round_id=?",
+                        (uuid4().bytes, first.bytes),
+                    )
+                    if updated.rowcount != 1:
+                        raise RuntimeError("Expected one original receipt")
             if pin:
                 policy = replace(policy, episode_round=first)
         with (
@@ -1079,8 +1106,24 @@ def _remaining_case(
                 }
                 for agent, limit in zip(members, totals, strict=True)
             }
+            if snapshots is not None:
+                snapshots.append(tuple(_vote_snapshot(agent) for agent in members))
             events = []
             try:
+                if preflight:
+                    with Agent(support) as left, Agent(servers) as right:
+                        for reader in (left, right):
+                            reader.brain.db.execute("PRAGMA query_only=ON")
+                        if (
+                            read_round_decision(
+                                first,
+                                [left, right],
+                                expected_task=_INITIAL,
+                                verify_history=True,
+                            )
+                            is None
+                        ):
+                            raise StaleProposal("Cannot verify first batch")
                 result = run_council(
                     _REMAINING,
                     members,
@@ -1088,7 +1131,9 @@ def _remaining_case(
                     round_id=second,
                     recall_policy=policy,
                     require_current_sources=True,
-                    history_rosters={key: members for key in history},
+                    history_rosters={key: members for key in history}
+                    if check_history
+                    else None,
                     observe=events.append,
                 )
             except (MissingCapacity, StaleProposal) as exc:
@@ -1099,6 +1144,7 @@ def _remaining_case(
             else:
                 answer = int(result["synthesis"].split()[1])
                 outcome = "answered"
+            proposal_calls = sum(agent.respond.proposal_calls for agent in members)
             recalls = {
                 e["agent"]: {hit["id"] for hit in e["hits"]}
                 for e in events
@@ -1111,12 +1157,16 @@ def _remaining_case(
             verified = read_round_decision(
                 second, [a, b], expected_task=_REMAINING, verify_history=True
             )
-        expected = None if corrected else max(0, min(totals) - min(initial))
+        expected = (
+            None if corrected or missing is not None else max(0, min(totals) - min(initial))
+        )
         return {
             "initial": initial,
             "totals": totals,
             "corrected": corrected,
             "other_vote": other,
+            "missing": missing,
+            "proposal_calls": proposal_calls,
             "alternate": alternate,
             "expected": expected,
             "answer": answer,
@@ -1197,6 +1247,66 @@ def _repeated_task_votes():
     return report
 
 
+def _vote_snapshot(agent):
+    """Compare pre-query memory, excluding timestamps and the varied round keys."""
+    db = agent.brain.db
+    return (
+        db.execute("SELECT id,kind,text,vec,energy,meta FROM nodes ORDER BY id").fetchall(),
+        db.execute("SELECT src,dst,confidence,shadow FROM edges ORDER BY src,dst").fetchall(),
+        db.execute("SELECT episode_id FROM council_rounds ORDER BY episode_id").fetchall(),
+    )
+
+
+def _incomplete_votes():
+    """One missing team receipt, with the same stored material in every arm."""
+    policy = RecallPolicy(
+        k=2,
+        min_facts=1,
+        accept=lambda kind, text: kind == "episode" or text.startswith("Total capacity: "),
+    )
+    groups = {"ranked": [], "keyed_local": [], "keyed_roster": [], "preflight": []}
+    for initial, alternate in (((12, 4), (9, 8)), ((9, 8), (12, 4))):
+        for other in ("before", "after"):
+            snapshots = []
+            for name, rows in groups.items():
+                for missing in (None, "support", "servers"):
+                    rows.append(
+                        _remaining_case(
+                            initial,
+                            (20, 15),
+                            policy,
+                            False,
+                            other=other,
+                            alternate=alternate,
+                            pin=name != "ranked",
+                            missing=missing,
+                            check_history=name != "keyed_local",
+                            preflight=name == "preflight",
+                            snapshots=snapshots,
+                        )
+                    )
+            if any(snapshot != snapshots[0] for snapshot in snapshots[1:]):
+                raise RuntimeError("Memory differs between receipt controls")
+    results = {}
+    for name, rows in groups.items():
+        complete = [row for row in rows if row["missing"] is None]
+        partial = [row for row in rows if row["missing"] is not None]
+        results[name] = {
+            "complete": len(complete),
+            "verified_correct": sum(
+                r["verified"] and r["both_sources"] and r["answer"] == r["expected"]
+                for r in complete
+            ),
+            "incomplete": len(partial),
+            "abstained": sum(r["answer"] is None for r in partial),
+            "unsupported": sum(r["answer"] is not None for r in partial),
+            "proposal_calls_on_incomplete": sum(r["proposal_calls"] for r in partial),
+            "published_on_incomplete": sum(r["published"] for r in partial),
+            "cases": rows,
+        }
+    return results
+
+
 def history_answers() -> dict:
     """Ask for two decisions or one measurement and a decision across revisions."""
     limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
@@ -1237,6 +1347,7 @@ def history_answers() -> dict:
         "wording_control": _wording_control(),
         "remaining": _remaining_capacity(),
         "repeated_task": _repeated_task_votes(),
+        "incomplete_votes": _incomplete_votes(),
     }
 
 

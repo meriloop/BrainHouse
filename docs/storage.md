@@ -374,6 +374,36 @@ The scorer therefore checks each participant's selected source IDs
 against the intended receipts. These results concern a synthetic task
 where the coordinator already knows the relevant round.
 
+### When only one team can confirm a vote
+
+The `incomplete_votes` section of `--history-answers` repeats four
+complete histories. Each has two paired variants. Either Support or
+Servers has the intended episode registered under a different round
+key. The other vote remains valid. The probe checks that node IDs,
+text, vectors, weights, metadata, links and receipt counts match before
+the query. Only the round association changes in these temporary stores.
+
+This control follows the size-matching idea in [Before Answering](https://arxiv.org/abs/2609.32269).
+Like [LongMemEval](https://github.com/xiaowu0162/LongMemEval), it scores
+abstention separately. It uses synthetic votes and deterministic callbacks.
+
+| Policy | Verified correct on complete histories | Abstentions on incomplete histories | Proposal calls on incomplete histories | Published proposals on incomplete histories |
+| --- | ---: | ---: | ---: | ---: |
+| Ranking with roster checks | 2/4 | 4/8 | 8 | 8 |
+| Round key with local checks | 4/4 | 8/8 | 12 | 4 |
+| Round key with roster checks | 4/4 | 8/8 | 4 | 0 |
+| Verify the round before starting, then check the roster throughout | 4/4 | 8/8 | 0 | 0 |
+
+A roster check follows the episodes that actually reached the proposal.
+If the first agent has only a total, the callback can still run and
+decline. When the second agent lacks the receipt, local checks alone
+can let the first agent publish before the second declines. The final
+policy calls `read_round_decision(..., verify_history=True)` on the
+requested key before starting the new council. This costs an additional
+read and requires a trusted key, task and roster. Keep the live checks
+because evidence can change after that read. The table counts calls
+during the new proposals only. There are no language model requests.
+
 ### Answering from revised decisions
 
 Run `python -m brainhouse.retrieval_probe --history-answers` offline. Each

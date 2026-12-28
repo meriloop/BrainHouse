@@ -674,9 +674,40 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     monkeypatch.setattr(retrieval_probe, "read_round_decision", observe)
     retrieval_probe.main(["--history-answers"])
     raw = capsys.readouterr().out
-    assert len(keys) == 96 + 16 + 24 + 36 + 64 + 48
+    assert len(keys) == 96 + 16 + 24 + 36 + 64 + 48 + 48 + 12
     assert all(str(key) not in raw and key.hex not in raw for key in keys)
     report = json.loads(raw)
+    incomplete = report["incomplete_votes"]
+    assert set(incomplete) == {"ranked", "keyed_local", "keyed_roster", "preflight"}
+    matched = None
+    for policy, correct, unsupported, calls, published in (
+        ("ranked", 2, 4, 8, 8),
+        ("keyed_local", 4, 0, 12, 4),
+        ("keyed_roster", 4, 0, 4, 0),
+        ("preflight", 4, 0, 0, 0),
+    ):
+        group = incomplete[policy]
+        assert group["complete"] == 4 and group["incomplete"] == 8
+        assert group["verified_correct"] == correct
+        assert group["abstained"] == 8 - unsupported
+        assert group["unsupported"] == unsupported
+        assert group["proposal_calls_on_incomplete"] == calls
+        assert group["published_on_incomplete"] == published
+        schedules = [(r["initial"], r["other_vote"], r["missing"]) for r in group["cases"]]
+        if matched is None:
+            matched = schedules
+        assert schedules == matched and len(schedules) == 12
+        for row in group["cases"]:
+            if row["missing"] is None:
+                assert row["verified"] and row["published"] == row["proposal_calls"] == 2
+                if policy != "ranked":
+                    assert row["both_sources"] and row["answer"] == row["expected"]
+            else:
+                assert row["expected"] is None
+                if policy != "ranked":
+                    assert row["answer"] is None and not row["verified"]
+                if policy == "preflight":
+                    assert row["proposal_calls"] == row["published"] == 0
     repeated = report["repeated_task"]
     assert set(repeated) == {"ranked", "recent", "keyed"}
     for policy, group in repeated.items():
