@@ -655,6 +655,7 @@ class Brain:
         require_unique: bool = False,
         prefer_latest_episode: bool = False,
         prefer_latest_copy: bool = False,
+        episode_round: UUID | None = None,
     ) -> list[dict]:
         """Rank by similarity and energy. Inspection skips all database writes."""
         self.last_retrieval = "none"
@@ -672,6 +673,7 @@ class Brain:
             raise TypeError("distinct_episodes must be a boolean")
         if type(min_facts) is not int or min_facts < 0:
             raise ValueError("min_facts must be a nonnegative integer")
+        receipt = _round_key(episode_round) if episode_round is not None else None
         k = operator.index(k)
         kinds = normalize_kinds(kinds)
         if k < 1 or kinds == () or not query.strip():
@@ -684,6 +686,10 @@ class Brain:
         if kinds:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
             args = tuple(kinds)
+        if receipt is not None:
+            sql += """ AND (kind != 'episode' OR id IN
+                       (SELECT episode_id FROM council_rounds WHERE round_id=?))"""
+            args += (receipt,)
         private = self.db.in_transaction
         version = self._memory_version()
         cursors = (
@@ -783,6 +789,11 @@ class Brain:
                         (json.dumps([row[0] for _, row in scored]),),
                     )
                 )
+                if receipt is not None:
+                    selected = self.episode_for_round(episode_round)
+                    current = {
+                        row for row in current if row[1] != "episode" or row[0] == selected
+                    }
                 check_episodes = any(row[1] == "episode" for _, row in scored)
                 outdated = self._outdated_episodes() if check_episodes else set()
                 scored = [

@@ -598,6 +598,24 @@ when facts alone suffice. The [TRACE study](https://arxiv.org/abs/2609.33517)
 motivates checking both retention and withdrawal when an agent returns.
 This example uses explicit local references and a manual withdrawal.
 
+### Limit proposal history to one round
+
+When the coordinator knows which vote a new proposal depends on, pass
+`RecallPolicy(episode_round=key, k=2, min_facts=1)` to `run_council`.
+Each agent resolves the same UUID4 against its own receipts. Facts remain
+eligible. Only the specified episode can compete for a slot, even when a
+different vote has identical text. To inspect just the matching episode
+through ranked search, use
+`agent.recall(query, kinds=("episode",), episode_round=key, reinforce=False)`.
+
+This filter runs before the application predicate, encoding and ranking.
+It reserves no slot for an episode. A missing, retired, outdated or
+low-scoring episode can leave only facts. Require both inputs in the
+responder if the task needs them. Use `require_current_sources=True`
+with `history_rosters={key: members}` to check all participants in the
+referenced vote. The coordinator must choose the intended key. See the
+[paired vote comparison](storage.md#two-votes-with-the-same-task).
+
 ### Read a decision for a known round
 
 Use `read_round_decision` when the application has a trusted record of the

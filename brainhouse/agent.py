@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
-from .brain import Brain, normalize_kinds, proposal_references
+from .brain import Brain, _round_key, normalize_kinds, proposal_references
 from .house import Apartment
 from .semantic import Encoder
 
@@ -30,8 +30,11 @@ class RecallPolicy:
     prefer_latest_episode: bool = False
     prefer_latest_copy: bool = False
     reinforce: bool = True
+    episode_round: UUID | None = None
 
     def __post_init__(self):
+        if self.episode_round is not None:
+            _round_key(self.episode_round)
         object.__setattr__(self, "kinds", normalize_kinds(self.kinds))
         if type(self.reinforce) is not bool:
             raise TypeError("reinforce must be a boolean")
@@ -136,6 +139,7 @@ class Agent:
         require_unique: bool = False,
         prefer_latest_episode: bool = False,
         prefer_latest_copy: bool = False,
+        episode_round: UUID | None = None,
     ) -> list[dict]:
         """Filter records before ranking. Use reinforce=False for inspection."""
         return self.brain.recall(
@@ -149,6 +153,7 @@ class Agent:
             require_unique=require_unique,
             prefer_latest_episode=prefer_latest_episode,
             prefer_latest_copy=prefer_latest_copy,
+            episode_round=episode_round,
         )
 
     def add_skill(self, name: str, fn: Callable[[str], str]) -> None:
@@ -192,6 +197,8 @@ class Agent:
         options = {} if kinds is None else {"kinds": kinds}
         if recall_policy is not None and recall_policy.accept is not None:
             options["accept"] = recall_policy.accept
+        if recall_policy is not None and recall_policy.episode_round is not None:
+            options["episode_round"] = recall_policy.episode_round
         if recall_policy is not None and recall_policy.require_unique:
             options["require_unique"] = True
         if recall_policy is not None and recall_policy.prefer_latest_episode:

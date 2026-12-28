@@ -350,6 +350,30 @@ is saved in either case. These synthetic results depend on a fixed format
 and a trusted roster. Compare the [current limits experiment](experiment.md#asking-about-a-specific-past-round)
 where the old vote is unnecessary.
 
+### Two votes with the same task
+
+The `repeated_task` comparison in `--history-answers` gives each team
+two independently supported votes with the same task text. One approved
+four invitations and the other eight. The total limits are 20 and 15,
+so the correct remainder is eleven or seven depending on the intended
+vote. We swap which vote is requested, insertion order and which team
+supplied the smaller initial limit. All policies have two slots, one
+reserved for a total. Only the keyed policy receives the coordinator's
+round identifier, which carries extra information.
+
+| Policy | Correct with both intended sources | Verified but wrong round | Answers after target correction |
+| --- | ---: | ---: | ---: |
+| Similarity ranking | 4/8 | 4/8 | 4/8 |
+| Prefer latest episode | 4/8 | 4/8 | 4/8 |
+| [Filter by round](council.md#limit-proposal-history-to-one-round) | 8/8 | 0/8 | 0/8 |
+
+The final column measures a separate repeat after Servers corrects its
+input to the intended vote. In these runs the other vote remains valid.
+A strict citation check can verify the entire chain for the wrong vote.
+The scorer therefore checks each participant's selected source IDs
+against the intended receipts. These results concern a synthetic task
+where the coordinator already knows the relevant round.
+
 ### Answering from revised decisions
 
 Run `python -m brainhouse.retrieval_probe --history-answers` offline. Each

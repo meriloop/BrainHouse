@@ -674,9 +674,28 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     monkeypatch.setattr(retrieval_probe, "read_round_decision", observe)
     retrieval_probe.main(["--history-answers"])
     raw = capsys.readouterr().out
-    assert len(keys) == 96 + 16 + 24 + 36 + 64
+    assert len(keys) == 96 + 16 + 24 + 36 + 64 + 48
     assert all(str(key) not in raw and key.hex not in raw for key in keys)
     report = json.loads(raw)
+    repeated = report["repeated_task"]
+    assert set(repeated) == {"ranked", "recent", "keyed"}
+    for policy, group in repeated.items():
+        keyed = policy == "keyed"
+        assert group["verified_correct"] == (8 if keyed else 4)
+        assert group["wrong_round"] == group["unsupported"] == (0 if keyed else 4)
+        assert len(group["cases"]) == 16
+        for row in group["cases"]:
+            if row["answer"] is None:
+                assert row["corrected"] and row["outcome"] == "stale"
+                assert row["published"] == 0
+            else:
+                assert row["verified"] and row["published"] == 2
+                if keyed:
+                    assert row["both_sources"] and not row["corrected"]
+                if policy == "recent":
+                    assert row["both_sources"] == (row["other_vote"] == "before")
+                approved = min(row["initial"] if row["both_sources"] else row["alternate"])
+                assert row["answer"] == min(row["totals"]) - approved
     remaining = report["remaining"]
     assert set(remaining) == {"facts", "episodes", "mixed", "filtered"}
     for policy, group in remaining.items():

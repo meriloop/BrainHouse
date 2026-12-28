@@ -563,3 +563,65 @@ def test_pilot(support, servers):
     assert result["proposals"] == {"support": f"cap={support}", "servers": f"cap={servers}"}
     assert set(result["finals"].values()) == {f"cap={min(support, servers)}"}
     assert result["synthesis"] == f"Invite {min(support, servers)} users."
+
+
+def test_episode_round_limits_before_ranking_and_respects_withdrawal(house):
+    from uuid import uuid4
+    from brainhouse import RecallPolicy, EvidenceUnavailable
+
+    key, other, pending = uuid4(), uuid4(), uuid4()
+    with Agent(house.apartment("support")) as agent:
+        fact = agent.learn("Pilot capacity: 12")
+        chosen = agent.learn("Pilot approval", "episode", round_id=key)
+        agent.learn("Pilot approval", "episode", round_id=other)
+        agent.learn("Pilot capacity", "episode")
+        seen = []
+
+        def accept(kind, text):
+            seen.append(text)
+            return True
+
+        hits = agent.recall(
+            "Pilot capacity", episode_round=key, accept=accept, prefer_latest_copy=True
+        )
+        assert {hit["id"] for hit in hits} == {fact, chosen}
+        assert seen == ["Pilot capacity: 12", "Pilot approval"]
+        assert [
+            row[0]
+            for row in agent.brain.db.execute(
+                "SELECT id FROM nodes WHERE energy > 1 ORDER BY id"
+            )
+        ] == [fact, chosen]
+        assert [h["id"] for h in agent.recall("Pilot capacity", episode_round=pending)] == [
+            fact
+        ]
+        assert agent.recall("Pilot", kinds=("episode",), episode_round=pending) == []
+        with pytest.raises(EvidenceUnavailable):
+            agent.recall(
+                "Pilot", kinds=("episode",), episode_round=pending, require_unique=True
+            )
+        with pytest.raises(ValueError):
+            agent.recall("Pilot", episode_round=key.hex)
+        with pytest.raises(ValueError):
+            RecallPolicy(episode_round=key.hex)
+        agent.retire_episode(chosen)
+        assert agent.recall("Pilot", kinds=("episode",), episode_round=key) == []
+
+
+def test_round_filter_rechecks_receipt_after_callback(house):
+    from uuid import uuid4
+
+    key = uuid4()
+    home = house.apartment("support")
+    with Agent(home) as reader, Agent(home) as writer:
+        nid = reader.learn("Pilot approval", "episode", round_id=key)
+
+        def detach(kind, text):
+            with writer.brain.db:
+                writer.brain.db.execute("DELETE FROM council_rounds WHERE episode_id=?", (nid,))
+            return True
+
+        assert reader.recall("Pilot", episode_round=key, accept=detach) == []
+        assert reader.brain.db.execute(
+            "SELECT energy FROM nodes WHERE id=?", (nid,)
+        ).fetchone() == (1.0,)

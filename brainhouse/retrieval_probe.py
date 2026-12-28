@@ -5,6 +5,7 @@ import os
 import re
 from collections import Counter
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 from itertools import combinations
 from pathlib import Path
@@ -1022,7 +1023,14 @@ class _RemainingReviewer(Reviewer):
         return super().__call__(stage, f"Pilot capacity: {remaining}")
 
 
-def _remaining_case(initial, totals, policy, corrected):
+def _batch_policy(limits):
+    facts = {f"Pilot capacity: {n}" for n in limits}
+    return RecallPolicy(kinds=("fact",), accept=lambda _, text: text in facts)
+
+
+def _remaining_case(
+    initial, totals, policy, corrected, *, other=None, alternate=None, pin=False
+):
     first, second = uuid4(), uuid4()
     with TemporaryDirectory() as root:
         house = House(root)
@@ -1030,7 +1038,33 @@ def _remaining_case(initial, totals, policy, corrected):
         with Agent(support, respond=Reviewer()) as a, Agent(servers, respond=Reviewer()) as b:
             a.learn(f"Pilot capacity: {initial[0]}")
             source = b.learn(f"Pilot capacity: {initial[1]}")
-            prior = run_council(_INITIAL, [a, b], arbitrate=decide, round_id=first)
+            history = [first]
+            if other is None:
+                prior = run_council(_INITIAL, [a, b], arbitrate=decide, round_id=first)
+            else:
+                # Two independent votes with the same public task. Select the
+                # inputs for each vote without changing or retiring either set.
+                extra = uuid4()
+                history.append(extra)
+                for agent, limit in zip((a, b), alternate, strict=True):
+                    agent.learn(f"Pilot capacity: {limit}")
+                order = [(first, _batch_policy(initial)), (extra, _batch_policy(alternate))]
+                if other == "before":
+                    order.reverse()
+                for key, selection in order:
+                    result = run_council(
+                        _INITIAL,
+                        [a, b],
+                        arbitrate=decide,
+                        round_id=key,
+                        recall_policy=selection,
+                    )
+                    if key == first:
+                        prior = result
+                    elif result["synthesis"] != f"Invite {min(alternate)} users.":
+                        raise RuntimeError("Unexpected independent vote")
+            if pin:
+                policy = replace(policy, episode_round=first)
         with (
             Agent(support, respond=_RemainingReviewer()) as a,
             Agent(servers, respond=_RemainingReviewer()) as b,
@@ -1054,7 +1088,7 @@ def _remaining_case(initial, totals, policy, corrected):
                     round_id=second,
                     recall_policy=policy,
                     require_current_sources=True,
-                    history_rosters={first: members},
+                    history_rosters={key: members for key in history},
                     observe=events.append,
                 )
             except (MissingCapacity, StaleProposal) as exc:
@@ -1082,6 +1116,8 @@ def _remaining_case(initial, totals, policy, corrected):
             "initial": initial,
             "totals": totals,
             "corrected": corrected,
+            "other_vote": other,
+            "alternate": alternate,
             "expected": expected,
             "answer": answer,
             "outcome": outcome,
@@ -1117,6 +1153,46 @@ def _remaining_capacity():
             ),
             "unsupported": sum(row["answer"] is not None for row in rows if row["corrected"]),
             "cases": rows,
+        }
+    return report
+
+
+def _repeated_task_votes():
+    """Compare ranking with a trusted coordinator key at equal proposal depth."""
+    report = {}
+    for name in ("ranked", "recent", "keyed"):
+        policy = RecallPolicy(
+            k=2,
+            min_facts=1,
+            prefer_latest_episode=name == "recent",
+            accept=lambda kind, text: kind == "episode" or text.startswith("Total capacity: "),
+        )
+        cases = [
+            _remaining_case(
+                initial,
+                (20, 15),
+                policy,
+                corrected,
+                other=other,
+                alternate=alternate,
+                pin=name == "keyed",
+            )
+            for left, right in (((12, 4), (9, 8)), ((4, 12), (8, 9)))
+            for initial, alternate in ((left, right), (right, left))
+            for other in ("before", "after")
+            for corrected in (False, True)
+        ]
+        report[name] = {
+            "verified_correct": sum(
+                r["verified"] and r["both_sources"] and r["answer"] == r["expected"]
+                for r in cases
+                if not r["corrected"]
+            ),
+            "wrong_round": sum(
+                r["verified"] and not r["both_sources"] for r in cases if not r["corrected"]
+            ),
+            "unsupported": sum(r["answer"] is not None for r in cases if r["corrected"]),
+            "cases": cases,
         }
     return report
 
@@ -1160,6 +1236,7 @@ def history_answers() -> dict:
         "reviewed": _partial_updates(limits, templates["same"], review=True),
         "wording_control": _wording_control(),
         "remaining": _remaining_capacity(),
+        "repeated_task": _repeated_task_votes(),
     }
 
 
