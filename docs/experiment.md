@@ -922,6 +922,27 @@ inside its `propose` callback, so the stage names can differ from `calls`.
 Rules leave both trace and stage summary empty. The report omits prompts,
 raw responses, endpoint details and exception messages.
 
+### Did a request produce a usable reply?
+
+`model_requests` counts provider attempts, including failures to connect.
+Each built-in HTTP attempt records the last transport milestone reached.
+In `model_stages`, the `transport` counts group these mutually exclusive
+outcomes. An absent category has count zero.
+
+| Milestone | What the client observed |
+| --- | --- |
+| `send_unconfirmed` | Sending did not finish. The server may have received some data. |
+| `sent` | The client finished sending but could not read response headers. |
+| `response` | Response headers arrived. The status can indicate failure and the body may be incomplete or invalid. |
+| `unknown` | No transport information, for example with a custom test provider. |
+
+These milestones cannot establish how often the server ran inference.
+For usable outputs, sum `numeric_replies`, `abstentions` and `failures`
+to recover the stage's `requests`. Zero counts as a numeric reply.
+Only a valid explicit null in the optional assessment task counts as an
+abstention. A provider refusal counts as a failure. The transport label
+also appears in the arbitration and review comparisons under `attempts`.
+
 The comparison is inspired by [multiagent debate](https://arxiv.org/abs/2305.14325)
 and its [reference implementation](https://github.com/composable-models/llm_multiagent_debate).
 The synthetic inputs and four-stage protocol are specific to BrainHouse.

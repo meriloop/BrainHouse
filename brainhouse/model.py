@@ -79,6 +79,7 @@ class ProviderError(Exception):
     def __init__(self, message: str, stage: str = "", reason: str = "unavailable"):
         super().__init__(message)
         self.stage = stage if stage in _INSTRUCTIONS else "unknown"
+        self.transport = None
         self.reason = reason if reason in ("rejected", "invalid") else "unavailable"
 
 
@@ -188,6 +189,7 @@ class PilotModel:
             }
         ).encode()
         reason = "unavailable"
+        transport = "send_unconfirmed"
         try:
             with closing(connection(origin.hostname, origin.port, timeout=30)) as client:
                 if self.cancelled is not None:
@@ -198,8 +200,10 @@ class PilotModel:
                     if self.cancelled():
                         raise ProviderError("Session stopped", stage)
                 client.request("POST", "/v1/chat/completions", payload, headers)
+                transport = "sent"
                 with _interruptible(client.sock, self.cancelled):
                     with closing(client.getresponse()) as response:
+                        transport = "response"
                         if response.status >= 500:
                             raise ProviderError("Provider unavailable", stage)
                         if response.status != 200:
@@ -245,12 +249,15 @@ class PilotModel:
                         return int(match[1])
                     if stage == "assess":
                         return None
-        except ProviderError:
+        except ProviderError as exc:
+            exc.transport = transport
             raise
         except Exception:
             # Raise outside the exception handler to detach sensitive exception context.
             pass
-        raise ProviderError("Provider unavailable or invalid count", stage, reason)
+        error = ProviderError("Provider unavailable or invalid count", stage, reason)
+        error.transport = transport
+        raise error
 
 
 class CountProvider(Protocol):

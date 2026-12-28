@@ -15,6 +15,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.calls.append((self.path, "Authorization" in self.headers, data))
+        if getattr(self.server, "disconnect", False):
+            self.close_connection = True
+            return
         if getattr(self.server, "stall", False):
             if self.server.stall == "body":
                 self.send_response(200)

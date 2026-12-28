@@ -643,6 +643,23 @@ def test_repeated_order_preserves_sign_and_only_omits_incomplete_differences(end
     }
 
 
+def test_order_repeat_reports_headers_even_on_provider_rejection(endpoint):
+    endpoint.status = 429
+    endpoint.replies = ["discard-me"] * 8
+    report = compare_arbiters(
+        SAMPLE,
+        PilotModel("local", endpoint.origin, "fixture"),
+        check_order=True,
+        repeat_order=True,
+    )
+    assert report["model_requests"] == len(endpoint.calls) == 8
+    assert all(
+        a["transport"] == "response" and a["error"] == "rejected" and a["count"] is None
+        for a in report["attempts"]
+    )
+    assert "discard-me" not in json.dumps(report)
+
+
 def test_repeat_requires_explicit_order_check(monkeypatch):
     configured = Mock()
     monkeypatch.setattr(PilotModel, "configured", configured)

@@ -74,8 +74,12 @@ class _RecordedModel:
                 entry["abstained"] = entry["count"] is None
             else:
                 entry["count"] = self.model.count(stage, prompt)
+            if type(self.model) is PilotModel:
+                entry["transport"] = "response"
             return entry["count"]
         except ProviderError as exc:
+            if type(self.model) is PilotModel:
+                entry["transport"] = exc.transport
             entry["error"] = exc.reason
             raise
         finally:
@@ -507,6 +511,9 @@ def _summary(rows):
                 "requests": len(entries),
                 "input_chars": sum(e["input_chars"] for e in entries),
                 "failures": sum(e["error"] is not None for e in entries),
+                "numeric_replies": sum(e["count"] is not None for e in entries),
+                "abstentions": sum(e.get("abstained", False) for e in entries),
+                "transport": dict(Counter(e.get("transport") or "unknown" for e in entries)),
                 "median_ms": median(e["latency_ms"] for e in entries),
             }
             for stage, entries in stages.items()

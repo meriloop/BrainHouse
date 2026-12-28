@@ -938,6 +938,15 @@ def test_unsupported_guess_and_invalid_reply_are_not_abstentions(endpoint):
     assert omitted["abstentions"] == omitted["policy_successes"] == 0
     assert omitted["correct_without_both_limits"] > 0
     assert omitted["model_stages"]["assess"]["failures"] == 8
+    for summary, abstentions in ((full, 8), (omitted, 0)):
+        stage = summary["model_stages"]["assess"]
+        assert stage["transport"] == {"response": 16}
+        assert stage["abstentions"] == abstentions
+        assert stage["numeric_replies"] == 8
+        assert (
+            stage["numeric_replies"] + stage["abstentions"] + stage["failures"]
+            == stage["requests"]
+        )
     assert "discard-me" not in str(report)
 
 
@@ -1614,6 +1623,7 @@ def test_provider_errors_remain_in_denominator():
         stats = metrics["model_stages"][stage]
         assert metrics["input_chars"] == stats["input_chars"] > 0
         assert stats["requests"] == stats["failures"] == len(CASES)
+        assert stats["transport"] == {"unknown": len(CASES)}
         assert stats["median_ms"] >= 0
         assert metrics["accuracy"] == metrics["wrong_answers"] == 0
         assert metrics["joint_accuracy"] == 0
@@ -1663,3 +1673,46 @@ def test_provider_refusal_is_not_a_successful_omission_abstention(endpoint):
     assert row["model_trace"][0]["error"] == "invalid"
     assert "fixture-only" not in json.dumps(row)
     assert len(endpoint.calls) == 1
+
+
+def test_transport_separates_attempts_delivery_and_valid_counts(endpoint, monkeypatch):
+    from http.client import HTTPConnection
+
+    trial = Trial("single-context", PilotModel("local", endpoint.origin, "fixture"))
+    rows = []
+
+    def offline(*args):
+        raise ConnectionRefusedError("discard-me")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(HTTPConnection, "connect", offline)
+        rows.append(trial.run(0, 12))
+    assert not endpoint.calls
+    endpoint.disconnect = True
+    rows.append(trial.run(0, 12))
+    endpoint.disconnect = False
+    endpoint.replies = ["discard-me", "invalid", '{"count":0}']
+    endpoint.status = 503
+    rows.append(trial.run(0, 12))
+    endpoint.status = 200
+    rows.append(trial.run(0, 12))
+    rows.append(trial.run(0, 12))
+    summary = _summary(rows)
+    stage = summary["model_stages"]["synthesize"]
+    assert stage["requests"] == summary["model_requests"] == 5
+    assert len(endpoint.calls) == 4
+    assert stage["transport"] == {"send_unconfirmed": 1, "sent": 1, "response": 3}
+    assert stage["numeric_replies"] == summary["accuracy"] * 5 == 1
+    assert stage["abstentions"] == 0 and stage["failures"] == 4
+    assert [row["model_trace"][0]["error"] for row in rows] == ["unavailable"] * 3 + [
+        "invalid",
+        None,
+    ]
+    assert [row["model_trace"][0]["transport"] for row in rows] == [
+        "send_unconfirmed",
+        "sent",
+    ] + ["response"] * 3
+    assert all(
+        value not in json.dumps([rows, summary])
+        for value in ("discard-me", endpoint.origin, "fixture")
+    )
