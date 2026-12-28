@@ -143,9 +143,18 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
         attempts=[],
         expected=12,
         recorded_answer=14,
+        recorded_positions=dict(
+            gap_before=8,
+            gap_after=3,
+            gap_change=-5,
+            capacity_delta_before=0,
+            capacity_delta_after=2,
+            absolute_error_change=2,
+        ),
         stage_path=dict(proposal_min="exact", revision_min="over", decision="over"),
     )
     review = dict(
+        recorded_positions=replay["recorded_positions"].copy(),
         model_requests=0,
         attempts=[],
         plan=[dict(peer_review=n, input_chars=520) for n in (11, 16, 16, 11, 14, 19, 19, 14)],
@@ -199,6 +208,8 @@ def test_release_exercises_each_documented_offline_probe(tmp_path, monkeypatch):
             "round lookup verification",
         ),
         (replay, "recorded_answer", 12, "recorded decision"),
+        (replay["recorded_positions"], "absolute_error_change", -2, "recorded decision"),
+        (review["recorded_positions"], "gap_change", 5, "offline review"),
         (review, "model_requests", 1, "offline review"),
         (review["plan"][1], "input_chars", 522, "offline review"),
         (review["sensitivity"]["support"], "shifted_minus_recorded", [0, 0], "offline review"),

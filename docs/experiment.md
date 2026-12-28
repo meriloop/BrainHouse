@@ -940,6 +940,23 @@ limits and seven observed numbers. It contains no raw prompts or engine metadata
 This is a single observed failure, separate from the paired rule-based results.
 It does not establish a model error rate or a causal effect of deliberation.
 
+### Did the teams get closer to each other and to the target?
+
+Both `--compare-reviews` and `--compare-arbiters` report
+`recorded_positions` from the verified replies. The gap is the absolute
+difference between the two counts. The capacity delta subtracts the
+measured target from the smaller count in each pair.
+
+| Recorded pair | Counts | Gap | Capacity delta |
+| --- | --- | ---: | ---: |
+| Proposals | 12 and 20 | 8 | 0 |
+| Revisions | 14 and 17 | 3 | +2 |
+
+Here `gap_change` is −5 and `absolute_error_change` is +2. The teams
+moved closer together while their lower estimate moved farther from the
+target. The comparison excludes the arbiter's answer. It describes the
+observed sequence without attributing the change to peer review.
+
 ## Does seeing the peer review change the revision?
 
 Inspect the planned comparison offline.
@@ -975,6 +992,11 @@ in a separate run. Each request starts from the same recorded history
 for that team. A new revision never feeds another request. No new proposal,
 critique or arbitration is generated.
 
+- `review_positions` applies the same gap and error calculations to
+  fresh replies without the review (before) and with it (after), regardless
+  of request order. It is null offline or if any of the four replies failed.
+  The separate `--vary-review` experiment has no hidden-review condition
+  and omits this field.
 - `with_minus_without` gives each team's signed change in invitations.
 - `revision_min` takes the smaller of the two replies in each variant.
 - `absolute_error_change` subtracts the error without review from the

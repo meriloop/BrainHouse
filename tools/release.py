@@ -403,6 +403,15 @@ def check_readme_commands(python, folder):
         or replay["stage_path"]
         != {"proposal_min": "exact", "revision_min": "over", "decision": "over"}
         or (replay["expected"], replay["recorded_answer"]) != (12, 14)
+        or replay["recorded_positions"]
+        != dict(
+            gap_before=8,
+            gap_after=3,
+            gap_change=-5,
+            capacity_delta_before=0,
+            capacity_delta_after=2,
+            absolute_error_change=2,
+        )
     ):
         raise ValueError("Unexpected recorded decision")
     review = report("experiment", "--compare-reviews", sample, "--vary-review")
@@ -410,6 +419,7 @@ def check_readme_commands(python, folder):
     if (
         review["model_requests"] != 0
         or review["attempts"]
+        or review["recorded_positions"] != replay["recorded_positions"]
         or [item["peer_review"] for item in plan] != [11, 16, 16, 11, 14, 19, 19, 14]
         or any(
             len({item["input_chars"] for item in batch}) != 1 for batch in (plan[:4], plan[4:])

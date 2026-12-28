@@ -1110,6 +1110,35 @@ def _review_sensitivity(plan, attempts):
     return results
 
 
+def _position_change(before, after, expected):
+    """Compare disagreement and accuracy only when both pairs are complete."""
+
+    def gap(pair):
+        return abs(pair["support"] - pair["servers"])
+
+    for pair in (before, after):
+        if any(pair.get(team) is None for team in ("support", "servers")):
+            return None
+    old_gap, new_gap = gap(before), gap(after)
+    old_delta = min(before.values()) - expected
+    new_delta = min(after.values()) - expected
+    return {
+        "gap_before": old_gap,
+        "gap_after": new_gap,
+        "gap_change": new_gap - old_gap,
+        "capacity_delta_before": old_delta,
+        "capacity_delta_after": new_delta,
+        "absolute_error_change": abs(new_delta) - abs(old_delta),
+    }
+
+
+def _recorded_positions(trace, expected):
+    def counts(stage):
+        return {e["actor"]: e["count"] for e in trace if e["stage"] == stage}
+
+    return _position_change(counts("propose"), counts("revise"), expected)
+
+
 def compare_reviews(
     path: Path, model: PilotModel | None = None, *, reverse_order=False, vary_review=False
 ):
@@ -1148,6 +1177,7 @@ def compare_reviews(
         "expected": expected,
         "recorded_revision_min": min(e["count"] for e in trace if e["stage"] == "revise"),
         "recorded_answer": trace[-1]["count"],
+        "recorded_positions": _recorded_positions(trace, expected),
         "plan": [info for info, _ in plan],
         "attempts": attempts,
         "model_requests": len(attempts),
@@ -1163,9 +1193,9 @@ def compare_reviews(
     def difference(before, after):
         return None if before is None or after is None else after - before
 
-    def error(variant):
-        value = minima[variant]
-        return None if value is None else abs(value - expected)
+    controlled = _position_change(
+        revisions["without_review"], revisions["with_review"], expected
+    )
 
     return {
         **report,
@@ -1176,7 +1206,8 @@ def compare_reviews(
             )
             for actor in limits
         },
-        "absolute_error_change": difference(error("without_review"), error("with_review")),
+        "review_positions": controlled,
+        "absolute_error_change": controlled["absolute_error_change"] if controlled else None,
     }
 
 
@@ -1249,6 +1280,7 @@ def compare_arbiters(
         "revisions": revisions,
         "revision_min": min(revisions.values()),
         "recorded_answer": trace[-1]["count"],
+        "recorded_positions": _position_change(proposals, revisions, expected),
         "stage_path": _stage_path(proposals, revisions, trace[-1]["count"], expected),
         "recorded_capacity_delta": trace[-1]["delta"],
         **({"answers_differ": changes} if check_order else {}),

@@ -64,6 +64,19 @@ def test_offline_review_plan_has_no_invented_results(endpoint, monkeypatch, caps
     assert report["mode"] == "offline" and report["model_requests"] == 0
     assert not endpoint.calls and not report["attempts"]
     assert report["recorded_revision_min"] == report["recorded_answer"] == 14
+    assert report["review_positions"] is None
+    assert (
+        report["recorded_positions"]
+        == compare_arbiters(SAMPLE)["recorded_positions"]
+        == {
+            "gap_before": 8,
+            "gap_after": 3,
+            "gap_change": -5,
+            "capacity_delta_before": 0,
+            "capacity_delta_after": 2,
+            "absolute_error_change": 2,
+        }
+    )
     assert report["expected"] == 12
     assert [c["peer_review"] for c in report["plan"]] == [None, 16, 14, None]
     assert set(report["revision_min"].values()) == {None}
@@ -87,6 +100,7 @@ def test_review_control_changes_only_peer_line(endpoint, monkeypatch, capsys, re
     assert report["with_minus_without"] == {"support": 2, "servers": -3}
     assert report["revision_min"] == {"with_review": 14, "without_review": 12}
     assert report["absolute_error_change"] == 2
+    assert report["review_positions"] == report["recorded_positions"]
     assert [r["own_limit_delta"] for r in report["attempts"]] == (
         [2, 0, -5, -8] if reverse else [0, 2, -8, -5]
     )
@@ -218,6 +232,24 @@ def test_review_failure_has_no_single_speaker_minimum(endpoint, tmp_path):
     assert result["revision_min"] == {"without_review": 0, "with_review": None}
     assert result["with_minus_without"] == {"support": None, "servers": -1}
     assert result["absolute_error_change"] is None
+    assert result["review_positions"] is None
+    assert result["recorded_positions"]["gap_change"] == -5
+
+
+def test_unanimous_replies_can_be_less_accurate_than_split_replies(endpoint):
+    endpoint.replies = [json.dumps({"count": n}) for n in (11, 0, 0, 18)]
+    result = compare_reviews(SAMPLE, PilotModel("local", endpoint.origin, "fixture"))
+    assert result["review_positions"] == dict(
+        gap_before=7,
+        gap_after=0,
+        gap_change=-7,
+        capacity_delta_before=-1,
+        capacity_delta_after=-12,
+        absolute_error_change=11,
+    )
+    assert result["absolute_error_change"] == 11
+    assert result["recorded_positions"]["absolute_error_change"] == 2
+    assert len(endpoint.calls) == 4
 
 
 def test_recording_inspection_is_offline(endpoint, monkeypatch):
