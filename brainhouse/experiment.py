@@ -140,6 +140,8 @@ class Trial:
                 prompt = "\n".join(
                     [line for line in prompt.splitlines() if line not in records] + delivered
                 )
+                if not self.single and not self.model:
+                    self._proposal_inputs[team] = prompt
                 readings = {"support": [], "servers": []}
                 for name, value in CURRENT.findall(prompt):
                     readings[name].append(value)
@@ -232,11 +234,13 @@ class Trial:
         recall_k=None,
         recall_query=None,
         reverse=False,
+        reverse_speakers=False,
         recall_policy=None,
     ):
         if omit is not None and not (self.single and self.memory and omit in ARCHIVE):
             raise ValueError("Omission requires a team and the single-memory arm")
         self._planner_input = None
+        self._proposal_inputs = {}
         self.calls = Counter()
         self.measurements = {}
         self.arbiter_measurements = None
@@ -281,7 +285,7 @@ class Trial:
                 else:
                     run_council(
                         TASK,
-                        agents,
+                        agents[::-1] if reverse_speakers else agents,
                         arbitrate=timed_arbiter,
                         recall_policy=recall_policy,
                         on_episode=lambda name, _: saved_agents.append(name),
@@ -886,6 +890,55 @@ def _depth_cell(suite, cases, reverse, query, k, mode):
     }
 
 
+def _council_budget_check(pair, original, inputs, options):
+    """Recover skipped lookups by swapping speakers in a separate disposable council."""
+
+    def replay(limits, swap):
+        trial = Trial("council-memory", None)
+        row = trial.run(*limits, reverse_speakers=swap, **options)
+        if row["cleanup_failed"] or row["error"] not in (None, "missing_evidence"):
+            raise OSError("Council comparison unavailable")
+        return row, trial._proposal_inputs
+
+    def combine(first, second):
+        if any(first[name] != second[name] for name in first.keys() & second.keys()):
+            raise ValueError("Independent proposal inputs changed with speaker order")
+        combined = first | second
+        if combined.keys() != {"support", "servers"}:
+            raise ValueError("Missing independent proposal input")
+        return combined
+
+    swapped, second = replay(pair, True)
+    combined = combine(inputs, second)
+    result = {
+        "swapped_calls": sum(swapped["calls"].values()),
+        "swapped_status": swapped["limit_status"],
+        "swapped_answer": swapped["answer"],
+        "swapped_error": swapped["error"],
+    }
+    visible = {name: _only_visible_limit(prompt) for name, prompt in combined.items()}
+    missing = [name for name, value in visible.items() if value is None]
+    result["missing"] = sorted(missing)
+    if not missing:
+        result["outcome"] = "both_visible"
+    elif 0 in visible.values():
+        result["outcome"] = "fixed_zero"
+    else:
+        alternate = list(pair)
+        for index, name in enumerate(("support", "servers")):
+            if name in missing:
+                alternate[index] = 0 if original["expected"] else 999
+        other, left = replay(alternate, False)
+        mirrored, right = replay(alternate, True)
+        result.update(
+            alternate_calls=sum(other["calls"].values()) + sum(mirrored["calls"].values()),
+            alternate_limits=alternate,
+            alternate_expected=other["expected"],
+            outcome="same_input" if combined == combine(left, right) else "changed_input",
+        )
+    return result
+
+
 def _two_record_budget():
     """Match total proposal slots, not response calls or store partitioning."""
     current = RecallPolicy(accept=lambda kind, text: not text.startswith("Archived "))
@@ -900,16 +953,21 @@ def _two_record_budget():
             rows = []
             for reverse in (False, True):
                 for pair in CASES:
-                    row = Trial(arm, None).run(
-                        *pair,
+                    trial = Trial(arm, None)
+                    options = dict(
                         recall_k=k,
                         reverse=reverse,
                         recall_query=transform,
                         recall_policy=policy,
                     )
+                    row = trial.run(*pair, **options)
                     if row["cleanup_failed"] or row["error"] in ("storage", "storage_setup"):
                         raise OSError("Trial storage unavailable")
                     row["reverse"] = reverse
+                    if not trial.single:
+                        row["speaker_check"] = _council_budget_check(
+                            pair, row, trial._proposal_inputs, options
+                        )
                     rows.append(row)
             groups[arm] = {"k": k, "summary": _summary(rows), "rows": rows}
         report[name] = groups

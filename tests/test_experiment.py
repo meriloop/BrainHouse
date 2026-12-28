@@ -426,10 +426,47 @@ def check_two_record_budget(report):
                 if k == 1:
                     assert row["isolation_checks"] == row["facts_seen"]
                     assert len(row["positions"]["revise"]) == (2 if row["correct"] else 0)
+            if arm == "council-memory":
+                check_speaker_order(rows, method)
+            else:
+                assert all("speaker_check" not in r for r in rows)
             if method == "objective":
                 assert [(r["limits"], r["reverse"]) for r in rows if not r["correct"]] == [
                     ([25, 12], True)
                 ]
+
+
+def check_speaker_order(rows, method):
+    from collections import Counter
+
+    counts = {
+        "task": (28, dict(both_visible=2, fixed_zero=2, same_input=11, changed_input=1)),
+        "objective": (107, dict(both_visible=15, changed_input=1)),
+        "exclude_archive": (112, dict(both_visible=16)),
+    }
+    calls, outcomes = counts[method]
+    assert sum(r["speaker_check"]["swapped_calls"] for r in rows) == calls
+    assert Counter(r["speaker_check"]["outcome"] for r in rows) == outcomes
+    for row in rows:
+        check = row["speaker_check"]
+        assert check["swapped_answer"] == row["answer"]
+        assert check["swapped_error"] == row["error"]
+        assert "Pilot capacity" not in str(check)
+        for index, name in enumerate(("support", "servers")):
+            states = {row["limit_status"][name], check["swapped_status"][name]} - {"skipped"}
+            assert states == ({"missing"} if name in check["missing"] else {"present"})
+            if "alternate_limits" in check:
+                changed = check["alternate_limits"][index] != row["limits"][index]
+                assert changed == (name in check["missing"])
+        if "alternate_limits" in check:
+            assert (
+                check["alternate_expected"] == min(check["alternate_limits"]) != row["expected"]
+            )
+            assert 2 <= check["alternate_calls"] <= 14
+        elif check["outcome"] == "fixed_zero":
+            assert row["expected"] == 0 and row["answer"] is None
+        else:
+            assert row["correct"] and check["missing"] == []
 
 
 def test_two_slots_can_drop_a_stored_limit_even_when_copying_would_be_exact():

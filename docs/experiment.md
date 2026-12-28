@@ -594,6 +594,39 @@ before debate, when the stores are searched separately. Only the maximum
 number of retrieved records is matched. Calls count offline responses,
 including failed attempts. No model requests are made.
 
+### Did the second team miss a reading or never get a turn?
+
+Each council row includes a `speaker_check`. A fresh council lets Servers
+speak first, preserving the task, search budget, record order and limits.
+Each team now has at least one proposal attempt across the two runs.
+When a team speaks in both runs, the probe checks that its independent
+proposal inputs match. It reports the unavailable readings in `missing`.
+The two councils never share their prompts or cooperate across runs.
+
+| Search | Both teams found their readings | Only Support found its reading | Only Servers found its reading | Neither | Calls with Servers first |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full task | 2 | 13 | 0 | 1 | 28 |
+| Objective only | 15 | 0 | 1 | 0 | 107 |
+| Exclude archives | 16 | 0 | 0 | 0 | 112 |
+
+Swapping speakers preserved all answers and failures. On the full task,
+Servers usually retrieved an archive. Putting that team first cut calls
+from 41 to 28 because a failed proposal stops the trial before critique.
+
+When a reading is missing and no visible zero fixes the minimum, the probe
+changes each hidden limit to zero (999 if the original target was zero).
+It reruns both speaker orders and compares each team's full proposal input
+with its original text. In 11 of 16 full-task cases, both inputs stayed
+identical while the correct answer changed. Two cases had a visible zero.
+In the case where neither reading was found, changing both limits changed
+retrieval, so the comparison was inconclusive. The objective-only miss was
+also inconclusive. These comparisons concern independent proposal inputs.
+No critique or arbitration ran in the failed original trials.
+
+The original summary excludes diagnostic runs. `swapped_calls` counts the
+reversed run and `alternate_calls` counts both runs with changed limits when
+applicable. Only numeric results and categorical diagnostics are exported.
+
 ## Studio retrieval depth
 
 Run `python -m brainhouse.experiment --studio-depth` offline. The paired
