@@ -18,6 +18,11 @@ from .pilot import MissingCapacity
 _LOCAL = re.compile(r"http://127[.]0[.]0[.]1(?::[0-9]{1,5})?/?")
 _CLOUD = re.compile(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/?")
 _MAX_BYTES = 65536
+# Only JSON whitespace is legal around the single public field.
+_PUBLIC_COUNT = re.compile(
+    r'[ \t\r\n]*\{[ \t\r\n]*"count"[ \t\r\n]*:[ \t\r\n]*'
+    r"(null|0|[1-9][0-9]{0,2})[ \t\r\n]*\}[ \t\r\n]*"
+)
 TAGGED_CAPACITY = re.compile(
     r"^Pilot capacity for (support|servers): ([0-9]{1,3})$", re.MULTILINE
 )
@@ -153,7 +158,7 @@ class PilotModel:
         )
 
     def count(self, stage: str, prompt: str) -> int:
-        """Accept only a bounded public number. Ignore all provider metadata."""
+        """Accept only a bounded public number from a successful response."""
         if stage == "assess":
             raise ValueError("Use assess for optional planner answers")
         result = self._request(stage, prompt)
@@ -212,13 +217,17 @@ class PilotModel:
                 if len(data) > _MAX_BYTES:
                     raise ValueError
                 # A request represents one public reply, including an abstention.
-                choices = parse_wire_json(data)["choices"]
+                reply = parse_wire_json(data)
+                choices = reply["choices"]
                 if not isinstance(choices, list) or len(choices) != 1:
                     raise ValueError
                 choice = choices[0]
                 if choice.get("finish_reason", "stop") != "stop":
                     raise ValueError
                 message = choice["message"]
+                # Some adapters return HTTP 200 with both an error and partial content.
+                if any(part.get("error") is not None for part in (reply, choice, message)):
+                    raise ValueError
                 if message.get("role", "assistant") != "assistant":
                     raise ValueError
                 # A refusal or tool request can coexist with numeric text.
@@ -230,16 +239,12 @@ class PilotModel:
                 ):
                     raise ValueError
                 content = message["content"]
-                if isinstance(content, str):
-                    if stage == "assess" and re.fullmatch(
-                        r'\s*\{\s*"count"\s*:\s*null\s*\}\s*', content
-                    ):
-                        return None
-                    match = re.fullmatch(
-                        r'\s*\{\s*"count"\s*:\s*(0|[1-9][0-9]{0,2})\s*\}\s*', content
-                    )
-                    if match:
+                match = _PUBLIC_COUNT.fullmatch(content)
+                if match:
+                    if match[1] != "null":
                         return int(match[1])
+                    if stage == "assess":
+                        return None
         except ProviderError:
             raise
         except Exception:

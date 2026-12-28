@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from brainhouse.experiment import compare_arbiters, main
-from brainhouse.model import PilotModel
+from brainhouse.model import PilotModel, ProviderError
 from brainhouse.session import RecordedModel, session
 
 SAMPLE = Path(__file__).resolve().parents[1] / "docs" / "pilot-over-capacity.json"
@@ -86,6 +86,33 @@ def test_recording_inspection_is_offline(endpoint, monkeypatch):
             (10, "synthesize", "arbiter", 14, 12, 2),
         )
     ]
+
+
+def test_error_on_recorded_final_count_is_not_a_completed_decision(endpoint):
+    trace = compare_arbiters(SAMPLE)["recorded_trace"]
+    model = PilotModel("local", endpoint.origin, "fixture")
+
+    def reply(call):
+        count = trace[(call - 1) % len(trace)]["count"]
+        message = {"content": json.dumps({"count": count})}
+        response = {"choices": [{"message": message}]}
+        if call == len(trace):
+            response["error"] = {"message": "discard-me"}
+        endpoint.raw_reply = json.dumps(response).encode()
+        return ()
+
+    endpoint.reply_headers = reply
+    partial, complete = [], []
+    with pytest.raises(ProviderError) as exc:
+        session(12, 25, partial.append, model=model)
+    assert exc.value.stage == "synthesize" and exc.value.reason == "invalid"
+    assert partial[-1]["stage"] == "revise"
+    assert "discard-me" not in json.dumps(partial)
+    session(12, 25, complete.append, model=model)
+    assert len(endpoint.calls) == 14
+    assert partial == complete[:-2]
+    assert complete[-2]["text"] == "Invite 14 users."
+    assert complete[-1]["stage"] == "saved"
 
 
 @pytest.mark.parametrize(

@@ -301,6 +301,11 @@ requested by the provider. The omission experiment also treats a refusal
 accompanying a null count as a provider error, so it cannot earn credit
 for abstaining.
 
+A non-null `error` in the response, choice or message invalidates the
+entire reply, even with HTTP 200 and a plausible count. If present,
+`finish_reason` must be `stop`. The adapter accepts only standard JSON
+whitespace around the count field.
+
 Each reply must contain a single JSON object such as `{"count":17}` in the assistant's
 content field. Only integers from 0 through 999 are accepted. The studio renders the
 numbers using fixed phrases. It preserves suboptimal answers and stops on malformed

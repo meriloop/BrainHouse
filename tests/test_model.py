@@ -322,11 +322,38 @@ def test_non_answer_metadata_cannot_become_a_vote_or_abstention(endpoint, extra,
     assert len(endpoint.calls) == 1
 
 
+@pytest.mark.parametrize("assess", [False, True])
+@pytest.mark.parametrize("fault", ["response", "choice", "message", "spacing", "length"])
+def test_conflicting_reply_cannot_authorize_a_vote_or_abstention(endpoint, assess, fault):
+    model = PilotModel("local", endpoint.origin, "fixture")
+    message = {"content": json.dumps({"count": None if assess else 14})}
+    choice = {"message": message, "finish_reason": "stop"}
+    response = {"choices": [choice]}
+    if fault == "spacing":
+        message["content"] = "\u00a0" + message["content"]
+    elif fault == "length":
+        choice["finish_reason"] = "length"
+    else:
+        part = {"response": response, "choice": choice, "message": message}[fault]
+        part["error"] = {"message": "discard-me"}
+    endpoint.raw_reply = json.dumps(response).encode()
+    with pytest.raises(ProviderError) as exc:
+        if assess:
+            model.assess("pilot")
+        else:
+            model.count("synthesize", "pilot")
+    assert exc.value.stage == ("assess" if assess else "synthesize")
+    assert exc.value.reason == "invalid" and exc.value.__context__ is None
+    assert "discard-me" not in str(exc.value)
+    assert len(endpoint.calls) == 1
+
+
 def test_single_assistant_choice_preserves_public_vote(endpoint):
-    message = {"role": "assistant", "content": '{"count":0}', "reasoning_content": "discard-me"}
-    message.update(refusal=None, tool_calls=[], function_call=None)
-    choice = {"message": message, "finish_reason": "stop", "index": 0}
-    endpoint.raw_reply = json.dumps({"choices": [choice]}).encode()
+    message = {"role": "assistant", "reasoning_content": "discard-me"}
+    message.update(refusal=None, tool_calls=[], function_call=None, error=None)
+    message["content"] = '\t{ "count"\r\n: 0 }\n'
+    choice = {"message": message, "finish_reason": "stop", "index": 0, "error": None}
+    endpoint.raw_reply = json.dumps({"choices": [choice], "error": None}).encode()
     assert PilotModel("local", endpoint.origin, "fixture").count("propose", "pilot") == 0
 
 
