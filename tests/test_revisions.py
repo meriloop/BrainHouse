@@ -1346,6 +1346,149 @@ def _save_reference(agent, key, task, source):
     )
 
 
+def test_guard_blocks_partial_council_before_inference_after_restart(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, last = uuid4(), uuid4()
+    calls = []
+
+    def reply(stage, prompt):
+        calls.append(stage)
+        return "pilot"
+
+    def member(name):
+        return Agent(
+            house.apartment(name), respond=reply, encoder=lambda batch: [[1.0] for _ in batch]
+        )
+
+    def interrupted(name, nid):
+        if name == "west":
+            raise OSError("interrupted")
+
+    with member("east") as a, member("west") as b, member("north") as c:
+        for agent in (a, b, c):
+            agent.learn("pilot")
+        with pytest.raises(OSError, match="interrupted"):
+            run_council(
+                "pilot", [a, b, c], arbitrate=reply, round_id=first, on_episode=interrupted
+            )
+
+    calls.clear()
+    with member("east") as a, member("west") as b, member("north") as c, member("south") as d:
+        d.learn("pilot")
+        assert a.episode_for_round(first) and b.episode_for_round(first)
+        assert c.episode_for_round(first) is None
+        assert a.brain.sources_current((a.episode_for_round(first),))
+        for rosters in ({}, {first: [a, b]}, {first: [a, b, c]}):
+            events = []
+            with pytest.raises(StaleProposal, match="history"):
+                run_council(
+                    "pilot",
+                    [a, d],
+                    arbitrate=reply,
+                    round_id=last,
+                    observe=events.append,
+                    require_current_sources=True,
+                    history_rosters=rosters,
+                )
+            assert [e["stage"] for e in events] == ["task", "recall"]
+            assert not calls
+            assert all(agent.episode_for_round(last) is None for agent in (a, d))
+        assert not a.read_episode(a.episode_for_round(first))["retired"]
+        run_council(
+            "pilot",
+            [a, d],
+            arbitrate=reply,
+            round_id=last,
+            require_current_sources=True,
+            history_rosters={first: [a, b, c]},
+            recall_policy=RecallPolicy(kinds=("fact",)),
+        )
+        assert len(calls) == 7
+        assert (
+            read_round_decision(
+                last, [a, d], expected_task="pilot", verify_history=True, history_rosters={}
+            )
+            == "pilot"
+        )
+
+
+def test_guard_follows_earlier_peer_changes_during_review(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+    first, middle, last = uuid4(), uuid4(), uuid4()
+
+    def reply(stage, prompt):
+        return "pilot"
+
+    with (
+        Agent(house.apartment("east")) as a,
+        Agent(house.apartment("west")) as b,
+        Agent(house.apartment("north"), respond=reply) as c,
+        Agent(house.apartment("south"), respond=reply) as d,
+    ):
+        fact = a.learn("pilot")
+        _save_reference(a, first, "pilot", fact)
+        prior = _save_reference(b, first, "pilot", b.learn("pilot"))
+        _save_reference(b, middle, "pilot", prior)
+        _save_reference(c, middle, "pilot", c.learn("pilot"))
+        d.learn("pilot")
+        history = {first: [a, b], middle: [b, c]}
+        events = []
+
+        def observe(event):
+            events.append(event["stage"])
+            if event["stage"] == "critique":
+                with Agent(a.home) as writer:
+                    writer.correct_fact(fact, "updated")
+
+        with pytest.raises(StaleProposal, match="history"):
+            run_council(
+                "pilot",
+                [c, d],
+                arbitrate=reply,
+                round_id=last,
+                observe=observe,
+                require_current_sources=True,
+                history_rosters=history,
+            )
+        assert events == ["task", "recall", "propose", "recall", "propose", "critique"]
+        assert c.episode_for_round(last) is d.episode_for_round(last) is None
+
+
+def test_history_guard_refuses_unkeyed_episodes_and_invalid_options(tmp_path):
+    from uuid import uuid4
+
+    house = House(tmp_path)
+
+    def reply(stage, prompt):
+        pytest.fail("unexpected inference")
+
+    with (
+        Agent(house.apartment("east"), respond=reply) as a,
+        Agent(house.apartment("west"), respond=reply) as b,
+    ):
+        a.learn("pilot", "episode")
+        key = uuid4()
+        for mapping, enabled, error in (
+            ({}, False, ValueError),
+            ([], True, TypeError),
+            ({key: [a, b]}, True, ValueError),
+            ({}, True, StaleProposal),
+        ):
+            with pytest.raises(error):
+                run_council(
+                    "pilot",
+                    [a, b],
+                    arbitrate=reply,
+                    round_id=key,
+                    history_rosters=mapping,
+                    require_current_sources=enabled,
+                )
+
+
 def test_shared_source_requires_the_non_citing_member_too(tmp_path, monkeypatch):
     from contextlib import ExitStack
     from uuid import uuid4

@@ -715,10 +715,15 @@ with TemporaryDirectory() as root, ExitStack() as stack:
         agent.learn("Pilot capacity: 25")
 
     first, second, last = uuid4(), uuid4(), uuid4()
-    history = {first: [east, west], second: [west, north]}
+    history = {}
     task = "Pilot capacity"
-    for key, members in [*history.items(), (last, [north, south])]:
-        run_council(task, members, round_id=key, arbitrate=decide)
+    for key, members in [(first, [east, west]), (second, [west, north])]:
+        run_council(task, members, round_id=key, arbitrate=decide,
+                    require_current_sources=True, history_rosters=history)
+        history[key] = members
+
+    run_council(task, [north, south], round_id=last, arbitrate=decide,
+                require_current_sources=True, history_rosters=history)
 
     def read():
         return read_round_decision(
@@ -731,9 +736,26 @@ with TemporaryDirectory() as root, ExitStack() as stack:
     assert read() is None
 ```
 
+During a live council, `require_current_sources=True` checks local
+references. Adding `history_rosters` extends each check to the earlier
+rounds behind those references. Even an empty mapping enables the guard.
+A recalled episode without a round key, a missing roster, a partial save
+or an outdated peer source raises `StaleProposal`. The standard agent
+reports recall before calling its responder, so an incomplete past
+decision can stop the proposal before it reaches a model. Earlier agents
+may already have responded and recall may have reinforced the record.
+
+The guard checks the reachable history again at each source checkpoint.
+This costs extra reads on long histories. It does not retire any episode,
+substitute an older decision or silently retry. If the application can
+answer from facts alone, it can explicitly start a fresh round with
+`RecallPolicy(kinds=("fact",))`. A job coordinator still needs to retain
+the current key, roster and any partial receipts for recovery.
+
 Supply only earlier rounds in `history_rosters`. With this mapping,
 every cited round needs an entry, even if its roster matches the final
-one. A missing entry returns `None`. Unreferenced entries are ignored.
+one. When reading a saved decision, a missing entry returns `None`.
+Unreferenced entries are ignored.
 Each participant who cited a round must appear in that round's roster.
 Reuse the same open Agent instance wherever its name occurs. Conflicting
 instances return `None`. As for the final round, a roster must contain

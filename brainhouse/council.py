@@ -9,7 +9,7 @@ from uuid import UUID
 
 from ._json import parse_wire_json
 from .agent import Agent, RecallPolicy, Respond, _plain_text
-from .brain import _round_key, proposal_references
+from .brain import Brain, _round_key, proposal_references
 
 
 class StaleProposal(RuntimeError):
@@ -138,48 +138,75 @@ def _read_verified(
     if times is not None and not _covers_receipts(members, task, times):
         return None
     _round_key(round_id)
-    pending = {round_id}
-    rosters = {round_id: members}
+    verified = _verify_graph(
+        members,
+        before,
+        {round_id: set()},
+        history_rosters,
+        selected=round_id,
+        task=task,
+        verify_history=verify_history,
+        times=times,
+    )
+    return None if verified is None else verified[round_id]
+
+
+def _verify_graph(
+    members,
+    before,
+    citations,
+    history_rosters,
+    *,
+    selected=None,
+    task=None,
+    verify_history=True,
+    times=None,
+):
+    """Validate one saved decision or all recalled rounds under one version check."""
+    pending = set(citations)
     tracked = dict(members)
+    rosters = {}
     graph = {}
-    decision = None
+    decisions = {}
     while pending:
         key = pending.pop()
+        roster = members
+        if history_rosters is not None and key != selected:
+            if key not in history_rosters:
+                return None
+            roster = _track_roster(history_rosters[key], tracked, before)
+            if not roster:
+                return None
+        rosters[key] = {name for name, _ in roster}
         parents = {} if verify_history else None
-        report, saved_task, synthesis = _inspect_round(key, rosters.get(key, members), parents)
+        report, saved_task, synthesis = _inspect_round(key, roster, parents)
         if saved_task is None or not synthesis or not synthesis.strip():
             return None
         if not all(row["status"] == "current" for row in report["participants"].values()):
             return None
-        if key == round_id:
+        if key == selected:
             if saved_task != task:
                 return None
-            decision = synthesis
+            decisions[key] = synthesis
         if parents is not None:
             if times is not None and (
                 saved_task != task
                 or any(p not in times or times[p] >= times[key] for p in parents)
             ):
                 return None
-            if history_rosters is not None:
-                for parent, citing_names in parents.items():
-                    if parent not in rosters:
-                        if parent not in history_rosters:
-                            return None
-                        rosters[parent] = _track_roster(
-                            history_rosters[parent], tracked, before
-                        )
-                    if not rosters[parent] or not citing_names.issubset(dict(rosters[parent])):
-                        return None
+            for parent, citing_names in parents.items():
+                citations.setdefault(parent, set()).update(citing_names)
             graph[key] = set(parents)
             pending.update(parents.keys() - graph.keys())
+    # A later branch can cite an ancestor that was already inspected.
+    if any(not names.issubset(rosters[key]) for key, names in citations.items()):
+        return None
     if graph:
-        # Opposite local save orders can form a cycle across apartments.
         try:
             TopologicalSorter(graph).prepare()
         except CycleError:
             return None
-    return decision if before == _store_versions(tracked.items()) else None
+    return decisions if before == _store_versions(tracked.items()) else None
 
 
 def _matches_roster(content, owner, names):
@@ -282,6 +309,7 @@ def run_council(
     round_id: UUID | None = None,
     recall_policy: RecallPolicy | None = None,
     require_current_sources: bool = False,
+    history_rosters: Mapping[UUID, list[Agent]] | None = None,
 ) -> dict:
     """Collect proposals before circulating them. Each agent keeps its own episode."""
     if on_episode is not None and not callable(on_episode):
@@ -292,6 +320,15 @@ def run_council(
         raise ValueError("all council members need response functions")
     if type(require_current_sources) is not bool:
         raise TypeError("require_current_sources must be a boolean")
+    if history_rosters is not None:
+        if not isinstance(history_rosters, Mapping):
+            raise TypeError("history_rosters must map earlier rounds to their participants")
+        if not require_current_sources or (
+            round_id is not None and round_id in history_rosters
+        ):
+            raise ValueError("Use earlier history_rosters with require_current_sources=True")
+        if any(not isinstance(getattr(a, "brain", None), Brain) for _, a in members):
+            raise TypeError("Checking history requires Brain storage")
     if require_current_sources and any(
         not _accepts_keyword(a.propose, "on_recall")
         or not callable(getattr(getattr(a, "brain", None), "sources_current", None))
@@ -330,12 +367,25 @@ def run_council(
         # Proposals arrive one at a time. Only previously reported IDs can
         # be checked while later participants are still preparing to speak.
         if require_current_sources:
+            before = _store_versions(members) if history_rosters is not None else None
+            citations = {}
             for name, agent in members:
                 if name not in sources:
                     continue
                 ids = tuple(ref["id"] for ref in sources[name])
                 if agent.brain.sources_current(ids) is not True:
                     raise StaleProposal("Proposal sources could not be confirmed")
+                if history_rosters is not None:
+                    try:
+                        for key in agent.brain._source_rounds(ids):
+                            citations.setdefault(key, set()).add(name)
+                    except ValueError:
+                        raise StaleProposal("Untracked source round") from None
+            if (
+                history_rosters is not None
+                and _verify_graph(members, before, citations, history_rosters) is None
+            ):
+                raise StaleProposal("Proposal history could not be confirmed")
 
     def collect_proposal(name, agent):
         if not _accepts_keyword(agent.propose, "on_recall"):
