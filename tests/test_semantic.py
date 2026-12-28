@@ -627,6 +627,34 @@ def test_unverified_new_decisions_cannot_trigger_retirement(monkeypatch):
     assert [dict(r, retired=True) for r in before[0]] == after[0]
 
 
+def test_remaining_proposal_depends_on_delivered_vote_and_total():
+    from brainhouse.pilot import MissingCapacity
+    from brainhouse.retrieval_probe import _INITIAL, _RemainingReviewer
+
+    def vote(n, task=_INITIAL):
+        return json.dumps(
+            {"task": task, "synthesis": f"Invite {n} users.", "my_final": "cap=99"}
+        )
+
+    def proposal(*lines):
+        return _RemainingReviewer()("propose", "\n".join(lines))
+
+    total = "Total capacity: 15"
+    assert proposal(total, vote(4), vote(2, "Other")) == "cap=11"
+    assert proposal(total, vote(9)) == "cap=6"
+    assert proposal("Total capacity: 8", vote(9)) == "cap=0"
+    for notes in (
+        (total,),
+        (vote(9),),
+        (total, vote(9, "Other")),
+        (total, vote(9), vote(4)),
+        (total, total, vote(4)),
+        ("Pilot capacity: 8", vote(9)),
+    ):
+        with pytest.raises(MissingCapacity):
+            proposal(*notes)
+
+
 def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     from brainhouse import retrieval_probe
 
@@ -646,9 +674,30 @@ def test_history_answers_use_delivered_decisions_only(capsys, monkeypatch):
     monkeypatch.setattr(retrieval_probe, "read_round_decision", observe)
     retrieval_probe.main(["--history-answers"])
     raw = capsys.readouterr().out
-    assert len(keys) == 96 + 16 + 24 + 36
+    assert len(keys) == 96 + 16 + 24 + 36 + 64
     assert all(str(key) not in raw and key.hex not in raw for key in keys)
     report = json.loads(raw)
+    remaining = report["remaining"]
+    assert set(remaining) == {"facts", "episodes", "mixed", "filtered"}
+    for policy, group in remaining.items():
+        mixed = policy in ("mixed", "filtered")
+        assert group["verified_correct"] == (8 if mixed else 0)
+        assert group["unsupported"] == 0
+        assert len(group["cases"]) == 16
+        assert (
+            len({(*r["initial"], *r["totals"], r["corrected"]) for r in group["cases"]}) == 16
+        )
+        for row in group["cases"]:
+            available = mixed and not row["corrected"]
+            assert row["published"] == (2 if available else 0)
+            assert row["verified"] == row["both_sources"] == available
+            if available:
+                assert row["outcome"] == "answered"
+                assert row["answer"] == max(0, min(row["totals"]) - min(row["initial"]))
+            else:
+                assert row["answer"] is None
+                stale = row["corrected"] and policy != "facts"
+                assert row["outcome"] == ("stale" if stale else "missing")
     _check_wording_control(report["wording_control"])
     _check_partial_updates(report["partial"])
     reviewed = report["reviewed"]

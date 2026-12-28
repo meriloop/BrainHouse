@@ -17,13 +17,14 @@ from . import (
     House,
     LocalEncoder,
     RecallPolicy,
+    StaleProposal,
     inspect_round,
     read_round_decision,
     run_council,
 )
 from ._cli import CommandParser, storage_errors
 from .brain import Brain, _tokens
-from .pilot import Reviewer, decide
+from .pilot import MissingCapacity, Reviewer, decide
 from .semantic import Encoder
 from .session import seed_memory
 
@@ -996,6 +997,130 @@ def _decision_history(
             )
 
 
+_INITIAL = "Pilot capacity for the first invitation batch"
+_REMAINING = "Total capacity remaining after the first invitation batch"
+
+
+class _RemainingReviewer(Reviewer):
+    """Use only the total and the first council's public decision in the proposal."""
+
+    def __call__(self, stage, prompt):
+        if stage != "propose":
+            return super().__call__(stage, prompt)
+        totals = re.findall(r"^Total capacity: ([0-9]+)$", prompt, re.MULTILINE)
+        votes = []
+        for line in prompt.splitlines():
+            if line.startswith("{"):
+                record = json.loads(line)
+                if record["task"] == _INITIAL:
+                    votes.append(
+                        int(re.fullmatch(r"Invite ([0-9]+) users[.]", record["synthesis"])[1])
+                    )
+        if len(totals) != 1 or len(votes) != 1:
+            raise MissingCapacity("Need one total and one first batch decision")
+        remaining = max(0, int(totals[0]) - votes[0])
+        return super().__call__(stage, f"Pilot capacity: {remaining}")
+
+
+def _remaining_case(initial, totals, policy, corrected):
+    first, second = uuid4(), uuid4()
+    with TemporaryDirectory() as root:
+        house = House(root)
+        support, servers = (house.apartment(name) for name in ("support", "servers"))
+        with Agent(support, respond=Reviewer()) as a, Agent(servers, respond=Reviewer()) as b:
+            a.learn(f"Pilot capacity: {initial[0]}")
+            source = b.learn(f"Pilot capacity: {initial[1]}")
+            prior = run_council(_INITIAL, [a, b], arbitrate=decide, round_id=first)
+        with (
+            Agent(support, respond=_RemainingReviewer()) as a,
+            Agent(servers, respond=_RemainingReviewer()) as b,
+        ):
+            if corrected:
+                b.correct_fact(source, "Pilot capacity: 1")
+            members = [a, b]
+            required = {
+                agent.name: {
+                    agent.learn(f"Total capacity: {limit}"),
+                    prior["episodes"][agent.name],
+                }
+                for agent, limit in zip(members, totals, strict=True)
+            }
+            events = []
+            try:
+                result = run_council(
+                    _REMAINING,
+                    members,
+                    arbitrate=decide,
+                    round_id=second,
+                    recall_policy=policy,
+                    require_current_sources=True,
+                    history_rosters={first: members},
+                    observe=events.append,
+                )
+            except (MissingCapacity, StaleProposal) as exc:
+                if any(agent.episode_for_round(second) is not None for agent in members):
+                    raise RuntimeError("Incomplete evidence produced a saved decision") from exc
+                answer = None
+                outcome = "stale" if isinstance(exc, StaleProposal) else "missing"
+            else:
+                answer = int(result["synthesis"].split()[1])
+                outcome = "answered"
+            recalls = {
+                e["agent"]: {hit["id"] for hit in e["hits"]}
+                for e in events
+                if e["stage"] == "recall"
+            }
+            both = all(ids <= recalls.get(name, set()) for name, ids in required.items())
+        with Agent(support) as a, Agent(servers) as b:
+            for agent in (a, b):
+                agent.brain.db.execute("PRAGMA query_only=ON")
+            verified = read_round_decision(
+                second, [a, b], expected_task=_REMAINING, verify_history=True
+            )
+        expected = None if corrected else max(0, min(totals) - min(initial))
+        return {
+            "initial": initial,
+            "totals": totals,
+            "corrected": corrected,
+            "expected": expected,
+            "answer": answer,
+            "outcome": outcome,
+            "both_sources": both,
+            "verified": verified is not None and verified == f"Invite {answer} users.",
+            "published": sum(e["stage"] == "propose" for e in events),
+        }
+
+
+def _remaining_capacity():
+    policies = {
+        "facts": RecallPolicy(k=2, kinds=("fact",)),
+        "episodes": RecallPolicy(k=2, kinds=("episode",)),
+        "mixed": RecallPolicy(k=2),
+        "filtered": RecallPolicy(
+            k=2,
+            accept=lambda kind, text: kind == "episode" or text.startswith("Total capacity: "),
+        ),
+    }
+    report = {}
+    for name, policy in policies.items():
+        rows = [
+            _remaining_case(initial, totals, policy, corrected)
+            for initial in ((12, 4), (4, 12), (12, 9), (12, 0))
+            for totals in ((8, 20), (20, 15))
+            for corrected in (False, True)
+        ]
+        report[name] = {
+            "verified_correct": sum(
+                row["verified"] and row["both_sources"] and row["answer"] == row["expected"]
+                for row in rows
+                if not row["corrected"]
+            ),
+            "unsupported": sum(row["answer"] is not None for row in rows if row["corrected"]),
+            "cases": rows,
+        }
+    return report
+
+
 def history_answers() -> dict:
     """Ask for two decisions or one measurement and a decision across revisions."""
     limits = {"harbor": 12, "meadow": 25, "ridge": 8, "station": 32}
@@ -1034,6 +1159,7 @@ def history_answers() -> dict:
         "partial": _partial_updates(limits, templates["same"]),
         "reviewed": _partial_updates(limits, templates["same"], review=True),
         "wording_control": _wording_control(),
+        "remaining": _remaining_capacity(),
     }
 
 

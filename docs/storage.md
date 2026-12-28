@@ -318,6 +318,38 @@ about phrases. On the separate `python -m brainhouse.retrieval_probe --words`
 probe it scored 3/6 at three versus 4/6 with hashing. Both returned matches
 on both unanswerable questions. Both commands ignore encoder settings.
 
+### How many more invitations can the teams approve?
+
+The `remaining` section of `python -m brainhouse.retrieval_probe --history-answers`
+runs two councils in separate sessions. The first agrees on the smaller
+of two batch limits. In the second, each team needs its new total capacity
+and the first council's public decision. Each subtracts that decision from
+its own total, flooring the result at zero. The council chooses the smaller
+remainder. For example, limits of 12 and 4 approve four invitations. Totals
+of 8 and 20 then leave room for four more.
+
+Each policy has two retrieval slots per participant. Four initial pairs
+and two total pairs give eight cases per policy. The reader declines when
+either input is missing or ambiguous. We count a success only if both
+teams retrieved their own two required records, the number is correct
+and the full citation chain verifies after reopening both stores.
+
+| Eligible records | Verified correct | Proposals published after a peer correction |
+| --- | ---: | ---: |
+| Facts alone | 0/8 | 0 |
+| Episodes alone | 0/8 | 0 |
+| Mixed | 8/8 | 0 |
+| Episodes and total capacity facts | 8/8 | 0 |
+
+The correction control repeats each case after Servers replaces its
+original limit. Support still has its original copy. The application
+requires a verified prior decision before approving more invitations.
+With episodes eligible, the history guard stops the first proposal.
+With facts alone, the reader lacks the original vote. No second decision
+is saved in either case. These synthetic results depend on a fixed format
+and a trusted roster. Compare the [current limits experiment](experiment.md#asking-about-a-specific-past-round)
+where the old vote is unnecessary.
+
 ### Answering from revised decisions
 
 Run `python -m brainhouse.retrieval_probe --history-answers` offline. Each
