@@ -2,7 +2,13 @@
 
 <h1 align="center">BrainHouse</h1>
 <p align="center">Prototipo de investigación en Python para agentes de IA con memorias SQLite independientes y decisiones compartidas.</p>
-<p align="center"><samp>0.2.0 &nbsp; / &nbsp; Python 3.11+ &nbsp; / &nbsp; biblioteca estándar &nbsp; / &nbsp; MIT</samp></p>
+<p align="center">
+  <a href="https://github.com/meriloop/BrainHouse/actions/workflows/check.yml"><img src="https://github.com/meriloop/BrainHouse/actions/workflows/check.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/meriloop/BrainHouse/releases/latest"><img src="https://img.shields.io/github/v/release/meriloop/BrainHouse?color=e7a450" alt="GitHub release"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-16665b" alt="Python 3.11+"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/core-standard%20library-525574" alt="Biblioteca estándar"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-253a3b" alt="MIT license"></a>
+</p>
 
 <p align="center"><a href="README.md">English</a> · <strong>Español</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
